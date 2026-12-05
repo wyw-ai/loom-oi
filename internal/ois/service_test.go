@@ -12,12 +12,15 @@ import (
 
 func TestServiceRoutesRESTAndMCPToItsFixedMembers(t *testing.T) {
 	f := testFixture(t, nil)
-	linux := f.connect("linux-151")
-	windows := f.connect("windows-local")
+	linuxApps, windowsApps := fakeApps("shell"), fakeApps("shell")
+	linuxApps[0].Actions[0].Description = "Run Bash"
+	windowsApps[0].Actions[0].Description = "Run PowerShell 7"
+	linux := f.connectWithApps("linux-151", linuxApps)
+	windows := f.connectWithApps("windows-local", windowsApps)
 	svc := Service{
 		Actions: []ServiceAction{
-			{Name: "run_a", Source: Source{"linux-151", "bash", "exec_command"}},
-			{Name: "run_b", Source: Source{"windows-local", "powershell", "exec_command"}},
+			{Name: "run_a", Source: Source{"linux-151", "shell", "exec_command"}},
+			{Name: "run_b", Source: Source{"windows-local", "shell", "exec_command"}},
 		},
 		Access: Access{CredentialEnv: "OIS_TEST_CONSUMER"}, Publish: Publish{MCP: true},
 	}
@@ -33,7 +36,7 @@ func TestServiceRoutesRESTAndMCPToItsFixedMembers(t *testing.T) {
 	if len(tools) != 2 || tools[0].(map[string]any)["name"] != "run_a" || tools[1].(map[string]any)["name"] != "run_b" {
 		t.Fatal(listed.raw)
 	}
-	if !strings.Contains(listed.raw, "Local description differs") || !strings.Contains(listed.raw, "\"cmd\"") {
+	if tools[0].(map[string]any)["description"] != "Run Bash" || tools[1].(map[string]any)["description"] != "Run PowerShell 7" || !strings.Contains(listed.raw, "\"cmd\"") {
 		t.Fatal("source schema and description missing from discovery", listed.raw)
 	}
 	req := map[string]any{"service": "workbench", "action": "run_a", "arguments": map[string]any{"cmd": "example"}}
@@ -41,7 +44,7 @@ func TestServiceRoutesRESTAndMCPToItsFixedMembers(t *testing.T) {
 	done := make(chan reply, 1)
 	go func() { done <- f.request("POST", "/api/v1/exec", "secret-consumer", req, nil) }()
 	a := readTestFrame(t, linux)
-	if a.App != "bash" || a.Action != "exec_command" || a.Input["cmd"] != "example" || a.Context.VMCPID != "workbench" || a.Context.AccessIdentity != "consumer:workbench:OIS_TEST_CONSUMER" {
+	if a.App != "shell" || a.Action != "exec_command" || a.Input["cmd"] != "example" || a.Context.VMCPID != "workbench" || a.Context.AccessIdentity != "consumer:workbench:OIS_TEST_CONSUMER" {
 		t.Fatal(a)
 	}
 	if err := linux.WriteJSON(protocol.ResultFrame(a.CallID, map[string]any{"origin": "A"})); err != nil {
@@ -58,7 +61,7 @@ func TestServiceRoutesRESTAndMCPToItsFixedMembers(t *testing.T) {
 		"vmcp_id": "other", "access_identity": "other", "call_id": "caller-supplied"}
 	go func() { done <- f.mcpRequest(session, rpc(3, "tools/call", pinned)) }()
 	b := readTestFrame(t, windows)
-	if b.App != "powershell" || b.Action != "exec_command" || b.Context != a.Context || b.CallID == "caller-supplied" {
+	if b.App != "shell" || b.Action != "exec_command" || b.Context != a.Context || b.CallID == "caller-supplied" {
 		t.Fatal(b)
 	}
 	if err := windows.WriteJSON(protocol.ResultFrame(b.CallID, map[string]any{"origin": "B"})); err != nil {
