@@ -9,7 +9,7 @@ Filesystem 和 Browser 的配置由本分支的 worker 使用，`content.v1` 在
 | 内容 | 当前权威来源 | 变更生效方式 |
 |---|---|---|
 | OIS `server`、`admin`、`state_dir` | OIS 启动 YAML | 修改后重启 OIS。 |
-| OIS channels、tools、vmcps | 首次从 YAML 导入；之后由 `server.data_file` 中的持久状态管理 | 用管理 API 更新；正常重启不会用 YAML 覆盖。 |
+| OIS channels、services 及兼容的 tools、vmcps | 首次从 YAML 导入；之后由 `server.data_file` 中的持久状态管理 | 用管理 API 更新；正常重启不会用 YAML 覆盖。 |
 | OIC Host、通道、OIS 接入及 `app_config` | OIC 启动 YAML | 修改后重启 OIC。 |
 | OIC 已加载 App 集合 | `state_dir/loaded.json` | `oic load/unload` 修改；启动时按保存路径重新加载。 |
 | App 定义与实现文件 | 本机 App 包 | 已加载定义有变化时先卸载再加载；重启也会读取保存路径上的当前定义。 |
@@ -29,8 +29,9 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 | `server` | object | 监听、公开地址、数据路径和期限，见下表。 |
 | `admin` | object；省略 | 管理接口认证。 |
 | `channels` | map；空 | 首次导入的通道，以 channel ID 为键。 |
-| `tools` | map；空 | 首次导入的消费工具，以工具名为键。 |
-| `vmcps` | map；空 | 首次导入的 vMCP，以 vMCP ID 为键。 |
+| `services` | map，默认空 | 首次导入的 Service，以 Service ID 为键。成员、访问规则和发布选项见 [Service 契约](service.md)。 |
+| `tools` | map；空 | 旧格式的消费工具，以工具名为键。 |
+| `vmcps` | map；空 | 旧格式的发布配置，以 vMCP ID 为键。首次导入时展开为 Service。 |
 
 OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 Schema 对象，不受固定配置结构的字段枚举限制。
 
@@ -47,7 +48,7 @@ OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 
 | `server.https.public_url` | string；根据 HTTPS 监听推导 | HTTPS origin，规则同主公开地址，但协议必须为 `https`。 |
 | `server.https.cert_file` | string；启用 `https` 时必填 | PEM 证书及中间证书链。 |
 | `server.https.key_file` | string；启用 `https` 时必填 | 对应 PEM 私钥。 |
-| `server.data_file` | string；`data/ois-state.json` | channels/tools/vmcps 的持久 JSON 文件；相对配置文件，而不是相对 `state_dir`。 |
+| `server.data_file` | string；`data/ois-state.json` | 通道、Service 和兼容资源的持久 JSON 文件；相对配置文件，而不是相对 `state_dir`。 |
 | `server.allowed_origins` | string array；空 | 除主公开 origin 和已配置 HTTPS origin 之外，允许的 HTTP Origin 列表；按完整 origin 匹配，不支持通配规则。没有 Origin 的请求不因此被拒绝。 |
 | `server.request_timeout_ms` | integer；`60000` | 单次服务端执行请求期限，必须大于 `0`；不是命令进程最长运行时间。 |
 | `server.heartbeat_interval_ms` | integer；`10000` | OIS 通道心跳间隔，必须大于 `0`。 |
@@ -58,7 +59,7 @@ OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 
 
 OIC 当前固定每 10 秒发送心跳，30 秒未收到通道消息即重连；它没有对应可配字段。修改 OIS 心跳参数不会同步改写 OIC 的这两个值。
 
-### channels、tools、vmcps
+### 通道、Service 与兼容配置
 
 channel ID、Tool 名、vMCP ID、`expected_host_id`、source 中 App/Action 名使用 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`。资源映射的键就是资源标识，无需再写 `id` 或 `name` 字段。
 
@@ -129,21 +130,15 @@ server:
 channels:
   linux-151:
     expected_host_id: linux-151
-tools:
-  linux_exec_command:
-    description: Run a Bash command on the fixed Linux target.
-    input_schema:
-      type: object
-      properties:
-        cmd: {type: string}
-      required: [cmd]
-    source: {channel: linux-151, app: bash, action: exec_command}
-vmcps:
+services:
   workbench:
-    tools: [linux_exec_command]
+    publish: {mcp: true}
+    actions:
+      - name: linux_exec_command
+        source: {channel: linux-151, app: shell, action: exec_command}
 ```
 
-对应 OIC 接入配置片段如下，运行终端 App 时还需设置相应 `app_config` 并执行 `oic load`：
+对应 OIC 接入配置片段如下，运行 Shell App 时还需设置本机 `app_config.shell` 并执行 `oic load`：
 
 ```yaml
 version: 1
@@ -154,7 +149,7 @@ ois:
 state_dir: ./state/oic
 ```
 
-Agent 使用 `http://ois.example.test:25100/mcp/workbench`，不需要认证头或 CA。匿名模式下同一 vMCP 的调用共享 `anonymous:<vmcp-id>` 消费身份；随意附加 Bearer 字符串不会创建新身份。
+Agent 使用 `http://ois.example.test:25100/mcp/workbench`，不需要认证头或 CA。匿名模式下同一 Service 的调用共享 `anonymous:<service-id>` 消费身份；随意附加 Bearer 字符串不会创建新身份。
 
 ## 显式启用 HTTPS 或 Token
 
@@ -173,7 +168,7 @@ server:
 
 证书申请、更新和客户端信任由部署方管理，OIS 不自动申请证书。若使用兼容的 `tls_cert/tls_key`，则主监听本身改为 HTTPS-only，主 `public_url` 也必须用 HTTPS，不能再同时配置 `server.https`。
 
-下面是三个范围的 Token 引用及 vMCP 强制 HTTPS 的字段片段，实际 Token 不写入 YAML：
+下面是三个范围的 Token 引用及 Service 强制 HTTPS 的字段片段，实际 Token 不写入 YAML：
 
 ```yaml
 admin:
@@ -182,21 +177,24 @@ channels:
   linux-151:
     expected_host_id: linux-151
     credential_env: LINUX_CHANNEL_TOKEN
-vmcps:
+services:
   workbench:
-    tools: [linux_exec_command]
+    actions:
+      - name: linux_exec_command
+        source: {channel: linux-151, app: shell, action: exec_command}
+    publish: {mcp: true}
     access:
       credential_env: WORKBENCH_TOKEN
       require_https: true
 ```
 
-OIC 对应设置 `ois.url: https://ois.example.com:25101` 和 `ois.credential_env: LINUX_CHANNEL_TOKEN`；私有 CA 时再配置 `ois.ca_file`。消费者对该 vMCP 发送 `Authorization: Bearer <token>`，管理 API 使用管理范围的 Token。OIS/OIC 两端通道环境变量名可不同，但实际值必须匹配。
+OIC 对应设置 `ois.url: https://ois.example.com:25101` 和 `ois.credential_env: LINUX_CHANNEL_TOKEN`；私有 CA 时再配置 `ois.ca_file`。消费者对该 Service 发送 `Authorization: Bearer <token>`，管理 API 使用管理范围的 Token。OIS/OIC 两端通道环境变量名可不同，但实际值必须匹配。
 
-`require_https: true` 的 endpoint 使用配置的 HTTPS origin，HTTP 调用被拒绝为 `HTTPS_REQUIRED`。未要求 HTTPS 时，返回主入口的 endpoint，但同一 vMCP 也可经已配置的 HTTPS 入口访问。TLS 判断依据是 OIS 实际连接，不信任 `X-Forwarded-Proto`；当前配置不会把代理转发头视作 HTTPS 证明。
+`require_https: true` 的 endpoint 使用配置的 HTTPS origin，HTTP 调用被拒绝为 `HTTPS_REQUIRED`。未要求 HTTPS 时，返回主入口的 endpoint，同一 Service 也可经已配置的 HTTPS 入口访问。TLS 判断依据是 OIS 实际连接，不信任 `X-Forwarded-Proto`；当前配置不会把代理转发头视作 HTTPS 证明。
 
 ## 持久化与切换访问策略
 
-首次启动且 `server.data_file` 不存在时，OIS 校验 YAML 中的 channels/tools/vmcps 后写入该文件。文件已存在时读取其中资源；解析或校验失败会阻止启动，不改用 YAML 重建。管理 API 更新通过临时文件写入并替换持久文件；保存的是凭据**引用名**，不解析写入实际 Token。
+首次启动且 `server.data_file` 不存在时，OIS 校验 YAML 中的通道、Service 和兼容的 tools/vmcps 配置后写入该文件。文件已存在时读取其中资源；解析或校验失败会阻止启动，不改用 YAML 重建。管理 API 更新通过临时文件写入并替换持久文件；保存的是凭据**引用名**，不解析写入实际 Token。
 
 已导入资源的 Token 引用或 `require_https` 必须通过管理 API 修改，单改启动 YAML 的同名资源再重启没有覆盖效果。启用 HTTPS 时先配置监听；移除 HTTPS 监听前，先解除所有持久 vMCP 的 HTTPS 要求，否则 OIS 会拒绝启动。删除某凭据环境变量前应处理所有仍引用它的资源，避免这些资源认证失败。变更在线通道的 Host 或凭据引用前须先停相应 OIC。
 

@@ -1,6 +1,6 @@
 # 构建、部署与调用
 
-本文提供构建、部署、调用和验证步骤。同一个 `workbench` vMCP 暴露四个固定工具；项目当前契约由[规范入口](../spec/README.md)维护，完成判据见[首版验收规格](../goal-shaping/current/beta/acceptance.md)。
+本指南在同一个 `workbench` Service 中发布四个固定命令工具。两个 Host 都加载 `shell`，Linux 工具执行 Bash，Windows 工具执行 PowerShell 7。[终端 Action 契约](../spec/reference/terminal-actions.md)
 
 文中的 `./scripts/...`、`.local/...` 和 Go 命令从 beta 仓库根目录执行；CLI 示例按所在部署目录使用配置和 App 路径。文档位置不改变这些命令的工作目录。系统职责和实现结构见[系统架构](../spec/architecture/system.md)及[目录说明](../spec/reference/repository.md)。
 
@@ -12,7 +12,7 @@
 ./scripts/build.ps1
 ```
 
-主程序产物为 `dist/windows-amd64` 和 `dist/linux-amd64` 下的 `ois`、`oic`；独立运行包为 `dist/apps/bash` 和 `dist/apps/powershell`，各自包含 `app.yaml` 与 `runtime/` 二进制。部署时直接复制对应 App 包，配置相对该 App YAML 解析。源码、依赖和独立构建步骤见 [apps](../../apps/README.md)，不需要先构建或修改 OIC。
+根构建在 `dist/windows-amd64` 和 `dist/linux-amd64` 生成 OIS、OIC，并在 `dist/apps/shell-windows` 和 `dist/apps/shell-linux` 生成对应的 Shell 运行包。把目标平台的运行包整体复制到部署目录的 `apps/shell/`；清单中的入口相对包目录解析。单独构建 App 时的输出目录见 [Shell 构建说明](../../apps/shell/README.md)。
 
 ```text
 deployment/
@@ -20,14 +20,14 @@ deployment/
   ois.yaml
   oic.yaml
   tls/                       # 显式启用 HTTPS 时放置证书/私钥
-  apps/bash/app.yaml
-  apps/bash/runtime/oiapp-bash
+  apps/shell/app.yaml
+  apps/shell/runtime/oiapp-shell
   workspace/
   state/ois/config.json
   state/oic/loaded.json
 ```
 
-Windows 的 App 包为 `apps/powershell`，二进制带 `.exe`。OIC 配置中的 `app_config.<code>.default_cwd` 应设为已存在的绝对目录。
+两端部署后的清单均为 `apps/shell/app.yaml`，Windows 的 worker 文件名为 `oiapp-shell.exe`。OIC 配置中的 `app_config.shell.default_cwd` 应指向本机已存在的绝对目录。
 
 ## CLI
 
@@ -41,16 +41,27 @@ ois --config ois.yaml status
 ois --config ois.yaml stop
 
 oic --config oic.yaml start [--foreground]
-oic --config oic.yaml load apps/bash/app.yaml
+oic --config oic.yaml load apps/shell/app.yaml
 oic --config oic.yaml apps
-oic --config oic.yaml unload bash
+oic --config oic.yaml unload shell
 oic --config oic.yaml status
 oic --config oic.yaml stop
 ```
 
 `start` 默认后台运行；需要前台观察时加 `--foreground`。OIC 启动后用 `apps` 检查本地 ready 与中心 registered，不能只凭 `start` 成功判断工具已经可调用。
 
-修改 OIC 启动配置后需要停止再启动。`stop` 保留 App 加载记录，`unload` 删除对应记录；重新启动不会恢复旧命令句柄。OIS 已导入的通道、Tool 和 vMCP 通过管理 API 维护，单改初始化 YAML 不会覆盖持久配置。完整规则见上面的 CLI 与配置参考。
+修改 OIC 启动配置后需要停止再启动。`stop` 保留 App 加载记录，`unload` 删除对应记录。旧命令句柄的生命周期止于该 worker 退出。OIS 已持久化的发布配置通过管理 API 更新，首次导入的 YAML 用于全新部署。
+
+## 从旧终端 App 升级
+
+首次安装直接加载所在平台的 `shell` 包。对标准示例部署，`scripts/deploy.ps1` 根据旧 App 的加载记录核对本脚本安装的清单路径，在新包就绪后更新 `workbench` 中命中旧通道、App 和 Action 的成员，保留其发布名。其他 Service 仍引用旧 App 时，脚本将其保留。
+
+自定义安装路径或其他 Service 的旧官方绑定按下列顺序切换。
+
+1. 列出依赖旧来源的 Service，保留配置副本。安排切换时先让旧命令结束，通过原来的 `write_stdin` 领取最后一次输出。OIC 重启或卸载旧 App 会结束该 worker 的会话，已有 `session_id` 无法在新实例续接。
+2. 在每台 Host 放置对应平台的 Shell 包，将旧 `app_config.bash` 或 `app_config.powershell` 的设置复制到 `app_config.shell`，保留本机工作目录、环境、限额和解释器设置。重启 OIC，执行 `oic --config oic.yaml load apps/shell/app.yaml`。用 `oic --config oic.yaml apps` 确认 `shell` ready 且 registered。
+3. 对每份受影响的 Service，用管理凭据读取 `GET /api/v1/services/{id}`。从响应取出完整的 `actions`、`access`、`publish` 构造 PUT 请求体。只把已确认属于旧官方命令 App 的成员的 `source.app` 改成 `shell`，保留该成员的 `source.channel`、`source.action`、发布名以及其余成员和访问设置。将整份定义 `PUT /api/v1/services/{id}`。沿用相同入口和工具名的消费者可继续调用。使用 `loom.expected_source` 的客户端应重新发现来源。旧 vMCP 的同名 Service 被原生 PUT 接管后，今后使用 Service 管理接口维护它。[Service API 与旧配置兼容规则](../spec/reference/service.md)
+4. 在 `tools/list` 中确认 Linux 和 Windows 的解释器及别名，分别执行短命令，再用同一 Host 上的 `write_stdin` 接续长命令。所有依赖方切换后，从对应 Host 执行 `oic --config oic.yaml unload bash` 或 `oic --config oic.yaml unload powershell`，移除旧包的加载记录。
 
 ## 本次部署
 
@@ -97,8 +108,8 @@ go vet ./...
 ./scripts/acceptance-access.ps1 # 验证四种访问模式，最后恢复默认匿名HTTP
 ```
 
-根目录 `go test ./...` 不包含 App 模块。还须按各 App README，在 Linux 的 `apps/bash` 和 Windows 的 `apps/powershell` 内分别执行 `go test -count=1 -timeout=180s ./...`、`go vet ./...`；这些命令也可在 App 的仓库外副本执行，使用 `GOWORK=off` 验证独立性。Linux 对根模块与 Bash 另运行 `go test -race`；Windows 的真实 ConPTY 和进程回收在 Windows 实机验证。
+根目录 `go test ./...` 只覆盖主模块；Shell 需在 Linux 和 Windows 上分别进入 `apps/shell` 执行 `go test -count=1 -timeout=180s ./...` 和 `go vet ./...`。Linux 对根模块和 Shell 另运行 `go test -race ./...`。Windows 原生 ConPTY 与进程回收在 Windows 上验证。
 
-长测必须先完成，再运行会停止或重启主服务的验收。`acceptance-management.ps1` / channelprobe 保留为显式 HTTPS+Token 部署的回归工具。实际业务调用全部从本机经同一个 vMCP 发出；SSH 用于部署、服务生命周期和独立进程核验。原始 JSONL 证据留在 `.local/reports`，不含 token。
+长测必须先完成，再运行会停止或重启主服务的验收。`acceptance-management.ps1` / channelprobe 保留为显式 HTTPS+Token 部署的回归工具。实际业务调用全部从本机经同一个 Service 发出；SSH 用于部署、服务生命周期和独立进程核验。原始 JSONL 证据留在 `.local/reports`，不含 token。
 
 已执行结果保存在[beta 首版报告](../reports/beta/acceptance-report.md)、[访问模式验证](../reports/beta/access-verification.md)和[独立 App 验收](../reports/beta/app-independence.md)，报告中的部署状态按其记录时间解释。

@@ -4,8 +4,7 @@
 
 | App | 目标平台 | 构建入口 | 运行包 |
 | --- | --- | --- | --- |
-| [Bash](bash/README.md) | Linux | App 目录下 `sh ./build.sh` | `app.yaml` + `runtime/oiapp-bash` |
-| [PowerShell](powershell/README.md) | Windows | App 目录下 `./build.ps1` | `app.yaml` + `runtime/oiapp-powershell.exe` |
+| [Shell](shell/README.md) | Linux（Bash）、Windows（PowerShell 7） | 在 App 目录执行 `sh ./build.sh` 或 `./build.ps1` | `dist/shell-linux/` 或 `dist/shell-windows/`，各含一份 `app.yaml` 和平台 worker |
 | [Filesystem](filesystem/README.md) | Windows amd64、Linux amd64/arm64 | `go run ./cmd/package -os <windows或linux> -arch <amd64或arm64>` | `dist/filesystem-<os>-<arch>/`，一份清单和一个 Go worker |
 | [Browser](browser/README.md) | Windows 11 x64、Ubuntu 24.04 x64 | 在目标平台运行 `npm ci`、`npm run install-browser`、`npm run package` | `dist/browser-*.zip` 或 `dist/browser-*.tar.gz`，解压后加载随包 Node、worker 与 Chromium |
 | [Computer Use](computer-use/README.md) | Windows x64 交互桌面 | App 目录下 `./build.ps1` | `app.yaml` + `runtime/oiapp-computer-use.exe` |
@@ -13,13 +12,13 @@
 | [Loom OI](loom-oi/README.md) | Windows、Linux | App 目录下 `./build.ps1` 或 `sh ./build.sh` | 在管理 OIC 加载，按调用身份查询目录和管理 Service。 |
 | [Skills](skills/README.md) | Windows、Linux | App 目录下 `./build.ps1` 或 `sh ./build.sh` | 在目标 Host 加载，分层读取工作区和用户目录中的 Skill。 |
 
-各 Go App 有独立的 `go.mod` / `go.sum`。Browser 使用自己的 npm lockfile。根目录的构建脚本组合交付 OIS、OIC 与两个终端 App。其余 App 使用上表的独立构建入口。运行普通 `go test ./...` 时，各 App 模块需分别测试。CI 配置另将 App 源码复制到仓库外构建和测试。
+各 Go App 有独立的 `go.mod` / `go.sum`。Browser 使用自己的 npm lockfile。根目录的构建脚本组合交付 OIS、OIC 和 Shell 的两个平台包。其余 App 使用上表的独立构建入口。根模块的 `go test ./...` 之外，各 App 模块分别测试。CI 也在仓库外验证 App 源码的独立构建。
 
 要在 workbench Service 中组合 Computer Use、File Store 和 Filesystem，把 Host A 截图经服务端 AList 上传、下载并交给 agent 辨认，请使用配套的构建、部署与验收示例。[Host A 截图验收指南](../docs/guides/service-files.md)
 
 ## OIC 与 App 的边界
 
-OIC 从 YAML 读取 Action、输入 Schema 和 runtime，托管 worker、适配输入、转发调用与取消、向 OIS 登记状态。App 自己实现能力并持有执行状态；Bash / PowerShell 的命令、终端、会话、输出缓冲和子进程回收均在各自 App 内。OIC 不导入 App 代码，也不识别 Bash 或 PowerShell 命令。
+OIC 从 YAML 读取 Action、输入 Schema 和 runtime，托管 worker、适配输入、转发与取消调用，并向 OIS 登记状态。Shell worker 管理本机命令、终端、会话、输出缓冲和子进程回收。Linux 包调用 Bash，Windows 包调用 PowerShell 7，清单中的工具描述标明对应语法。
 
 各 App 通过 YAML 和 JSONL worker 协议接入。Filesystem 和 Browser 共用声明式 `content.v1` 结果。读取根内文件、操作标签页以及管理进程和会话的代码都在各自的 App 中。第三方 App 可使用独立仓库。[App runtime](../docs/spec/reference/app-runtime.md)
 
@@ -34,7 +33,7 @@ oic --config /path/to/oic.yaml apps
 
 将完整发行包复制到受控机。`load` 以 YAML 所在目录为基准解析 runtime，直接启动包内程序。Browser 需要一并保留包内的 Node、worker 依赖和 Chromium。访问凭据和连接地址留在 OIC 配置中。
 
-从旧 `oiapp-terminal` 迁移时，先构建新 App，卸载原 App，再加载新路径；两个 `app.code`（`bash` / `powershell`）、Action 名、参数和 worker 协议版本保持不变，OIS 的固定绑定无需修改。卸载会结束旧会话，无法将它们迁移到新 worker。仅替换二进制后重复 `load` 不会热更新。
+旧官方 `bash` 和 `powershell` 实例升级时，须将 OIC 实例配置、加载路径及 OIS 已发布成员的固定来源切换到 `shell`。已有命令会话应在旧 worker 上结束，公开工具名可以保留。[旧终端 App 迁移步骤](../docs/guides/build-and-run.md#从旧终端-app-升级)
 
 ### 本地试用 Filesystem 与 Browser
 

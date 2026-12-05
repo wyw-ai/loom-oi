@@ -1,19 +1,19 @@
-# Bash / PowerShell 终端 Actions
+# Shell App 的终端 Actions
 
-当前命令 App 只提供 `exec_command` 和 `write_stdin` 两个 Action。Linux 使用 Bash 和 PTY，Windows 使用 PowerShell 7（`pwsh`）和 ConPTY；两端共享参数与结果形状，命令语法、路径和终端控制字符遵循目标平台。
+官方 `shell` App 在 Linux 通过 Bash 和 PTY 执行命令，在 Windows 通过 PowerShell 7（`pwsh`）和 ConPTY 执行命令。两端均提供 `exec_command`、`write_stdin`，参数和结果形状相同。使用方按目标 Host 的命令语法、路径和终端控制字符调用。Filesystem 是单独加载的文件操作 App。
 
 本页覆盖已交付命令 worker 的业务接口、本地配置及生命周期。App YAML、Schema 适配、runtime 实例和 stdio 协议见 [App 运行时](app-runtime.md)；OIS 调用入口见 [OIS API](ois-api.md)；部署配置及命令分别见[配置参考](configuration.md)和 [CLI](cli.md)。
 
 ## 1. Action 与 Tool
 
-Action 名属于本地 App；Tool 名由 OIS 配置，不硬编码在命令 worker 中。仓库示例为同一个 `workbench` vMCP 配置四个固定 Tool：
+示例 `workbench` 用四个发布名区分两个通道上的 Shell。Agent 可以在工具描述中看到实际解释器。每个成员对应以下固定来源。
 
 | Tool | 固定通道 | App.Action |
 | --- | --- | --- |
-| `linux_exec_command` | `linux-151` | `bash.exec_command` |
-| `linux_write_stdin` | `linux-151` | `bash.write_stdin` |
-| `windows_exec_command` | `windows-local` | `powershell.exec_command` |
-| `windows_write_stdin` | `windows-local` | `powershell.write_stdin` |
+| `linux_exec_command` | `linux-151` | `shell.exec_command` |
+| `linux_write_stdin` | `linux-151` | `shell.write_stdin` |
+| `windows_exec_command` | `windows-local` | `shell.exec_command` |
+| `windows_write_stdin` | `windows-local` | `shell.write_stdin` |
 
 每组两个 Action 继承本 App 的根 runtime，共用该 App worker。两平台、不同 App 或独立 runtime 不共享 session。Agent 选择 Tool 后直接传入业务参数，不传 `host_id`、`channel_id`、runtime 或任意程序入口；公开 Tool 参数没有 `input` 外包装。
 
@@ -113,7 +113,7 @@ Bash 使用 `[shell_path, "--noprofile", "--norc", "-c", cmd]`，不因 `tty=tru
 
 ## 5. 本机 App 配置与默认限额
 
-配置位于 OIC YAML 的 `app_config.bash` 或 `app_config.powershell`，由 `start.config` 交付 worker。消费者不能用 Action 参数覆盖这些值。
+配置位于各 Host 的 OIC YAML 的 `app_config.shell`，由 OIC 在 `start.config` 中交给 worker，业务 Action 只接受其 Schema 声明的参数。
 
 | 字段 | 类型 | 省略时 / 约束 |
 | --- | --- | --- |
@@ -231,8 +231,7 @@ Windows 对应命令为 `Start-Sleep -Seconds 600; Write-Output 'done'`。之后
 
 ## 10. 实现依据
 
-- Bash：[配置](../../../apps/bash/internal/terminal/config.go)、[Action 与会话](../../../apps/bash/internal/terminal/engine.go)、[输出](../../../apps/bash/internal/terminal/output.go)、[协议入口](../../../apps/bash/internal/terminal/serve.go)、[PTY](../../../apps/bash/internal/terminal/process_linux.go)。
-- PowerShell：[配置](../../../apps/powershell/internal/terminal/config.go)、[Action 与会话](../../../apps/powershell/internal/terminal/engine.go)、[输出](../../../apps/powershell/internal/terminal/output.go)、[协议入口](../../../apps/powershell/internal/terminal/serve.go)、[ConPTY](../../../apps/powershell/internal/terminal/process_windows.go)。
-- 测试：[Bash 运行契约](../../../apps/bash/internal/terminal/engine_test.go)、[Linux 信号](../../../apps/bash/internal/terminal/signal_linux_test.go)、[Bash 后代回收](../../../apps/bash/internal/procgroup/group_test.go)、[PowerShell 运行契约](../../../apps/powershell/internal/terminal/engine_test.go)、[PowerShell 后代回收](../../../apps/powershell/internal/procgroup/group_test.go)。
+- [共享的命令执行和会话管理](../../../apps/shell/internal/terminal) · [子进程管理](../../../apps/shell/internal/procgroup)
+- [Linux PTY](../../../apps/shell/internal/terminal/process_linux.go) · [Windows ConPTY](../../../apps/shell/internal/terminal/process_windows.go)
 
 这些链接用于定位当前实现和已有测试，不表示维护本文时重新执行了功能验收。返回[规范入口](../README.md)。

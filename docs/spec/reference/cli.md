@@ -98,10 +98,10 @@ OIS 的业务持久配置另由 `server.data_file` 指定，不必位于 `state_
 
 ## 独立 App worker
 
-`oiapp-bash`（Linux）与 `oiapp-powershell.exe`（Windows）分别是两个独立 App 的 worker，由 OIC 托管，不是供用户直接输入命令的 shell CLI。当前没有公开子命令或 flag，也不读取独立 `--config`；它在 stdin/stdout 使用 JSONL 协议，由 OIC 通过 `start.config` 提供本机配置，诊断写入 stderr。协议结束或 stdin EOF 后退出；协议服务失败时退出码为 `1`。
+`oiapp-shell`（Linux）与 `oiapp-shell.exe`（Windows）是 Shell App 对应平台的 worker，由 OIC 托管。worker 从 stdin/stdout 收发 JSONL，启动配置来自 `start.config`，诊断写入 stderr。协议结束或 stdin EOF 后退出，协议服务失败时退出码为 `1`。
 
-Bash 和 PowerShell 包通过各自 App YAML 的 `runtime.command` 引用二进制；本机配置分别提供对应 shell 路径和限额，不能用 `shell_kind` 将一个 App 切换成另一个 App。具体字段见 [App runtime](app-runtime.md) 和[终端 Actions](terminal-actions.md)。
+两个平台包的 `app.code` 均为 `shell`。OIC 按本机清单的 `runtime.command` 启动对应二进制。命令解释器、工作目录和限额配置在 `app_config.shell` 中。[App runtime](app-runtime.md) · [终端 Actions](terminal-actions.md)
 
 ## 实现依据
 
-命令解析与生命周期：[servicecmd](../../../internal/servicecmd/service.go)；服务入口：[OIS](../../../cmd/ois/main.go)、[OIC](../../../cmd/oic/main.go)、[Bash worker](../../../apps/bash/cmd/worker/main_linux.go)、[PowerShell worker](../../../apps/powershell/cmd/worker/main.go)；App 加载与状态：[OIC Host](../../../internal/oic/host.go)。
+[CLI 生命周期](../../../internal/servicecmd/service.go) · [OIS 入口](../../../cmd/ois/main.go) · [OIC 入口](../../../cmd/oic/main.go) · [Shell worker](../../../apps/shell/cmd/worker) · [OIC 本地 App 管理](../../../internal/oic/host.go)

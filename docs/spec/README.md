@@ -33,7 +33,7 @@ oi 的目标是让 Agent 调用不同机器上的受控能力。目前提供 HTT
 
 技术参考中，beta 章节描述实际支持的范围，扩展版章节描述本分支的图像与 App 契约。beta 的多 runtime App 按已确认规则逐个初始化，每个 worker 的 ready 等待上限为 10 秒，不设整次 load 总共 10 秒的截止时间。
 
-独立 App 的构建、加载与开发入口见 [apps](../../apps/README.md)；Bash 和 PowerShell 各自携带 YAML 与实现，不依赖主工程源码。Computer Use 当前交付 Windows 交互桌面的 `screenshot`，通用桌面输入控制属于后续范围。
+[App 目录](../../apps/README.md)列出构建和加载入口。Shell 在同一独立模块内提供 Linux Bash 和 Windows PowerShell 7 两个平台包。Computer Use 当前交付 Windows 交互桌面的 `screenshot`，通用桌面输入控制属于后续范围。
 
 ## 规范与证据的关系
 

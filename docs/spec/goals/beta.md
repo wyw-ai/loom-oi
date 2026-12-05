@@ -40,7 +40,7 @@ Windows 使用 PowerShell 语法，不承诺 Bash 语法兼容。业务验收经
 
 2026-11-10 已记录 A01–A13 全部通过，详见[首版验收报告](../../reports/beta/acceptance-report.md)及[证据摘要](../../reports/beta/acceptance-evidence.json)。该轮使用显式 HTTPS/Token；随后追加的默认匿名访问、四种 HTTP/HTTPS × Token 配置、现有部署迁移与相应回归有[独立验证记录](../../reports/beta/access-verification.md)。两份证据按各自配置解释，不把旧模式结果改写为新模式结果。
 
-后续已将 Bash / PowerShell 拆成可移出主工程独立构建的 App，验证了既有 OIC 兼容、双端 600 秒执行和终端/故障回归，见[独立 App 验收](../../reports/beta/app-independence.md)。该报告明确本轮重跑范围；构建、健康检查和文档检查不能替代上述完成判据。
+当时将 Bash / PowerShell 拆成可移出主工程独立构建的 App，验证了既有 OIC 兼容、双端 600 秒执行和终端/故障回归，见[独立 App 验收](../../reports/beta/app-independence.md)。当前版本将这两个 App 收敛为跨平台 `shell`，两端沿用原有的两个 Action。上表和报告保留首版验收时的来源。现行绑定和迁移见[运行指南](../../guides/build-and-run.md#从旧终端-app-升级)。
 
 ## 已明确的限制
 
