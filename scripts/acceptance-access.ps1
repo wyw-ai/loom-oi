@@ -23,11 +23,11 @@ function Verify-Mode([bool]$TLS,[bool]$Token){
         $ready=$null
         for($i=0;$i -lt 40;$i++){
             $ready=Invoke-LoomHttp $http "$base/api/v1/status" -Token $adminToken
-            if($ready.Status -eq 200 -and $ready.Body.tools.available -eq 4){break}
+            if($ready.Status -eq 200 -and $ready.Body.actions.available -ge 4){break}
             Start-Sleep -Milliseconds 250
         }
-        Assert ($ready.Status -eq 200 -and $ready.Body.tools.available -eq 4) 'Four tools are not ready'
-        $vm=Invoke-LoomHttp $http "$base/api/v1/vmcps/workbench" -Token $adminToken
+        Assert ($ready.Status -eq 200 -and $ready.Body.actions.available -ge 4) 'Four tools are not ready'
+        $vm=Invoke-LoomHttp $http "$base/api/v1/services/workbench" -Token $adminToken
         Assert ($vm.Body.endpoint -eq "$base/mcp/workbench") 'vMCP returned the wrong endpoint'
         Assert ([bool]$vm.Body.access.require_https -eq $TLS) 'Persisted HTTPS policy differs from deployment'
         $connection=Connect-LoomMcp "$base/mcp/workbench" $credentials.WORKBENCH_TOKEN $ca

@@ -22,24 +22,17 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Build failed: $platform/$name" }
         }
     }
-    # Each App is an independent module. Ship only its declaration and worker,
-    # preserving the relative runtime command declared by app.yaml.
-    foreach ($app in @(
-        @{ Name = 'bash'; Platform = 'linux'; Binary = 'oiapp-bash' },
-        @{ Name = 'powershell'; Platform = 'windows'; Binary = 'oiapp-powershell.exe' }
-    )) {
-        $env:GOOS = $app.Platform
-        $source = Join-Path $root "apps/$($app.Name)"
-        $package = Join-Path $OutputDirectory "apps/$($app.Name)"
-        $runtime = Join-Path $package 'runtime'
-        New-Item -ItemType Directory -Force $runtime | Out-Null
-        Push-Location $source
-        try {
-            & $go build -trimpath -o (Join-Path $runtime $app.Binary) ./cmd/worker
-            if ($LASTEXITCODE -ne 0) { throw "Build failed: $($app.Platform)/$($app.Name) App" }
-        } finally { Pop-Location }
-        Copy-Item -LiteralPath (Join-Path $source 'app.yaml') -Destination (Join-Path $package 'app.yaml')
-    }
+    # The package command runs on the build host and selects the target worker.
+    $env:GOOS = $null
+    $env:GOARCH = $null
+    Push-Location (Join-Path $root 'apps/shell')
+    try {
+        foreach ($platform in 'linux','windows') {
+            $out = Join-Path $OutputDirectory "apps/shell-$platform"
+            & $go run ./cmd/package -os $platform -arch amd64 -out $out
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $platform/shell" }
+        }
+    } finally { Pop-Location }
 } finally {
     $env:GOOS = $oldOS
     $env:GOARCH = $oldArch

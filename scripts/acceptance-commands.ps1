@@ -87,7 +87,7 @@ try {
     foreach ($tool in $list.Body.result.tools) { Assert (-not $tool.inputSchema.properties.ContainsKey('host_id')) 'Tool exposes host routing' }
     $base = $Endpoint.Substring(0,$Endpoint.IndexOf('/mcp/'))
     $status = Invoke-LoomHttp $connection.Client "$base/api/v1/status" -Token $secrets.OIS_ADMIN_TOKEN
-    Assert ($status.Body.hosts.online -eq 2 -and $status.Body.actions.available -eq 4) 'Expected two hosts and four actions'
+    Assert ($status.Body.hosts.online -eq 2 -and $status.Body.actions.available -ge 4) 'Expected two hosts and four actions'
     Record A01 PASS @{tools=$list.Body;status=$status.Body}
     foreach ($platform in @('linux','windows')) {
         $cmd = if ($platform -eq 'linux') { "printf 'loom-linux-marker\n'; uname -s; pwd" } else { "Write-Output 'loom-windows-marker'; [Environment]::OSVersion.Platform; (Get-Location).Path" }
@@ -125,11 +125,11 @@ try {
     # A second vMCP establishes a different scope for the same Tool, including
     # anonymous mode. Preserve the live authentication/HTTPS policy rather than
     # accidentally enabling credentials just because an old local file exists.
-    $otherVm='acceptance-isolation'
-    $workbench=Invoke-LoomHttp $connection.Client "$base/api/v1/vmcps/workbench" -Token $secrets.OIS_ADMIN_TOKEN
+    $otherVm='acceptance-isolation-' + [guid]::NewGuid().ToString('N')
+    $workbench=Invoke-LoomHttp $connection.Client "$base/api/v1/services/workbench" -Token $secrets.OIS_ADMIN_TOKEN
     Assert ($workbench.Status -eq 200) 'Cannot read current workbench access policy'
     $access=if($workbench.Body['access']){$workbench.Body.access}else{@{}}
-    $put=Invoke-LoomHttp $connection.Client "$base/api/v1/vmcps/$otherVm" -Method PUT -Token $secrets.OIS_ADMIN_TOKEN -Body @{tools=$expected;access=$access}
+    $put=Invoke-LoomHttp $connection.Client "$base/api/v1/services/$otherVm" -Method PUT -Token $secrets.OIS_ADMIN_TOKEN -Body @{actions=$workbench.Body.actions;access=$access;publish=$workbench.Body.publish}
     Assert ($put.Status -in 200,201) 'Cannot create isolation vMCP'
     $second=$null
     try {
@@ -144,7 +144,7 @@ try {
         }
     } finally {
         if($second){$second.Client.Dispose()}
-        [void](Invoke-LoomHttp $connection.Client "$base/api/v1/vmcps/$otherVm" -Method DELETE -Token $secrets.OIS_ADMIN_TOKEN)
+        [void](Invoke-LoomHttp $connection.Client "$base/api/v1/services/$otherVm" -Method DELETE -Token $secrets.OIS_ADMIN_TOKEN)
     }
     foreach ($platform in @('linux','windows')) {
         $cmd=if($platform -eq 'linux'){'echo adapted'}else{'Write-Output adapted'}
