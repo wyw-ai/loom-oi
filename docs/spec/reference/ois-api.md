@@ -114,7 +114,7 @@ PUT 响应增加 `id`；GET 另增加 `online`。`online=true` 表示已有活�
   },
   "source": {
     "channel": "linux-151",
-    "app": "bash",
+    "app": "shell",
     "action": "exec_command"
   }
 }
@@ -356,7 +356,7 @@ OIS 检查通道存在、Host ID 匹配、该通道启用时的 Token 有效，�
   "host": {"id":"linux-151","name":"linux","os":"linux","arch":"amd64"},
   "apps": [
     {
-      "app": "bash",
+      "app": "shell",
       "ready": true,
       "actions": [
         {
@@ -388,7 +388,7 @@ OIS → OIC：
 {
   "type": "invoke",
   "call_id": "call_example",
-  "app": "bash",
+  "app": "shell",
   "action": "exec_command",
   "input": {"cmd":"printf 'hello\\n'"},
   "context": {"access_identity":"anonymous:workbench","vmcp_id":"workbench"}

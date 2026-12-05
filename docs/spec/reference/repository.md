@@ -11,8 +11,7 @@
 | `internal/ois/` | 中心配置、API、MCP、连接与调用交付 |
 | `internal/oic/` | 本地配置、输入适配、worker 生命周期与 OIS 连接 |
 | `internal/protocol/` | WS 和 JSONL 共用的业务无关消息结构 |
-| `apps/bash/` | 独立 Linux Bash App：YAML、Go 模块、worker、PTY/会话实现、依赖、构建与测试 |
-| `apps/powershell/` | 独立 Windows PowerShell App：YAML、Go 模块、worker、ConPTY/会话实现、依赖、构建与测试 |
+| [apps/shell](../../../apps/shell/README.md) | 独立 Go 模块，含清单模板、worker、会话与终端实现、构建和测试。Linux 包使用 Bash 和 PTY，Windows 包使用 PowerShell 7 和 ConPTY |
 | [apps/filesystem](../../../apps/filesystem/README.md) | 扩展版独立 Go 模块，根内文件操作、图像预览、平台包生成和测试 |
 | [apps/browser](../../../apps/browser/README.md) | 扩展版独立 Node.js / TypeScript 包，Playwright、Chromium、图像处理和原生平台打包 |
 | `internal/procgroup/` | OIC 的 Linux/Windows worker 进程托管及回收兜底；App 自有子进程管理实现 |
@@ -22,11 +21,11 @@
 | `scripts/` | 构建、部署、MCP 客户端、验收及辅助程序 |
 | `.github/workflows/test.yml` | Linux/Windows 测试、vet、Linux race 与 Windows 构建配置 |
 
-主模块为 `github.com/wyw-ai/loom-oi`；两个 App 分别是 `github.com/wyw-ai/loom-oi/apps/bash` 与 `github.com/wyw-ai/loom-oi/apps/powershell`，各自拥有 `go.mod` / `go.sum`，声明 Go 1.25.0。现有 CI 固定 Go 1.26.3。主模块不导入 App，App 也不导入主模块或彼此，不使用 `go.work` 或本地 `replace`；目录可整体复制到独立仓库构建。
+主模块为 `github.com/wyw-ai/loom-oi`。Shell 模块 `github.com/wyw-ai/loom-oi/apps/shell` 拥有独立的 `go.mod` 和 `go.sum`，整个目录可复制到仓库外构建。主模块和 Shell 各自通过 JSONL 协议接入，CI 使用 Go 1.26.3。
 
-`scripts/build.ps1` 分别进入三个模块构建：`dist/{linux,windows}-amd64/` 保存对应平台的 OIS/OIC；`dist/apps/bash/` 与 `dist/apps/powershell/` 是包含 YAML 和 runtime 的独立运行包。当前产物为 amd64。构建与运行要求见各自 [Bash README](../../../apps/bash/README.md)、[PowerShell README](../../../apps/powershell/README.md)。
+`scripts/build.ps1` 在 `dist/{linux,windows}-amd64/` 生成 OIS/OIC，在 `dist/apps/shell-linux/` 和 `dist/apps/shell-windows/` 生成对应平台的 amd64 Shell 包。单独构建 Shell 时输出到 App 内的 `dist/`。[构建步骤](../../../apps/shell/README.md)
 
-App 需要一份 YAML 描述及可用的 runtime 入口，描述文件名不强制为 `app.yaml`，runtime 也可以引用已安装程序。当前两个 App 使用 `app.yaml`，分别指向包内的 `runtime/oiapp-bash` 和 `runtime/oiapp-powershell.exe`。业务动作可以共同编译进一个 worker，不要求每个 Action 各建一个可执行文件或目录。配置路径解析和覆盖规则见 [App runtime](app-runtime.md)。
+App 需要一份 YAML 描述及可用的 runtime 入口。Shell 的发行清单均命名为 `app.yaml`，Linux 包启动 `runtime/oiapp-shell`，Windows 包启动 `runtime/oiapp-shell.exe`。两个 Action 共同使用同一个 worker。[App runtime](app-runtime.md)
 
 ## 文档入口
 
@@ -49,6 +48,6 @@ App 需要一份 YAML 描述及可用的 runtime 入口，描述文件名不强�
 
 OIS/OIC 的数据路径由配置决定；部署包、App、持久配置与运行状态的具体路径不是源码目录的固定要求。`state_dir` 的本地控制文件、OIS 的持久定义、OIC 的加载记录和 App 的内存执行状态互不等价，详见[配置参考](configuration.md)。
 
-代码验证使用 `go test -count=1 -timeout=180s ./...` 与 `go vet ./...`。根模块测试不包含嵌套模块：Bash 须在 Linux 单独测试，PowerShell 须在 Windows 单独测试；CI 将各 App 源码复制到仓库外，在 `GOWORK=off` 下独立构建、测试和 vet。Linux 对根模块和 Bash 另有 race 检查。真实 PTY/ConPTY、长命令和进程回收按目标平台与验收规格验证。文档维护检查链接、字段覆盖和来源，不以此声称功能测试重新通过。运行命令见[运行指南](../../guides/build-and-run.md)。
+代码验证使用 `go test -count=1 -timeout=180s ./...` 与 `go vet ./...`。CI 在 Linux 和 Windows 上分别测试独立 Shell 模块，并对 Linux 根模块和 Shell 运行 race 检查。真实 PTY/ConPTY、长命令和进程回收在目标平台验证。[运行指南](../../guides/build-and-run.md)
 
 当前工作使用 `beta` 独立 worktree；保留 main、alpha 和历史实验 worktree，尤其不修改 alpha 的未提交内容。规范维护和讨论归档不自动触发 commit、push、发布或重新部署。

@@ -25,7 +25,7 @@ function Remote-Service([string]$Command){
 function Wait-Ready($Connection){
     for($i=0;$i -lt 40;$i++){
         $s=Invoke-LoomHttp $Connection.Client "$base/api/v1/status" -Token $secrets.OIS_ADMIN_TOKEN
-        if($s.Status -eq 200 -and $s.Body.tools.available -eq 4){return}
+        if($s.Status -eq 200 -and $s.Body.actions.available -ge 4){return}
         Start-Sleep -Milliseconds 250
     }
     throw 'Four tools did not become available'

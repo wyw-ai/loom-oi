@@ -44,9 +44,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - app: bash
+          - app: shell
             os: ubuntu-latest
-          - app: powershell
+          - app: shell
             os: windows-latest
           - app: file-store
             os: ubuntu-latest
@@ -85,6 +85,13 @@ jobs:
       - if: runner.os == 'Linux'
         run: go test -race -count=1 -timeout=180s ./...
         working-directory: ${{ runner.temp }}/loom-oi-app-${{ matrix.app }}
+      - name: Exercise the packaged Shell through MCP
+        if: matrix.app == 'shell'
+        shell: pwsh
+        run: |
+          $targetOS = if ($IsWindows) { 'windows' } else { 'linux' }
+          $env:OI_SHELL_MANIFEST = Join-Path $env:RUNNER_TEMP "loom-oi-app-shell/dist/shell-$targetOS/app.yaml"
+          go test -tags oiapps -count=1 -run '^TestShell(Package|DeploymentMigration)$' ./internal/integration
   filesystem:
     strategy:
       fail-fast: false

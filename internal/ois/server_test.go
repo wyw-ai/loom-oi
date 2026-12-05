@@ -154,15 +154,24 @@ func fakeApps(app string) []protocol.AppInfo {
 }
 func (f *fixture) connect(channel string) *websocket.Conn {
 	f.t.Helper()
-	app, bearer := "bash", "secret-linux"
+	app := "bash"
 	if channel == "windows-local" {
-		app, bearer = "powershell", "secret-windows"
+		app = "powershell"
+	}
+	return f.connectWithApps(channel, fakeApps(app))
+}
+
+func (f *fixture) connectWithApps(channel string, apps []protocol.AppInfo) *websocket.Conn {
+	f.t.Helper()
+	hostOS, bearer := "linux", "secret-linux"
+	if channel == "windows-local" {
+		hostOS, bearer = "windows", "secret-windows"
 	}
 	c := f.dial(channel, channel, bearer)
 	if frame := readTestFrame(f.t, c); frame.Type != "bound" {
 		f.t.Fatalf("bind: %+v", frame)
 	}
-	if err := c.WriteJSON(protocol.Frame{Type: "register", Host: &protocol.HostInfo{ID: channel, Name: channel, OS: app, Arch: "amd64"}, Apps: fakeApps(app)}); err != nil {
+	if err := c.WriteJSON(protocol.Frame{Type: "register", Host: &protocol.HostInfo{ID: channel, Name: channel, OS: hostOS, Arch: "amd64"}, Apps: apps}); err != nil {
 		f.t.Fatal(err)
 	}
 	if frame := readTestFrame(f.t, c); frame.Type != "registered" {

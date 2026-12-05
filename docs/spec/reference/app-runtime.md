@@ -4,7 +4,7 @@
 
 第 7 节规定本分支实现的 `content.v1` 结果契约。旧 beta 只交付 JSON。两个新 App 的 Action 和机器契约见[官方 oiapp 参考](oiapps/README.md)。
 
-OIC 根据声明加载、绑定和转交，不包含 Bash / PowerShell 的业务分支。App 可以使用不同语言实现；现有 Bash / PowerShell App 各自是可移出主工程构建的 Go 模块，运行入口分别为 `oiapp-bash` / `oiapp-powershell.exe`。YAML 与实现、依赖、测试、构建入口同属一个 App 包；它们不引用 OIC 内部代码，也不要求未来 App 采用相同语言或内部结构。
+OIC 根据声明加载并调用 App。Shell 是可在主工程之外构建的独立 Go 模块，自行管理 Bash / PowerShell 进程和会话。
 
 ## 1. App 包与 YAML
 
@@ -12,15 +12,17 @@ OIC 根据声明加载、绑定和转交，不包含 Bash / PowerShell 的业务
 
 ```text
 apps/
-  bash/
+  shell-linux/
     app.yaml
-    runtime/oiapp-bash
-  powershell/
+    runtime/oiapp-shell
+  shell-windows/
     app.yaml
-    runtime/oiapp-powershell.exe
+    runtime/oiapp-shell.exe
 ```
 
-完整定义分别见 [Bash App](../../../apps/bash/app.yaml) 和 [PowerShell App](../../../apps/powershell/app.yaml)。App YAML 必须只有一个文档；根、`app` 和 Action 结构中的未知字段会被拒绝。Schema 和 runtime 是独立的映射结构，其支持边界见下文。
+构建器为目标系统生成清单，并在 Action 描述中写明 Bash 或 PowerShell 7。实际加载对应发行目录里的 `app.yaml`。[Shell 清单模板](../../../apps/shell/app.yaml.tmpl)
+
+App YAML 只接受一个文档，根、`app` 和 Action 结构中的未知字段会被拒绝。Schema 与 runtime 的映射规则见下表。
 
 | 字段 | 类型 | 必填 / 默认 | 含义与约束 |
 | --- | --- | --- | --- |
@@ -104,7 +106,7 @@ input_schema:
 | 非空 `runtime` | 根默认加 Action 顶层覆盖 | 该 Action 独立 worker |
 | 仅 Action 声明 `runtime.command` | 使用自身入口 | 该 Action 独立 worker，不要求存在根入口 |
 
-实例不按 `command` 文本相等自动合并。不同 App 加载也不会共享根 worker。现有 Bash 与 PowerShell App 各自的两个 Action 都继承本 App 根 runtime，才能访问同一内存执行后端；把某一个 Action 改为非空 runtime 覆盖，不会自动获得另一个实例的 session。
+每个 runtime 实例独立管理 worker，即便命令文本相同也会分别启动。Shell 的两个 Action 继承本机实例的根 runtime，因而能在同一 worker 内关联命令执行和后续输入。不同 Host 的 worker 各自持有会话。
 
 每个 worker 启动时收到同一 App 对应的 `app_config.<app.code>`，不按 Action 再拆分配置。OIC YAML 和 `app_config` 在 OIC 启动时读取；修改这些配置须重启 OIC，单独 `unload/load` 不会重新读取 OIC 配置文件。App 定义文件本身在每次 `load` 时读取。
 

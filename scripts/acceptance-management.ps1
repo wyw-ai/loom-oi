@@ -40,7 +40,7 @@ function Wait-Ready {
     do {
         try {
             $r = Invoke-LoomHttp -Client $client -Url "$BaseUrl/api/v1/status" -Token $secrets.OIS_ADMIN_TOKEN
-            if ($r.Status -eq 200 -and $r.Body.tools.available -ge 4 -and $r.Body.hosts.online -ge 2) { return $r }
+            if ($r.Status -eq 200 -and $r.Body.actions.available -ge 4 -and $r.Body.hosts.online -ge 2) { return $r }
         } catch { }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
@@ -51,16 +51,16 @@ try {
         $r = Invoke-LoomHttp -Client $client -Url "$BaseUrl/api/v1/status" -Token $token
         Assert ($r.Status -eq 401) 'Non-management credentials accessed management APIs.'
     }
-    $paths = @('status', 'channels', 'tools', 'vmcps', 'vmcps/workbench', 'hosts', 'actions')
+    $paths = @('status', 'channels', 'tools', 'vmcps', 'services/workbench', 'hosts', 'actions')
     foreach ($binding in @(
-        @{host='linux-151';app='bash';prefix='linux'},
-        @{host='windows-local';app='powershell';prefix='windows'}
+        @{host='linux-151'},
+        @{host='windows-local'}
     )) {
-        $ch = $binding.host; $app = $binding.app; $prefix = $binding.prefix
+        $ch = $binding.host; $app = 'shell'
         $paths += @("channels/$ch", "channels/$ch/apps", "hosts/$ch", "hosts/$ch/apps", "hosts/$ch/actions",
             "channels/$ch/apps/$app/actions", "actions?host_id=$ch&channel=$ch&app=$app")
         foreach ($action in @('exec_command','write_stdin')) {
-            $paths += "tools/${prefix}_$action", "channels/$ch/apps/$app/actions/$action"
+            $paths += "channels/$ch/apps/$app/actions/$action"
         }
     }
     foreach ($path in $paths) { $null = Api GET $path }

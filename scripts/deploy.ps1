@@ -11,6 +11,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'McpClient.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'ShellDeployment.psm1') -Force
 if ([bool]$CertFile -ne [bool]$KeyFile -or (($CertFile -or $CAFile) -and -not $EnableHttps)) { throw 'Supply CertFile and KeyFile together with EnableHttps; CAFile is HTTPS-only.' }
 $root = Split-Path $PSScriptRoot -Parent
 $DeploymentRoot = [System.IO.Path]::GetFullPath($DeploymentRoot)
@@ -22,8 +23,8 @@ if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build.ps1') }
 # Check the complete deployment input before changing an existing service.
 foreach ($artifact in @(
     'linux-amd64/ois', 'linux-amd64/oic', 'windows-amd64/oic.exe',
-    'apps/bash/app.yaml', 'apps/bash/runtime/oiapp-bash',
-    'apps/powershell/app.yaml', 'apps/powershell/runtime/oiapp-powershell.exe'
+    'apps/shell-linux/app.yaml', 'apps/shell-linux/runtime/oiapp-shell',
+    'apps/shell-windows/app.yaml', 'apps/shell-windows/runtime/oiapp-shell.exe'
 )) {
     if (-not (Test-Path -LiteralPath (Join-Path $root "dist/$artifact") -PathType Leaf)) {
         throw "Missing deployment artifact: dist/$artifact. Run scripts/build.ps1 first."
@@ -48,6 +49,22 @@ if($EnableHttps -and -not $CertFile){$CertFile=Join-Path $tls 'server.crt';$KeyF
 $baseUrl=if($EnableHttps){'https://121.199.175.151:25100'}else{'http://121.199.175.151:25100'}
 $linux = Join-Path $DeploymentRoot 'linux'
 $windows = Join-Path $DeploymentRoot 'windows'
+# Only the loaded records owned by this deployment qualify for automatic migration.
+$linuxLegacyManifest = "$RemoteDirectory/apps/bash/app.yaml"
+$windowsLegacyManifest = Join-Path $windows 'apps/powershell/app.yaml'
+$linuxRecords = & ssh @sshOptions $Remote "if [ -f '$RemoteDirectory/state/oic/loaded.json' ]; then cat '$RemoteDirectory/state/oic/loaded.json'; fi"
+Check-Exit 'Read Linux loaded App records'
+$linuxLegacy = $false
+if ($linuxRecords) {
+    $records = ($linuxRecords -join "`n") | ConvertFrom-Json
+    $linuxLegacy = @($records.apps | Where-Object { $_.app -ceq 'bash' -and $_.path -ceq $linuxLegacyManifest }).Count -gt 0
+}
+$windowsRecords = Join-Path $windows 'state/oic/loaded.json'
+$windowsLegacy = $false
+if (Test-Path -LiteralPath $windowsRecords -PathType Leaf) {
+    $records = Get-Content -LiteralPath $windowsRecords -Raw | ConvertFrom-Json
+    $windowsLegacy = @($records.apps | Where-Object { $_.app -ceq 'powershell' -and $_.path -eq $windowsLegacyManifest }).Count -gt 0
+}
 $previousBaseUrl=''
 if(Test-Path -LiteralPath (Join-Path $linux 'ois.yaml')){
     $previousConfig=Get-Content -LiteralPath (Join-Path $linux 'ois.yaml') -Raw
@@ -78,16 +95,15 @@ $linuxConfig = (Get-Content -LiteralPath (Join-Path $linux 'oic.yaml') -Raw).Rep
 $linuxConfig=$linuxConfig.Replace('http://121.199.175.151:25100',$baseUrl)
 if($RequireToken){$linuxConfig=$linuxConfig.Replace('  # credential_env:','  credential_env:')}
 if($EnableHttps -and $CAFile){$linuxConfig=$linuxConfig.Replace('  # ca_file:','  ca_file:')}
+if ($linuxLegacy) {
+    $linuxConfig = $linuxConfig.Replace('  shell:', '  shell: &deployed_shell') + "`n  bash: *deployed_shell`n"
+}
 [IO.File]::WriteAllText((Join-Path $linux 'oic.yaml'), $linuxConfig)
 foreach ($name in @('ois', 'oic')) { Copy-Item -LiteralPath (Join-Path $root "dist/linux-amd64/$name") -Destination (Join-Path $linux "bin/$name") }
-$appLinux = Join-Path $linux 'apps/bash'
+$appLinux = Join-Path $linux 'apps/shell'
 New-Item -ItemType Directory -Force (Join-Path $appLinux 'runtime') | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'dist/apps/bash/app.yaml') -Destination (Join-Path $appLinux 'app.yaml')
-Copy-Item -LiteralPath (Join-Path $root 'dist/apps/bash/runtime/oiapp-bash') -Destination (Join-Path $appLinux 'runtime/oiapp-bash')
-# Remove only the obsolete shared worker files from this deployment's staging.
-foreach ($obsolete in @((Join-Path $linux 'bin/oiapp-terminal'), (Join-Path $appLinux 'runtime/oiapp-terminal'))) {
-    if (Test-Path -LiteralPath $obsolete -PathType Leaf) { Remove-Item -LiteralPath $obsolete -Force }
-}
+Copy-Item -LiteralPath (Join-Path $root 'dist/apps/shell-linux/app.yaml') -Destination (Join-Path $appLinux 'app.yaml')
+Copy-Item -LiteralPath (Join-Path $root 'dist/apps/shell-linux/runtime/oiapp-shell') -Destination (Join-Path $appLinux 'runtime/oiapp-shell')
 $envText = ($credentials.GetEnumerator() | Sort-Object Name | ForEach-Object {
     if($_.Name -notmatch '^[A-Z_]+$' -or [string]$_.Value -match "['`r`n]"){throw 'Unexpected credential environment encoding'}
     "$($_.Name)='$($_.Value)'"
@@ -101,15 +117,13 @@ if(-not $EnableHttps -and ($previousBaseUrl -like 'https:*' -or $previousConfig 
     # deployment-owned policy through the old live API before replacing TLS.
     $oldHttp=New-LoomHttpClient -CAFile $previousCA
     try{
-        $all=Invoke-LoomHttp $oldHttp "$previousBaseUrl/api/v1/vmcps" -Token $credentials['OIS_ADMIN_TOKEN']
+        $all=Invoke-LoomHttp $oldHttp "$previousBaseUrl/api/v1/services" -Token $credentials['OIS_ADMIN_TOKEN']
         if($all.Status -ne 200){throw 'Cannot inspect existing HTTPS policies before migration'}
-        foreach($vm in $all.Body.items){if($vm.id -ne 'workbench' -and $vm.access['require_https']){throw "vMCP $($vm.id) still requires HTTPS; retain its HTTPS listener before switching this deployment."}}
-        $r=Invoke-LoomHttp $oldHttp "$previousBaseUrl/api/v1/vmcps/workbench" -Token $credentials['OIS_ADMIN_TOKEN']
-        if($r.Status -ne 200){throw "Read previous workbench failed: $($r.Raw)"}
-        if($r.Body.access['require_https']){
-            $r.Body.access.require_https=$false
-            $updated=Invoke-LoomHttp $oldHttp "$previousBaseUrl/api/v1/vmcps/workbench" -Method PUT -Token $credentials['OIS_ADMIN_TOKEN'] -Body @{tools=$r.Body.tools;access=$r.Body.access}
-            if($updated.Status -ne 200){throw "Previous HTTPS policy update failed: $($updated.Raw)"}
+        foreach ($svc in $all.Body.items) {
+            if (!$svc.access.require_https) { continue }
+            if ($svc.id -cne 'workbench') { throw "Service $($svc.id) requires its HTTPS listener." }
+            $policy = @{require_https=$false; credential_env=$svc.access.credential_env}
+            $null = Update-LoomShellWorkbench -Client $oldHttp -BaseUrl $previousBaseUrl -AdminToken $credentials['OIS_ADMIN_TOKEN'] -Access $policy
         }
     }finally{$oldHttp.Dispose()}
 }
@@ -119,12 +133,16 @@ if((Test-Path $localOic) -and (Test-Path $localConfig)){
     $previousStatus=& $localOic --config $localConfig status | ConvertFrom-Json
     if($previousStatus.running){& $localOic --config $localConfig stop;Check-Exit 'Windows OIC stop';$previousProcess=Get-Process -Id $previousStatus.pid -ErrorAction SilentlyContinue;if($previousProcess){$previousProcess|Wait-Process -Timeout 15}}
 }
-$remoteStop = "if [ -d '$RemoteDirectory' ]; then cd '$RemoteDirectory' && { if [ -f secrets.env ]; then set -a; . ./secrets.env; set +a; fi; if [ -x bin/oic ]; then bin/oic --config oic.yaml stop || true; fi; if [ -x bin/ois ]; then bin/ois --config ois.yaml stop || true; fi; rm -f -- bin/oiapp-terminal apps/bash/runtime/oiapp-terminal; }; fi; mkdir -p '$RemoteDirectory'; chmod 700 '$RemoteDirectory'"
+$remoteStop = "if [ -d '$RemoteDirectory' ]; then cd '$RemoteDirectory' && { if [ -f secrets.env ]; then set -a; . ./secrets.env; set +a; fi; if [ -x bin/oic ]; then bin/oic --config oic.yaml stop || true; fi; if [ -x bin/ois ]; then bin/ois --config ois.yaml stop || true; fi; }; fi; mkdir -p '$RemoteDirectory'; chmod 700 '$RemoteDirectory'"
 & ssh @sshOptions $Remote $remoteStop
 Check-Exit 'Remote preparation'
-& scp @sshOptions -r (Join-Path $linux 'bin') (Join-Path $linux 'apps') (Join-Path $linux 'tls') (Join-Path $linux 'ois.yaml') (Join-Path $linux 'oic.yaml') (Join-Path $linux 'secrets.env') "${Remote}:$RemoteDirectory/"
+& scp @sshOptions -r (Join-Path $linux 'bin') (Join-Path $linux 'tls') (Join-Path $linux 'ois.yaml') (Join-Path $linux 'oic.yaml') (Join-Path $linux 'secrets.env') "${Remote}:$RemoteDirectory/"
 Check-Exit 'Linux upload'
-$remoteStart = "cd '$RemoteDirectory' && mkdir -p workspace && chmod 600 secrets.env && { if [ -f tls/server.key ]; then chmod 600 tls/server.key; fi; } && chmod +x bin/* apps/bash/runtime/* && set -a && . ./secrets.env && set +a && bin/ois --config ois.yaml start"
+& ssh @sshOptions $Remote "mkdir -p '$RemoteDirectory/apps'"
+Check-Exit 'Linux App directory'
+& scp @sshOptions -r $appLinux "${Remote}:$RemoteDirectory/apps/"
+Check-Exit 'Linux Shell package upload'
+$remoteStart = "cd '$RemoteDirectory' && mkdir -p workspace && chmod 600 secrets.env && { if [ -f tls/server.key ]; then chmod 600 tls/server.key; fi; } && chmod +x bin/* apps/shell/runtime/* && set -a && . ./secrets.env && set +a && bin/ois --config ois.yaml start"
 & ssh @sshOptions $Remote $remoteStart
 Check-Exit 'Linux startup'
 
@@ -141,13 +159,10 @@ try{
         $r=Invoke-LoomHttp $http "$baseUrl/api/v1/channels/$channel" -Method PUT -Token $adminToken -Body $body
         if($r.Status -ne 200){throw "Update channel failed: $($r.Raw)"}
     }
-    $r=Invoke-LoomHttp $http "$baseUrl/api/v1/vmcps/workbench" -Token $adminToken
-    if($r.Status -ne 200){throw "Read workbench failed: $($r.Raw)"}
     $access=@{require_https=$EnableHttps.IsPresent};if($RequireToken){$access.credential_env='WORKBENCH_TOKEN'}
-    $r=Invoke-LoomHttp $http "$baseUrl/api/v1/vmcps/workbench" -Method PUT -Token $adminToken -Body @{tools=$r.Body.tools;access=$access}
-    if($r.Status -ne 200){throw "Update workbench failed: $($r.Raw)"}
+    $null = Update-LoomShellWorkbench -Client $http -BaseUrl $baseUrl -AdminToken $adminToken -Access $access
     $otherCredentialReferences=$false
-    foreach($kind in @('channels','vmcps')){
+    foreach($kind in @('channels','services')){
         $all=Invoke-LoomHttp $http "$baseUrl/api/v1/$kind" -Token $adminToken
         if($all.Status -ne 200){throw 'Cannot inspect remaining credential references'}
         foreach($item in $all.Body.items){$reference=if($kind -eq 'channels'){$item['credential_env']}else{$item.access['credential_env']};if($reference){$otherCredentialReferences=$true}}
@@ -158,7 +173,7 @@ if(-not $RequireToken -and -not $otherCredentialReferences){
     & scp @sshOptions (Join-Path $linux 'secrets.env') "${Remote}:$RemoteDirectory/secrets.env";Check-Exit 'Clear inactive environment'
     & ssh @sshOptions $Remote "cd '$RemoteDirectory' && chmod 600 secrets.env && bin/ois --config ois.yaml stop && bin/ois --config ois.yaml start";Check-Exit 'OIS start without token environment'
 }
-& ssh @sshOptions $Remote "cd '$RemoteDirectory' && set -a && . ./secrets.env && set +a && bin/oic --config oic.yaml start && bin/oic --config oic.yaml load apps/bash/app.yaml"
+& ssh @sshOptions $Remote "cd '$RemoteDirectory' && set -a && . ./secrets.env && set +a && bin/oic --config oic.yaml start && bin/oic --config oic.yaml load apps/shell/app.yaml"
 Check-Exit 'Linux OIC startup'
 
 $localOic = Join-Path $windows 'bin/oic.exe'
@@ -172,18 +187,19 @@ if ((Test-Path -LiteralPath $localOic) -and (Test-Path -LiteralPath $localConfig
     }
 }
 Copy-Item -LiteralPath (Join-Path $root 'dist/windows-amd64/oic.exe') -Destination $localOic
-$appWindows = Join-Path $windows 'apps/powershell'
+$appWindows = Join-Path $windows 'apps/shell'
 New-Item -ItemType Directory -Force (Join-Path $appWindows 'runtime') | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'dist/apps/powershell/runtime/oiapp-powershell.exe') -Destination (Join-Path $appWindows 'runtime/oiapp-powershell.exe')
-Copy-Item -LiteralPath (Join-Path $root 'dist/apps/powershell/app.yaml') -Destination (Join-Path $appWindows 'app.yaml')
-$obsoleteWorker = Join-Path $appWindows 'runtime/oiapp-terminal.exe'
-if (Test-Path -LiteralPath $obsoleteWorker -PathType Leaf) { Remove-Item -LiteralPath $obsoleteWorker -Force }
+Copy-Item -LiteralPath (Join-Path $root 'dist/apps/shell-windows/runtime/oiapp-shell.exe') -Destination (Join-Path $appWindows 'runtime/oiapp-shell.exe')
+Copy-Item -LiteralPath (Join-Path $root 'dist/apps/shell-windows/app.yaml') -Destination (Join-Path $appWindows 'app.yaml')
 $template = Get-Content -LiteralPath (Join-Path $root 'examples/oic.windows.yaml') -Raw
 $template=$template.Replace('http://121.199.175.151:25100',$baseUrl)
 if($RequireToken){$template=$template.Replace('  # credential_env:','  credential_env:')}
 if($EnableHttps -and $CAFile){$template=$template.Replace('  # ca_file:','  ca_file:')}
 $actualCwd = (Join-Path $windows 'workspace').Replace("'", "''")
 $template = [regex]::Replace($template, "(?m)^    default_cwd:.*$", "    default_cwd: '$actualCwd'")
+if ($windowsLegacy) {
+    $template = $template.Replace('  shell:', '  shell: &deployed_shell') + "`n  powershell: *deployed_shell`n"
+}
 [IO.File]::WriteAllText($localConfig, $template)
 $oldToken = $env:WINDOWS_CHANNEL_TOKEN
 try {
@@ -191,5 +207,27 @@ try {
     & $localOic --config $localConfig start; Check-Exit 'Windows OIC start'
     & $localOic --config $localConfig load (Join-Path $appWindows 'app.yaml'); Check-Exit 'Windows App load'
 } finally { $env:WINDOWS_CHANNEL_TOKEN = $oldToken }
+# Change fixed sources only after both new packages load. Unmigrated services
+# can continue to use an installed old package on their original channel.
+if ($linuxLegacy -or $windowsLegacy) {
+    $owned = @()
+    if ($linuxLegacy) { $owned += 'linux-151' }
+    if ($windowsLegacy) { $owned += 'windows-local' }
+    $http = New-LoomHttpClient -CAFile $CAFile
+    try {
+        $null = Update-LoomShellWorkbench -Client $http -BaseUrl $baseUrl -AdminToken $adminToken -OwnedChannels $owned
+        $published = Invoke-LoomHttp $http "$baseUrl/api/v1/services" -Token $adminToken
+        if ($published.Status -ne 200) { throw 'Cannot inspect remaining Shell bindings' }
+        $sources = @($published.Body.items | ForEach-Object { $_.actions } | ForEach-Object { $_.source })
+        if ($linuxLegacy -and !($sources | Where-Object { $_.channel -ceq 'linux-151' -and $_.app -ceq 'bash' })) {
+            & ssh @sshOptions $Remote "cd '$RemoteDirectory' && bin/oic --config oic.yaml unload bash"
+            Check-Exit 'Unload migrated Linux Bash App'
+        }
+        if ($windowsLegacy -and !($sources | Where-Object { $_.channel -ceq 'windows-local' -and $_.app -ceq 'powershell' })) {
+            & $localOic --config $localConfig unload powershell
+            Check-Exit 'Unload migrated Windows PowerShell App'
+        }
+    } finally { $http.Dispose() }
+}
 @{base_url=$baseUrl;endpoint="$baseUrl/mcp/workbench";https=$EnableHttps.IsPresent;require_token=$RequireToken.IsPresent;ca_file=$CAFile}|ConvertTo-Json|Set-Content (Join-Path $DeploymentRoot 'deployment.json') -Encoding utf8NoBOM
 Write-Output "Deployed $baseUrl/mcp/workbench (HTTPS=$($EnableHttps.IsPresent), Token=$($RequireToken.IsPresent))."

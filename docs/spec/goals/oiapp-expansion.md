@@ -1,6 +1,6 @@
 # Filesystem 与 Browser 扩展目标
 
-2026-11-20 封板。目标是让 Agent 通过既有 HTTP API 或 MCP，在提供方指定的机器上读写工作目录、操作网页，并按需看见图片或页面的渲染结果。设计与接口契约已确认。当前 beta 已交付 Bash 和 PowerShell；扩展版的两个 App 均已在 Windows 跑通。Filesystem 已在 Linux amd64 和 arm64 走通 REST 与 MCP，Browser 已在 Ubuntu 24.04 x64 上使用包内 Chromium 和非 root 沙箱跑通相同的端到端调用。[分平台开发验证](../../reports/oiapp-expansion/verification.md) [beta 已交付范围](beta.md) · [两个 App 的接口契约](../reference/oiapps/README.md)
+2026-11-20 封板。目标是让 Agent 通过既有 HTTP API 或 MCP，在提供方指定的机器上读写工作目录、操作网页，并按需看见图片或页面的渲染结果。设计与接口契约已确认。当时的 beta 已交付 Bash 和 PowerShell；扩展版的两个 App 均已在 Windows 跑通。Filesystem 已在 Linux amd64 和 arm64 走通 REST 与 MCP，Browser 已在 Ubuntu 24.04 x64 上使用包内 Chromium 和非 root 沙箱跑通相同的端到端调用。[分平台开发验证](../../reports/oiapp-expansion/verification.md) [beta 已交付范围](beta.md) · [两个 App 的接口契约](../reference/oiapps/README.md)
 
 ## 能力与归属
 

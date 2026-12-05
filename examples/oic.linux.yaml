@@ -7,8 +7,7 @@ ois:
   # ca_file: ./tls/ca.crt # Only for HTTPS with a private CA.
 state_dir: ./state/oic
 app_config:
-  bash:
-    shell_kind: bash
+  shell:
     shell_path: /usr/bin/bash
     default_cwd: /home/admin/loom-oi-beta/workspace
     env: {LANG: C.UTF-8}

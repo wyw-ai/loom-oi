@@ -21,8 +21,8 @@ if ($PSBoundParameters.ContainsKey('AdminToken')) { $secrets.OIS_ADMIN_TOKEN = $
 $windowsRoot = Join-Path $DeploymentRoot 'windows'
 $localOic = Join-Path $windowsRoot 'bin/oic.exe'
 $localConfig = Join-Path $windowsRoot 'oic.yaml'
-$localApp = Join-Path $windowsRoot 'apps/powershell/app.yaml'
-$localWorker = [IO.Path]::GetFullPath((Join-Path $windowsRoot 'apps/powershell/runtime/oiapp-powershell.exe'))
+$localApp = Join-Path $windowsRoot 'apps/shell/app.yaml'
+$localWorker = [IO.Path]::GetFullPath((Join-Path $windowsRoot 'apps/shell/runtime/oiapp-shell.exe'))
 $sshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=yes')
 $reports = Join-Path $DeploymentRoot 'reports'
 New-Item -ItemType Directory -Force $reports | Out-Null
@@ -38,7 +38,7 @@ function Invoke-Oic([string]$Platform, [string]$Command) {
     if ($Platform -eq 'windows') {
         $arguments = @('--config', $localConfig, $Command)
         if ($Command -eq 'load') { $arguments += $localApp }
-        if ($Command -eq 'unload') { $arguments += 'powershell' }
+        if ($Command -eq 'unload') { $arguments += 'shell' }
         $oldToken = $env:WINDOWS_CHANNEL_TOKEN
         try {
             if ($UseCredentials) { $env:WINDOWS_CHANNEL_TOKEN = $secrets.WINDOWS_CHANNEL_TOKEN }
@@ -47,7 +47,7 @@ function Invoke-Oic([string]$Platform, [string]$Command) {
         } finally { $env:WINDOWS_CHANNEL_TOKEN = $oldToken }
     } else {
         if ($Command -notin @('status', 'apps', 'load', 'unload', 'start', 'stop')) { throw 'Unsupported OIC operation' }
-        $extra = switch ($Command) { 'load' { ' apps/bash/app.yaml' } 'unload' { ' bash' } default { '' } }
+        $extra = switch ($Command) { 'load' { ' apps/shell/app.yaml' } 'unload' { ' shell' } default { '' } }
         $shell = "cd '$RemoteDirectory' && { if [ -f secrets.env ]; then set -a; . ./secrets.env; set +a; fi; } && bin/oic --config oic.yaml $Command$extra"
         $raw = & ssh @sshOptions $Remote $shell
         if ($LASTEXITCODE -ne 0) { throw "Linux OIC $Command failed ($LASTEXITCODE)" }
@@ -129,9 +129,9 @@ function Inspect-Processes([string]$Platform, [int[]]$ProcessIds) {
 }
 function Find-Worker([string]$Platform, [int]$OicProcessId) {
     if ($Platform -eq 'linux') {
-        $rows = @(Invoke-LinuxProbe @{ action = 'worker'; exe = "$RemoteDirectory/apps/bash/runtime/oiapp-bash"; oic_pid = $OicProcessId })
+        $rows = @(Invoke-LinuxProbe @{ action = 'worker'; exe = "$RemoteDirectory/apps/shell/runtime/oiapp-shell"; oic_pid = $OicProcessId })
     } else {
-        $rows = @(Get-CimInstance Win32_Process -Filter "Name='oiapp-powershell.exe'" | Where-Object {
+        $rows = @(Get-CimInstance Win32_Process -Filter "Name='oiapp-shell.exe'" | Where-Object {
             $_.ExecutablePath -and [IO.Path]::GetFullPath($_.ExecutablePath) -eq $localWorker -and $_.ParentProcessId -eq $OicProcessId
         } | ForEach-Object { Get-WindowsProcess ([int]$_.ProcessId) })
     }
@@ -170,14 +170,13 @@ function Wait-OriginalProcessesGone([string]$Platform, [array]$Before) {
 function Ensure-Ready([string]$Platform) {
     $status = Invoke-Oic $Platform status
     if (-not $status.running) { [void](Invoke-Oic $Platform start) }
-    $appCode = if ($Platform -eq 'linux') { 'bash' } else { 'powershell' }
     $apps = @(Invoke-Oic $Platform apps)
-    $app = @($apps | Where-Object { $_.app -eq $appCode })
+    $app = @($apps | Where-Object { $_.app -eq 'shell' })
     if ($app.Count -gt 0 -and -not $app[0].ready) { [void](Invoke-Oic $Platform unload); $app = @() }
     if ($app.Count -eq 0) { [void](Invoke-Oic $Platform load) }
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {
-        $app = @((Invoke-Oic $Platform apps) | Where-Object { $_.app -eq $appCode })
+        $app = @((Invoke-Oic $Platform apps) | Where-Object { $_.app -eq 'shell' })
         if ($app.Count -eq 1 -and $app[0].ready -and $app[0].registered) { return $app[0] }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
@@ -240,7 +239,7 @@ try {
 
                 if ($trigger -eq 'worker_crash') {
                     if ($platform -eq 'linux') {
-                        $killed = Invoke-LinuxProbe @{ action = 'kill_worker'; worker = $worker; exe = "$RemoteDirectory/apps/bash/runtime/oiapp-bash"; oic_pid = [int]$status.pid }
+                        $killed = Invoke-LinuxProbe @{ action = 'kill_worker'; worker = $worker; exe = "$RemoteDirectory/apps/shell/runtime/oiapp-shell"; oic_pid = [int]$status.pid }
                     } else {
                         $current = Get-WindowsProcess ([int]$worker.pid)
                         Assert ($current.alive -and $current.born -eq $worker.born -and $current.exe -eq $localWorker -and $current.parent -eq $status.pid) 'Worker identity changed; refusing termination'

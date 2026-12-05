@@ -52,6 +52,17 @@ func waitUntil(t *testing.T, description string, check func() bool) {
 
 func startApp(t *testing.T, app string, settings object) *consumer {
 	t.Helper()
+	sample, err := os.ReadFile("../../docs/spec/reference/oiapps/examples/ois.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, pkg, tools := startConfiguredApp(t, app, settings, sample)
+	assertPublishedActions(t, pkg, tools)
+	return c
+}
+
+func startConfiguredApp(t *testing.T, app string, settings object, config []byte) (*consumer, string, []any) {
+	t.Helper()
 	pkg := os.Getenv("OI_" + strings.ToUpper(app) + "_MANIFEST")
 	if pkg == "" {
 		t.Fatalf("set OI_%s_MANIFEST to the built package app.yaml", strings.ToUpper(app))
@@ -60,12 +71,8 @@ func startApp(t *testing.T, app string, settings object) *consumer {
 	t.Setenv("OI_DEMO_ADMIN_TOKEN", "test-admin")
 	t.Setenv("OI_CHANNEL_TOKEN", "test-channel")
 	t.Setenv("OI_WORKBENCH_TOKEN", "test-consumer")
-	sample, err := os.ReadFile("../../docs/spec/reference/oiapps/examples/ois.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	oisPath := filepath.Join(dir, "ois.yaml")
-	if err := os.WriteFile(oisPath, sample, 0600); err != nil {
+	if err := os.WriteFile(oisPath, config, 0600); err != nil {
 		t.Fatal(err)
 	}
 	center, err := ois.New(oisPath)
@@ -121,8 +128,7 @@ func startApp(t *testing.T, app string, settings object) *consumer {
 	}
 	c.post("/mcp/workbench", object{"jsonrpc": "2.0", "method": "notifications/initialized"})
 	listed, _ := c.post("/mcp/workbench", object{"id": 2, "jsonrpc": "2.0", "method": "tools/list"})
-	assertPublishedActions(t, pkg, listed["result"].(object)["tools"].([]any))
-	return c
+	return c, pkg, listed["result"].(object)["tools"].([]any)
 }
 
 // Only report the official worker's fixed startup diagnostic in this test's fresh log directory.

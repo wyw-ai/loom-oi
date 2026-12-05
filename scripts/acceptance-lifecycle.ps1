@@ -29,11 +29,11 @@ $report = Join-Path $reports "lifecycle-$([DateTime]::UtcNow.ToString('yyyyMMdd-
 $runId = [Guid]::NewGuid().ToString('N').Substring(0, 10)
 $sshOptions = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=yes')
 $expectedTools = @('linux_exec_command', 'linux_write_stdin', 'windows_exec_command', 'windows_write_stdin')
-$createdTools = [Collections.Generic.List[string]]::new()
+$fixtureMembers = @()
 $loadedFixtures = [Collections.Generic.List[hashtable]]::new()
 $restartRecovery = [Collections.Generic.List[string]]::new()
 $connection = $null
-$originalVM = $null
+$originalService = $null
 
 function Record([string]$Case, [string]$Step, $Evidence) {
     @{ timestamp = [DateTime]::UtcNow.ToString('o'); case = $Case; step = $Step; evidence = $Evidence } |
@@ -83,17 +83,18 @@ function Oic([string]$Platform, [string[]]$Arguments, [switch]$ExpectFailure) {
     return @{ exit_code = $exitCode; text = $text }
 }
 function WaitAvailable([string]$Tool, [int]$Seconds = 30) {
+    $member = @($originalService.actions + $fixtureMembers | Where-Object { $_.name -ceq $Tool })[0]
+    $source = $member.source
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
     do {
-        $r = Admin "tools/$Tool"
+        $r = Admin "channels/$($source.channel)/apps/$($source.app)/actions/$($source.action)"
         if ($r.Status -eq 200 -and $r.Body['available']) { return }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $until)
     throw "Tool $Tool did not become available."
 }
-function SetWorkbench([string[]]$Names) {
-    $access = if ($originalVM['access']) { $originalVM.access } else { @{} }
-    $r = Admin 'vmcps/workbench' PUT @{ tools = $Names; access = $access }
+function SetWorkbench($Members) {
+    $r = Admin 'services/workbench' PUT @{ actions = $Members; access = $originalService.access; publish = $originalService.publish }
     Assert ($r.Status -eq 200) "Cannot update workbench: $($r.Raw)"
 }
 function WriteJsonYaml([string]$Path, $Value) {
@@ -138,10 +139,10 @@ for line in sys.stdin:
 
 try {
     $connection = Connect-LoomMcp $Endpoint $secrets.WORKBENCH_TOKEN $CAFile
-    $vm = Admin 'vmcps/workbench'
+    $vm = Admin 'services/workbench'
     Assert ($vm.Status -eq 200) 'Cannot read workbench definition.'
-    $originalVM = $vm.Body
-    Assert ((($originalVM.tools | Sort-Object) -join ',') -eq (($expectedTools | Sort-Object) -join ',')) 'Run against a workbench containing only the four baseline tools.'
+    $originalService = $vm.Body
+    Assert ((($originalService.actions | ForEach-Object { $_.name } | Sort-Object) -join ',') -eq (($expectedTools | Sort-Object) -join ',')) 'Run against a workbench containing only the four baseline tools.'
 
     foreach ($platform in $Platforms) {
         $appCode = "acceptance-$platform-$runId"
@@ -207,15 +208,14 @@ try {
         foreach ($action in @('inspect', 'inherited', 'override')) {
             $name = "acceptance_${platform}_${action}_$runId"
             $names[$action] = $name
-            $createdTools.Add($name)
-            $r = Admin "tools/$name" PUT @{
+            $fixtureMembers += @{
+                name = $name
                 description = 'Temporary lifecycle acceptance fixture'
                 source = @{ channel = $(if ($platform -eq 'linux') { 'linux-151' } else { 'windows-local' }); app = $appCode; action = $action }
                 input_schema = @{ type = 'object'; properties = @{ number = @{ type = 'string' } } }
             }
-            Assert ($r.Status -in 200, 201) "Cannot create temporary Tool: $($r.Raw)"
         }
-        SetWorkbench (@($expectedTools) + $createdTools.ToArray())
+        SetWorkbench (@($originalService.actions) + $fixtureMembers)
         foreach ($name in $names.Values) { WaitAvailable $name }
         $root = Call A07 $names.inspect @{ number = '42' }
         $inherited = Call A07 $names.inherited
@@ -248,12 +248,8 @@ try {
         Record A10 "${platform}_load_PASS" @{ original_pid = $root.pid; inherited_pid = $inherited.pid; independent_pid = $overridden.pid; rollback = $reaped }
 
         # Remove temporary consumer definitions before invalidating their runtimes.
-        SetWorkbench $expectedTools
-        foreach ($name in $createdTools.ToArray()) {
-            $r = Admin "tools/$name" DELETE
-            Assert ($r.Status -eq 204) "Cannot remove fixture Tool $name"
-            [void]$createdTools.Remove($name)
-        }
+        SetWorkbench $originalService.actions
+        $fixtureMembers = @()
         [void](Oic $platform @('unload', $appCode))
         for ($i = $loadedFixtures.Count - 1; $i -ge 0; $i--) { if ($loadedFixtures[$i].app -eq $appCode) { $loadedFixtures.RemoveAt($i) } }
 
@@ -288,12 +284,8 @@ try {
             try { [void](Oic $platform @('start')); WaitAvailable "${platform}_exec_command" }
             catch { Record CLEANUP restart_error @{ platform = $platform; message = $_.Exception.Message } }
         }
-        if ($originalVM) {
-            try { SetWorkbench @($originalVM.tools) } catch { Record CLEANUP workbench_error @{ message = $_.Exception.Message } }
-        }
-        foreach ($name in $createdTools.ToArray()) {
-            try { $r = Admin "tools/$name" DELETE; if ($r.Status -notin 204, 404) { throw "HTTP $($r.Status)" } }
-            catch { Record CLEANUP tool_error @{ tool = $name; message = $_.Exception.Message } }
+        if ($originalService) {
+            try { SetWorkbench $originalService.actions } catch { Record CLEANUP workbench_error @{ message = $_.Exception.Message } }
         }
         foreach ($fixture in $loadedFixtures.ToArray()) {
             try { [void](Oic $fixture.platform @('unload', $fixture.app)) }

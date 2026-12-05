@@ -6,7 +6,7 @@ beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 
 **beta 已完成部署验收。** 首版终端工具可按运行指南部署。[首版验收报告](docs/reports/beta/acceptance-report.md)与[访问模式验证](docs/reports/beta/access-verification.md)分别记录原配置和后续默认配置的结果。Filesystem 与 Browser 的 25 个 Action 和宿主图像支持已在开发分支接通。各平台实测结果见[开发验证](docs/reports/oiapp-expansion/verification.md)。
 
-首版在 151 Linux 部署 OIS 与 Linux OIC，在本机运行 Windows OIC；Windows 上的 PowerShell 7 MCP 协议验收脚本连接一个 `workbench` vMCP，使用 Linux Bash 和 Windows PowerShell 7 两组固定命令工具。每组包含 `exec_command` 与 `write_stdin`，不做同一 Tool 的多目标路由。
+官方 `shell` App 在 Linux 上使用 Bash，在 Windows 上使用 PowerShell 7。两端提供相同的 `exec_command` 和 `write_stdin`。示例 `workbench` 按固定通道发布两组工具，Agent 根据工具说明选用目标 Host 的命令语法。
 
 ## 使用
 
@@ -17,7 +17,7 @@ beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 - [默认匿名接入与可选 HTTPS / Token](docs/guides/access-configuration.md)
 - [访问模式切换的实测记录](docs/reports/beta/access-verification.md)
 - [OIS 配置](examples/ois.yaml)、[Linux OIC](examples/oic.linux.yaml)、[Windows OIC](examples/oic.windows.yaml)
-- [独立 App 开发与交付](apps/README.md)：[Bash](apps/bash/README.md)、[PowerShell](apps/powershell/README.md)；[独立构建与兼容验收](docs/reports/beta/app-independence.md)
+- [Shell App 构建说明](apps/shell/README.md) · [旧终端 App 迁移步骤](docs/guides/build-and-run.md#从旧终端-app-升级) · [独立 App 目录](apps/README.md)
 
 ```powershell
 ./scripts/build.ps1
