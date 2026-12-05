@@ -1,57 +1,47 @@
-# loom-oi
+# loom-oi beta
 
-**loom-oi 是面向异构 AI 能力的分布式基础设施。**
+让 Agent 通过 oi 调用不同机器上的受控能力。当前支持 HTTP API 和 MCP 两种接入方式；本版本以 MCP 为入口验证完整使用流程，未来会加入更多消费方式。
 
-它通过统一的 Node、Workload、Capability、Lease 和 Session 对象模型，以及跨网络的 Communication Fabric，让分散在不同机器、网络和运行环境中的模型、Agent Runtime、工具及服务能够被发现、连接、授权和调用。
+beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 
-当前仓库处于架构设计阶段，以下内容描述目标能力，不代表已经实现。
+**beta 已完成部署验收。** 首版终端工具可按运行指南部署。[首版验收报告](docs/reports/beta/acceptance-report.md)与[访问模式验证](docs/reports/beta/access-verification.md)分别记录原配置和后续默认配置的结果。Filesystem 与 Browser 的 25 个 Action 和宿主图像支持已在开发分支接通。各平台实测结果见[开发验证](docs/reports/oiapp-expansion/verification.md)。
 
-## 架构组成
+官方 `shell` App 在 Linux 上使用 Bash，在 Windows 上使用 PowerShell 7。两端提供相同的 `exec_command` 和 `write_stdin`。示例 `workbench` 按固定通道发布两组工具，Agent 根据工具说明选用目标 Host 的命令语法。
 
-| 组成 | 职责 |
-| --- | --- |
-| Control Plane | 节点、工作负载和能力目录；身份、策略、授权、调度及全局状态视图 |
-| Communication Fabric | 控制、执行、流、数据、事件及 Peer 通信；连接协商、直连和 Relay 回退 |
-| Distributed Nodes | 承载或接入 Workload，暴露 Capability，执行本地策略并提供实际能力 |
+## 使用
 
-Node Agent 负责节点侧管理和通信；Agent Runtime 负责自身的推理循环、上下文管理与工具选择。已有远程服务可以通过 Connector 接入，不要求所有 Node 都运行 Node Agent。
+完整阅读路径见[文档导航](docs/README.md)，其中区分操作指南、项目规范、验收报告和讨论记录。
 
-## 核心对象
+- [构建、部署和调用步骤](docs/guides/build-and-run.md)
+- [HTTP API 调用](docs/spec/reference/ois-api.md#3-rest-执行)与 [MCP 接入](docs/spec/reference/ois-api.md#4-mcp-入口)
+- [默认匿名接入与可选 HTTPS / Token](docs/guides/access-configuration.md)
+- [访问模式切换的实测记录](docs/reports/beta/access-verification.md)
+- [OIS 配置](examples/ois.yaml)、[Linux OIC](examples/oic.linux.yaml)、[Windows OIC](examples/oic.windows.yaml)
+- [Shell App 构建说明](apps/shell/README.md) · [旧终端 App 迁移步骤](docs/guides/build-and-run.md#从旧终端-app-升级) · [独立 App 目录](apps/README.md)
 
-| 对象 | 定义 |
-| --- | --- |
-| Node | 网络和资源归属单位，可代表机器、运行环境或独立服务实例 |
-| Workload | 部署和运行单位；可由 loom-oi 管理，也可由外部系统管理 |
-| Capability Definition / Instance | 能力契约及其实际可用实例，是发现和调用的对象 |
-| Capability Lease | 能力使用权的临时授权及资源占用约束 |
-| Execution Session | 一次执行过程及其状态、事件、产物和恢复信息 |
-| Federation | 独立能力网络之间的跨域信任与选择性能力共享 |
+```powershell
+./scripts/build.ps1
+./scripts/deploy.ps1 -SkipBuild
+./scripts/acceptance-commands.ps1
+```
 
-## Magpie 接入
+构建需要 Go 1.25+，Windows 命令执行使用 PowerShell 7。默认部署使用 HTTP、无需 Token 或证书，运行状态保存在忽略提交的 `.local`。MCP 地址为 `http://121.199.175.151:25100/mcp/workbench`。需要时可分别启用 HTTPS 和 Token。
 
-Magpie 作为 Gateway Workload 接入，可以由 loom-oi 管理生命周期，也可以通过 Connector 接入已有实例。
+## 项目规范
 
-- Magpie 负责 Provider 管理、模型路由和模型调用。
-- loom-oi 负责发现与选择 Magpie 实例、调用授权以及跨节点连接。
-- 模型目录和功能以实际接入接口为准，Provider 凭证及配额保留在能力提供方。
+后续开发从 [docs/spec/README.md](docs/spec/README.md) 进入，按改动范围查阅并维护规范：
 
-## 设计原则
+- [目标与范围](docs/spec/goals/beta.md)、[概念模型](docs/spec/concepts/model.md)、[设计原则](docs/spec/principles/design.md)、[系统架构](docs/spec/architecture/system.md)
+- [CLI](docs/spec/reference/cli.md)、[OIS API](docs/spec/reference/ois-api.md)、[OIS/OIC 配置](docs/spec/reference/configuration.md)
+- [App YAML 与 runtime](docs/spec/reference/app-runtime.md)、[终端 Action](docs/spec/reference/terminal-actions.md)、[目录与工程约定](docs/spec/reference/repository.md)
+- [Filesystem、Browser 的 25 个 Action、Schema 与 YAML](docs/spec/reference/oiapps/README.md)
 
-1. Node 与 Workload 分离，统一能力契约，通过 Adapter 兼容异构实现。
-2. 控制面与业务数据面分离，避免所有流量经过中心转发。
-3. P2P 优先，无法直连时使用 Relay 或 Gateway。
-4. 网络可达与能力授权分别校验，中心授权必须同时满足本地策略。
-5. 委托能力，不自动转交底层凭证。
-6. 通过事件日志、幂等与检查点支持可追踪的执行；恢复能力以具体 Runtime 为准。
-7. 分阶段验证基础链路，再扩展调度、能力组合和跨组织联邦。
+## 设计材料与沿革
 
-## 最小版本目标
+- [beta 已确认设计共识](docs/goal-shaping/current/beta/design.md)与[首版验收规格](docs/goal-shaping/current/beta/acceptance.md)
+- [已归档的首轮设计](docs/goal-shaping/archive/beta/2026-11-10-first-flow/design.md)与[沟通笔记](docs/goal-shaping/archive/beta/2026-11-10-first-flow/notes.md)
+- [Filesystem 与 Browser 封板快照](docs/goal-shaping/archive/oiapp-expansion/2026-11-20-initial-scope/design.md)与[发布验收清单](docs/goal-shaping/current/oiapp-expansion/acceptance.md)
+- [归档：从 App YAML 到 Agent 调用](docs/goal-shaping/archive/beta/2026-11-10-first-flow/app-to-agent-walkthrough.md)
+- [归档：固定调用链图](docs/goal-shaping/archive/beta/2026-11-10-first-flow/diagrams/2026-11-09-v2/README.md)与[早期多 Host 图集](docs/goal-shaping/archive/beta/2026-11-10-first-flow/diagrams/2026-11-09-v1/README.md)
 
-打通云端 Agent 发现并调用 Mac mini 上 Magpie、Claude Code、Computer Use 的完整链路：注册 Node / Workload / Capability，申请 Lease，建立连接，创建 Session，返回事件和 Artifact，最后释放 Lease。
-
-完整多组织联邦、自动能力组合、全局优化调度和通用分布式文件系统不属于首个版本的必需范围。
-
-## 文档
-
-- [分布式能力架构](docs/distributed-architecture-conclusions.md)：当前架构设计基线，包含 21 章正文、6 个附录和 4 张架构图。
-- [文档索引](docs/README.md)：按主题查阅对象模型、通信、Magpie 接入、实施路线和验收标准。
+项目规范维护当前口径，讨论归档保留演进过程，验收报告保留实际证据。CU、多目标路由、热更新和跨重启执行恢复不属于本版。
