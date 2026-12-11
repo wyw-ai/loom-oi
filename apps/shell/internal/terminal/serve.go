@@ -56,7 +56,8 @@ func Serve(input io.Reader, output io.Writer) error {
 	var writeMu sync.Mutex
 	encoder := json.NewEncoder(output)
 	send := func(frame protocol.Frame) error { writeMu.Lock(); defer writeMu.Unlock(); return encoder.Encode(frame) }
-	if err = send(protocol.Frame{Type: "ready", Protocol: protocol.Version, Handlers: []string{"exec_command", "write_stdin"}}); err != nil {
+	if err = send(protocol.Frame{Type: "ready", Protocol: protocol.Version, Handlers: []string{"exec_command", "write_stdin"},
+		Config: map[string]any{"workspace_role": "terminal"}}); err != nil {
 		return err
 	}
 	var calls sync.WaitGroup

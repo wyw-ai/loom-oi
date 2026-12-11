@@ -22,16 +22,19 @@ type snapshot struct {
 }
 
 type Server struct {
-	cfg       Config
-	mu        sync.RWMutex
-	state     persisted
-	live      map[string]*connection
-	snapshots map[string]snapshot
-	pending   map[string]*pendingCall
-	sessions  map[string]*mcpSession
-	pairings  map[string]*consumerPairing
-	closed    bool
-	mux       *http.ServeMux
+	cfg             Config
+	mu              sync.RWMutex
+	state           persisted
+	live            map[string]*connection
+	snapshots       map[string]snapshot
+	pending         map[string]*pendingCall
+	sessions        map[string]*mcpSession
+	pairings        map[string]*consumerPairing
+	workspaces      map[string][]workspaceProfile
+	workspaceIssues []workspaceIssue
+	workspaceDirty  bool
+	closed          bool
+	mux             *http.ServeMux
 }
 
 func New(configPath string) (*Server, error) {
@@ -88,6 +91,9 @@ func (s *Server) Handler() http.Handler {
 			if !s.pairingTransport(w, r) {
 				return
 			}
+		}
+		if s.workspaceCredential(token(r)) && (r.URL.Path == "/api/v1/consumer/services" || r.URL.Path == "/api/v1/exec") && !s.pairingTransport(w, r) {
+			return
 		}
 		if closed {
 			writeError(w, http.StatusServiceUnavailable, "", protocol.Err("UNAVAILABLE", "server is closing"))

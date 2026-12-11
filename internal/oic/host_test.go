@@ -58,7 +58,8 @@ func TestWorkerProcess(t *testing.T) {
 					os.Exit(4) // Old strict worker rejects extension fields.
 				}
 			}
-			send(protocol.Frame{Type: "ready", Protocol: 1, ResultFormats: formats, Handlers: []string{"echo", "echo_exit", "preview", "wait", "crash"}})
+			send(protocol.Frame{Type: "ready", Protocol: 1, ResultFormats: formats, Handlers: []string{"echo", "echo_exit", "preview", "wait", "crash"},
+				Config: map[string]any{"workspace_role": config["fixture_role"]}})
 		case "invoke":
 			switch f.Handler {
 			case "preview":

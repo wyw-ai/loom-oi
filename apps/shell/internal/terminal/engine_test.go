@@ -244,7 +244,7 @@ func TestStdioCancelOrderingAndEOF(t *testing.T) {
 	if err := dec.Decode(&ready); err != nil {
 		t.Fatal(err)
 	}
-	if ready.Type != "ready" {
+	if ready.Type != "ready" || ready.Config["workspace_role"] != "terminal" {
 		t.Fatal(ready)
 	}
 	f := invocation("exec_command", map[string]any{"cmd": testSleepLong, "yield_time_ms": 30000})
@@ -268,6 +268,18 @@ func TestStdioCancelOrderingAndEOF(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("EOF shutdown did not finish")
 	}
+}
+
+func TestManagedWorkdirMustRemainInProject(t *testing.T) {
+	engine := testEngine(t, nil)
+	for _, path := range []string{"..", t.TempDir()} {
+		f := invocation("exec_command", map[string]any{"cmd": testPrintHome, "workdir": path})
+		f.Context.AccessIdentity = "workspace:root:consumer:test-vmcp:TOKEN"
+		wantError(t, engine.Invoke(f), "WORKDIR_UNAVAILABLE")
+	}
+	f := invocation("exec_command", map[string]any{"cmd": testPrintHome, "workdir": "."})
+	f.Context.AccessIdentity = "workspace:root:consumer:test-vmcp:TOKEN"
+	result(t, engine.Invoke(f))
 }
 
 func TestTerminalWriteTimeoutJoinsWriter(t *testing.T) {

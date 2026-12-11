@@ -30,8 +30,9 @@ type Config struct {
 		CredentialEnv string `yaml:"credential_env" json:"credential_env,omitempty"`
 		CAFile        string `yaml:"ca_file" json:"ca_file,omitempty"`
 	} `yaml:"ois" json:"ois"`
-	StateDir  string                    `yaml:"state_dir" json:"state_dir"`
-	AppConfig map[string]map[string]any `yaml:"app_config" json:"app_config,omitempty"`
+	StateDir       string                          `yaml:"state_dir" json:"state_dir"`
+	AppConfig      map[string]map[string]any       `yaml:"app_config" json:"app_config,omitempty"`
+	WorkspaceRoles map[string]WorkspaceDeclaration `yaml:"workspace_roles" json:"workspace_roles,omitempty"`
 }
 
 type AppDefinition struct {
@@ -79,6 +80,9 @@ func readConfig(path string) (Config, string, error) {
 	}
 	if c.Version != 1 || c.Host.ID == "" || c.Channel.ID == "" || c.OIS.URL == "" {
 		return c, "", fmt.Errorf("version 1, host.id, channel.id and ois.url are required")
+	}
+	if err := validateWorkspaceRoles(c.WorkspaceRoles); err != nil {
+		return c, "", err
 	}
 	if _, _, err := connectionEndpoint(c.OIS.URL, c.OIS.CAFile); err != nil {
 		return c, "", err

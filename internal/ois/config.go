@@ -44,14 +44,15 @@ type AdminConfig struct {
 }
 
 type Config struct {
-	Version  int                `yaml:"version" json:"version"`
-	StateDir string             `yaml:"state_dir" json:"state_dir"`
-	Server   ServerConfig       `yaml:"server" json:"server"`
-	Admin    AdminConfig        `yaml:"admin" json:"admin"`
-	Channels map[string]Channel `yaml:"channels" json:"channels"`
-	Tools    map[string]Tool    `yaml:"tools" json:"tools"`
-	VMCPS    map[string]VMCP    `yaml:"vmcps" json:"vmcps"`
-	Services map[string]Service `yaml:"services,omitempty" json:"services,omitempty"`
+	Version    int                `yaml:"version" json:"version"`
+	StateDir   string             `yaml:"state_dir" json:"state_dir"`
+	Server     ServerConfig       `yaml:"server" json:"server"`
+	Admin      AdminConfig        `yaml:"admin" json:"admin"`
+	Channels   map[string]Channel `yaml:"channels" json:"channels"`
+	Tools      map[string]Tool    `yaml:"tools" json:"tools"`
+	VMCPS      map[string]VMCP    `yaml:"vmcps" json:"vmcps"`
+	Services   map[string]Service `yaml:"services,omitempty" json:"services,omitempty"`
+	Workspaces WorkspaceConfig    `yaml:"workspaces,omitempty" json:"workspaces,omitempty"`
 }
 
 type Channel struct {
@@ -90,6 +91,7 @@ type persisted struct {
 	Tools          map[string]Tool          `json:"tools"`
 	VMCPS          map[string]VMCP          `json:"vmcps,omitempty"`
 	Services       map[string]Service       `json:"services"`
+	WorkspaceHosts map[string]string        `json:"workspace_hosts,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -143,6 +145,11 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.Admin.TokenEnv != "" && os.Getenv(cfg.Admin.TokenEnv) == "" {
 		return cfg, fmt.Errorf("admin.token_env must name a nonempty environment variable")
+	}
+	for host, id := range cfg.Workspaces.ServiceIDs {
+		if !validID(host) || !validID(id) {
+			return cfg, fmt.Errorf("workspaces.service_ids requires valid Host and Service identifiers")
+		}
 	}
 	legacy := cfg.Server.TLSCert != "" || cfg.Server.TLSKey != ""
 	if legacy && cfg.Server.HTTPS != nil {
@@ -252,6 +259,12 @@ func validateState(st persisted, server ServerConfig) error {
 	for id, svc := range st.Services {
 		if err := validateService(id, svc, st.Channels, server); err != nil {
 			return err
+		}
+	}
+	for id, host := range st.WorkspaceHosts {
+		svc, exists := st.Services[id]
+		if _, legacy := st.VMCPS[id]; !exists || legacy || !validID(host) || svc.Publish.MCP || svc.Access.CredentialEnv == "" {
+			return fmt.Errorf("invalid managed workspace service %q", id)
 		}
 	}
 	for id, vm := range st.VMCPS {

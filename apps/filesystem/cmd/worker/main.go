@@ -116,7 +116,8 @@ func serve(input io.Reader, output, diagnostics io.Writer) error {
 			if err != nil {
 				return err
 			}
-			send(fs.Object{"type": "ready", "protocol": 1, "handlers": contract.Handlers, "result_formats": []string{"json", "content.v1"}})
+			send(fs.Object{"type": "ready", "protocol": 1, "handlers": contract.Handlers,
+				"result_formats": []string{"json", "content.v1"}, "config": fs.Object{"workspace_role": "files"}})
 			continue
 		}
 		if id == "" || len(id) > 4096 {

@@ -36,7 +36,8 @@ func TestWorkerUsesProtocolNegotiationAndRecoversFromInvalidCommands(t *testing.
 	}
 	send(map[string]any{"type": "start", "protocol": 1, "result_formats": []string{"json", "content.v1"}, "config": map[string]any{"root": t.TempDir(), "read_only": true}})
 	ready := read()
-	if ready["type"] != "ready" || len(ready["handlers"].([]any)) != 7 {
+	if ready["type"] != "ready" || len(ready["handlers"].([]any)) != 7 ||
+		ready["config"].(map[string]any)["workspace_role"] != "files" {
 		t.Fatal(ready)
 	}
 	if _, err := io.WriteString(stdin, "{\"type\":\"invoke\",\"input\":{\"p\":0,\"\\u0070\":1}}\n"); err != nil {

@@ -20,20 +20,21 @@ import (
 )
 
 type worker struct {
-	cmd      *exec.Cmd
-	group    *procgroup.Group
-	stdin    io.WriteCloser
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	pending  map[string]chan protocol.Frame
-	ready    chan protocol.Frame
-	handlers map[string]bool
-	done     chan struct{}
-	stopOnce sync.Once
-	failOnce sync.Once
-	alive    atomic.Bool
-	err      error
-	onExit   func()
+	cmd           *exec.Cmd
+	group         *procgroup.Group
+	stdin         io.WriteCloser
+	writeMu       sync.Mutex
+	mu            sync.Mutex
+	pending       map[string]chan protocol.Frame
+	ready         chan protocol.Frame
+	handlers      map[string]bool
+	workspaceRole string
+	done          chan struct{}
+	stopOnce      sync.Once
+	failOnce      sync.Once
+	alive         atomic.Bool
+	err           error
+	onExit        func()
 }
 
 func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[string]any, logDir, appCode string, forbiddenEnv string, onExit func()) (*worker, error) {
@@ -153,6 +154,7 @@ func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[s
 			}
 		}
 		w.handlers = map[string]bool{}
+		w.workspaceRole, _ = frame.Config["workspace_role"].(string)
 		for _, handler := range frame.Handlers {
 			w.handlers[handler] = true
 		}

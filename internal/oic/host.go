@@ -38,6 +38,7 @@ type Status struct {
 type loadedApp struct {
 	spec       *appSpec
 	workers    map[string]*worker
+	workspace  *workspaceBinding
 	registered bool
 	loadError  string
 }
@@ -199,6 +200,7 @@ func (h *Host) Load(path string) (AppStatus, error) {
 			}
 		}
 	}
+	a.workspace = bindWorkspace(h.config, a)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -401,7 +403,12 @@ func (h *Host) registrationLocked(formats []string) protocol.Frame {
 				s.Actions[i].Ready = false
 			}
 		}
-		f.Apps = append(f.Apps, protocol.AppInfo{App: s.App, Ready: s.Ready, Actions: s.Actions})
+		info := protocol.AppInfo{App: s.App, Ready: s.Ready, Actions: s.Actions}
+		if a.workspace != nil {
+			declared := a.workspace.role
+			info.Workspace = &declared
+		}
+		f.Apps = append(f.Apps, info)
 	}
 	sort.Slice(f.Apps, func(i, j int) bool { return f.Apps[i].App < f.Apps[j].App })
 	return f
@@ -511,6 +518,8 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, started chan struct
 			pe = protocol.Err("INVALID_ARGUMENT", err.Error())
 		}
 		r.result = protocol.Frame{Type: "error", CallID: f.CallID, Error: pe}
+	} else if !acceptWorkspace(a.workspace, f.Context) {
+		r.result = workerError(f.CallID, "WORKSPACE_MISMATCH", "workspace binding no longer matches the loaded App")
 	} else if callCtx.Err() != nil {
 		r.result = workerError(f.CallID, "CALL_CANCELLED", "call cancelled before dispatch")
 	} else {

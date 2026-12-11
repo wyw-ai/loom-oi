@@ -42,10 +42,19 @@ type ActionInfo struct {
 	ResultFormat string         `json:"result_format,omitempty"`
 }
 
+// WorkspaceRole describes a fixed execution root without publishing its path.
+// Only roles sharing a root on the same authenticated Host can be composed.
+type WorkspaceRole struct {
+	Role    string `json:"role"`
+	RootID  string `json:"root_id"`
+	Project string `json:"project,omitempty"`
+}
+
 type AppInfo struct {
-	App     string       `json:"app"`
-	Ready   bool         `json:"ready"`
-	Actions []ActionInfo `json:"actions"`
+	App       string         `json:"app"`
+	Ready     bool           `json:"ready"`
+	Actions   []ActionInfo   `json:"actions"`
+	Workspace *WorkspaceRole `json:"workspace,omitempty"`
 }
 
 // Frame is an envelope, not a schema for application results. Application

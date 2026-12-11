@@ -68,7 +68,11 @@ func serve(input io.Reader, output io.Writer) error {
 		}
 		send(map[string]any{"type": "error", "call_id": id, "error": failure})
 	}
-	send(map[string]any{"type": "ready", "protocol": 1, "handlers": handlers})
+	ready := map[string]any{"type": "ready", "protocol": 1, "handlers": handlers}
+	if svc.managed {
+		ready["config"] = map[string]string{"workspace_role": "skills"}
+	}
+	send(ready)
 	parent, stop := context.WithCancel(context.Background())
 	var group sync.WaitGroup
 	defer func() { stop(); group.Wait() }()

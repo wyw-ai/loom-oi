@@ -41,6 +41,7 @@ type library struct {
 	bases     map[string]string
 	roots     []rootConfig
 	readers   map[caller]readerGrant
+	managed   bool
 	cursorKey []byte
 }
 
@@ -53,6 +54,7 @@ func configure(raw json.RawMessage) (*library, error) {
 		Home      string        `json:"home"`
 		Roots     *[]rootConfig `json:"roots"`
 		Readers   []readerGrant `json:"allowed_callers"`
+		Managed   *bool         `json:"allow_managed_workspaces"`
 	}
 	if err := decode(raw, &cfg); err != nil {
 		return nil, err
@@ -85,6 +87,12 @@ func configure(raw json.RawMessage) (*library, error) {
 	}
 	sort.Slice(roots, func(i, j int) bool { return roots[i].ID < roots[j].ID })
 	lib := &library{bases: map[string]string{"workspace": cfg.Workspace, "home": cfg.Home}, roots: roots, readers: map[caller]readerGrant{}, cursorKey: make([]byte, 32)}
+	// A configured allowlist is authoritative. An operator can explicitly
+	// grant managed workspace consumers in addition to the listed callers.
+	lib.managed = cfg.Readers == nil
+	if cfg.Managed != nil {
+		lib.managed = *cfg.Managed
+	}
 	if _, err := rand.Read(lib.cursorKey); err != nil {
 		return nil, err
 	}
@@ -252,10 +260,18 @@ func (l *library) entries(ctx context.Context, r rootConfig, after string, limit
 	}
 	return result, nil
 }
-func (l *library) cursor(c caller, product, ref string) string {
+func (l *library) seal(c caller, purpose, product, ref string) string {
 	mac := hmac.New(sha256.New, l.cursorKey)
-	fmt.Fprintf(mac, "%s\x00%s\x00%s\x00%s", c.Service, c.Identity, product, ref)
+	fmt.Fprintf(mac, "%s\x00%s\x00%s\x00%s\x00%s", purpose, c.Service, c.Identity, product, ref)
 	return base64.RawURLEncoding.EncodeToString([]byte(ref)) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+func (l *library) unseal(c caller, purpose, product, token string) (string, bool) {
+	key, _, ok := strings.Cut(token, ".")
+	ref, err := base64.RawURLEncoding.DecodeString(key)
+	if !ok || err != nil || !hmac.Equal([]byte(token), []byte(l.seal(c, purpose, product, string(ref)))) {
+		return "", false
+	}
+	return string(ref), true
 }
 func (l *library) list(ctx context.Context, c caller, rule readerGrant, raw json.RawMessage) (any, error) {
 	var args struct {
@@ -275,14 +291,14 @@ func (l *library) list(ctx context.Context, c caller, rule readerGrant, raw json
 	}
 	after := ""
 	if args.Cursor != "" {
-		key, _, ok := strings.Cut(args.Cursor, ".")
-		ref, err := base64.RawURLEncoding.DecodeString(key)
-		after = string(ref)
-		if !ok || err != nil || !hmac.Equal([]byte(args.Cursor), []byte(l.cursor(c, args.Product, after))) {
+		var ok bool
+		after, ok = l.unseal(c, "cursor", args.Product, args.Cursor)
+		if !ok {
 			return nil, problem("INVALID_ARGUMENT", "invalid cursor for this listing")
 		}
 	}
 	out := []descriptor{}
+	result := map[string]any{}
 	for _, root := range l.roots {
 		if !allowed(rule, root.ID) || (args.Product != "" && args.Product != root.Product) {
 			continue
@@ -293,10 +309,18 @@ func (l *library) list(ctx context.Context, c caller, rule readerGrant, raw json
 		}
 		out = append(out, rows...)
 		if len(out) > limit {
-			return map[string]any{"items": out[:limit], "next_cursor": l.cursor(c, args.Product, out[limit-1].Ref)}, nil
+			result["next_cursor"] = l.seal(c, "cursor", args.Product, out[limit-1].Ref)
+			out = out[:limit]
+			break
 		}
 	}
-	return map[string]any{"items": out}, nil
+	if strings.HasPrefix(c.Identity, "workspace:") {
+		for i := range out {
+			out[i].Ref = l.seal(c, "skill", "", out[i].Ref)
+		}
+	}
+	result["items"] = out
+	return result, nil
 }
 func readText(pkg *os.Root, path string) (string, error) {
 	f, err := textFile(pkg, path)
@@ -361,7 +385,7 @@ func resources(ctx context.Context, pkg *os.Root) ([]string, error) {
 	})
 	return paths, err
 }
-func (l *library) read(ctx context.Context, rule readerGrant, raw json.RawMessage) (any, error) {
+func (l *library) read(ctx context.Context, c caller, rule readerGrant, raw json.RawMessage) (any, error) {
 	var args struct {
 		Ref      string `json:"ref"`
 		Resource string `json:"resource"`
@@ -369,7 +393,15 @@ func (l *library) read(ctx context.Context, rule readerGrant, raw json.RawMessag
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	rootID, name, ok := strings.Cut(args.Ref, "/")
+	ref := args.Ref
+	if strings.HasPrefix(c.Identity, "workspace:") {
+		var ok bool
+		ref, ok = l.unseal(c, "skill", "", ref)
+		if !ok {
+			return nil, problem("INVALID_ARGUMENT", "list Skills again in the selected workspace")
+		}
+	}
+	rootID, name, ok := strings.Cut(ref, "/")
 	if !ok || !portablePath(name) || strings.Contains(name, "/") || (args.Resource != "" && !portablePath(args.Resource)) {
 		return nil, problem("INVALID_ARGUMENT", "invalid Skill reference or resource")
 	}
@@ -423,8 +455,34 @@ func (l *library) read(ctx context.Context, rule readerGrant, raw json.RawMessag
 	}
 	return nil, problem("NOT_FOUND", "unknown Skill root")
 }
+
+var rootDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (l *library) grant(c caller) (readerGrant, bool) {
+	scope, managed := strings.CutPrefix(c.Identity, "workspace:")
+	if !managed {
+		r, ok := l.readers[c]
+		return r, ok
+	}
+	root, identity, ok := strings.Cut(scope, ":")
+	if !l.managed || !ok || !rootDigest.MatchString(root) || !tag.MatchString(c.Service) {
+		return readerGrant{}, false
+	}
+	// OIS supplies the authenticated caller and OIC verifies the root before
+	// dispatch. Never grant anonymous users by Service name.
+	fields := strings.SplitN(identity, ":", 3)
+	if len(fields) != 3 || fields[1] == "" || fields[2] == "" ||
+		!((fields[0] == "consumer" && fields[1] == c.Service) || (fields[0] == "paired" && fields[2] == c.Service)) {
+		return readerGrant{}, false
+	}
+	if grant, exists := l.readers[caller{c.Service, identity}]; exists {
+		return grant, true
+	}
+	return readerGrant{Service: c.Service, Identity: identity}, true
+}
+
 func (l *library) call(ctx context.Context, c caller, action string, raw json.RawMessage) (any, error) {
-	r, ok := l.readers[c]
+	r, ok := l.grant(c)
 	if !ok {
 		return nil, problem("ACCESS_DENIED", "caller has no Skill grant")
 	}
@@ -437,7 +495,7 @@ func (l *library) call(ctx context.Context, c caller, action string, raw json.Ra
 		}
 		return v, err
 	case "read_skill":
-		v, err := l.read(ctx, r, raw)
+		v, err := l.read(ctx, c, r, raw)
 		var pe *fs.PathError
 		if errors.As(err, &pe) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
 			return nil, problem("NOT_FOUND", "Skill or resource unavailable")

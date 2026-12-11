@@ -85,6 +85,10 @@ func (s *Server) serviceViewLocked(id string, svc Service) map[string]any {
 		actions = append(actions, s.resolveMemberLocked(member))
 	}
 	view := map[string]any{"id": id, "actions": actions, "publish": svc.Publish, "access": svc.Access}
+	if owner := s.state.WorkspaceHosts[id]; owner != "" {
+		view["workspace_host"] = owner
+		view["workspaces"] = s.workspaces[id]
+	}
 	if svc.Publish.MCP {
 		view["endpoint"] = s.serviceEndpoint(id, svc.Access)
 	}
@@ -100,6 +104,12 @@ func (s *Server) accessedServiceLocked(id, bearer string, secure, mcp bool) (Ser
 		if svc.Access.RequireHTTPS && !secure {
 			return Service{}, "", protocol.Err("HTTPS_REQUIRED", "this service requires an HTTPS connection")
 		}
+		if s.state.WorkspaceHosts[id] != "" {
+			if !grant.Workspaces {
+				return Service{}, "", protocol.Err("FORBIDDEN", "workspace scope is outside this pairing grant")
+			}
+			return svc, "paired:" + grant.ID + ":" + id, nil
+		}
 		if svc.Access.CredentialEnv == "" {
 			return svc, "anonymous:" + id, nil
 		}
@@ -110,6 +120,12 @@ func (s *Server) accessedServiceLocked(id, bearer string, secure, mcp bool) (Ser
 	}
 	if strings.HasPrefix(bearer, pairedPrefix) {
 		return Service{}, "", protocol.Err("UNAUTHENTICATED", "pairing grant is no longer valid")
+	}
+	if s.state.WorkspaceHosts[id] != "" {
+		if !s.workspaceCredential(bearer) {
+			return Service{}, "", protocol.Err("UNAUTHENTICATED", "workspace consumer credentials required")
+		}
+		return svc, "consumer:" + id + ":" + s.cfg.Workspaces.CredentialEnv, nil
 	}
 	identity, err := authorizeAccess(id, svc.Access, bearer, secure)
 	return svc, identity, err

@@ -8,6 +8,16 @@ beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 
 官方 `shell` App 在 Linux 上使用 Bash，在 Windows 上使用 PowerShell 7。两端提供相同的 `exec_command` 和 `write_stdin`。示例 `workbench` 按固定通道发布两组工具，Agent 根据工具说明选用目标 Host 的命令语法。
 
+## 自动发布工作区
+
+用 `python scripts/build-workspace.py --os linux --out build/workspace` 构建 OIS、OIC、官方 filesystem、shell 和 skills。Linux 包还包含本机 OIC 的容器入口和配置示例。Windows 使用 `--os windows` 和 PowerShell 7。
+
+OIS 通过一次配对授予工作区访问权，也可以在服务端设置 `workspaces.credential_env`，指向专用的消费者令牌环境变量。每台 Host 仍通过设置了 `expected_host_id` 和 `credential_env` 的独立 Channel 接入。Channel 凭据、工作区凭据和管理员凭据应分别生成。
+
+OIC 加载官方 App 后会自动报告角色。将可写 filesystem 的 `root`、shell 的 `default_cwd` 及可选 skills 的 `workspace` 设为同一项目目录。OIS 根据注册快照按 Host 维护 `ra-workspace-<host>`，在 HTTP 消费目录中列出各项目。无需逐个声明 Service 或 Action。缺少 Skills 时先提供文件和终端，补装后加入两个 Skills 工具。项目离线后从可选目录撤回，重连时继续使用原标识。手工 Service 同名时保留原配置并报告冲突。
+
+同一 Host 的多个项目使用不同 App 实例，按实际目录配对。可在 OIC 的 `workspace_roles` 下按 App 代码设置 `project` 短名，未命名时使用目录标识生成名称。设置 `disabled: true` 可排除某个实例。Skills 若已配置 `allowed_callers`，还需显式允许 `allow_managed_workspaces: true`。完整示例见 [本机 OIC 配置](scripts/workspace/oic.yaml)。
+
 ## 使用
 
 完整阅读路径见[文档导航](docs/README.md)，其中区分操作指南、项目规范、验收报告和讨论记录。

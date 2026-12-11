@@ -132,6 +132,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		if s.live[c.channel] == c {
 			delete(s.live, c.channel)
+			s.workspaceChangedLocked()
 		}
 		for _, p := range s.pending {
 			if p.conn == c {
@@ -242,6 +243,7 @@ func (c *connection) register(frame protocol.Frame) error {
 	}
 	c.s.snapshots[c.channel] = snapshot{Host: host, Apps: apps}
 	c.registered = true
+	c.s.workspaceChangedLocked()
 	return nil
 }
 

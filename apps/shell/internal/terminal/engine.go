@@ -223,6 +223,17 @@ func (e *Engine) exec(c *call, input map[string]any, owner protocol.Context) (*s
 	if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(e.config.DefaultCwd, cwd)
 	}
+	if strings.HasPrefix(owner.AccessIdentity, "workspace:") {
+		// The initial workdir belongs to the selected project. This guards
+		// directory selection; process permissions are still those of the Host.
+		base, baseErr := filepath.EvalSymlinks(e.config.DefaultCwd)
+		dir, dirErr := filepath.EvalSymlinks(cwd)
+		rel, relErr := filepath.Rel(base, dir)
+		if baseErr != nil || dirErr != nil || relErr != nil || !filepath.IsLocal(rel) {
+			return nil, 0, 0, protocol.Err("WORKDIR_UNAVAILABLE", "workdir must be in the selected workspace")
+		}
+		cwd = dir
+	}
 	st, err := os.Stat(cwd)
 	if err != nil || !st.IsDir() {
 		return nil, 0, 0, protocol.Err("WORKDIR_UNAVAILABLE", "workdir is not an existing directory")

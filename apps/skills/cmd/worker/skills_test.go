@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -11,6 +12,87 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestManagedSkillsAreBoundToWorkerServiceCallerAndRoot(t *testing.T) {
+	workspace, home := t.TempDir(), t.TempDir()
+	for _, root := range []string{workspace, home} {
+		pkg := filepath.Join(root, ".agents", "skills", "same")
+		if err := os.MkdirAll(pkg, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, "SKILL.md"), []byte("---\nname: same\ndescription: common\n---\nbody"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := map[string]any{"workspace": workspace, "home": home}
+	makeLibrary := func() *library {
+		raw, _ := json.Marshal(cfg)
+		lib, err := configure(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lib
+	}
+	var ready bytes.Buffer
+	input, _ := json.Marshal(map[string]any{"type": "start", "protocol": 1, "config": cfg})
+	if err := serve(bytes.NewReader(input), &ready); err != nil || !strings.Contains(ready.String(), `"workspace_role":"skills"`) {
+		t.Fatalf("missing managed role in worker startup: %s, %v", &ready, err)
+	}
+	lib := makeLibrary()
+	owner := caller{"work", "workspace:" + strings.Repeat("a", 64) + ":consumer:work:TOKEN"}
+	paired := caller{"work", "workspace:" + strings.Repeat("a", 64) + ":paired:pair1:work"}
+	other := caller{"work", "workspace:" + strings.Repeat("b", 64) + ":consumer:work:TOKEN"}
+	call := func(lib *library, c caller, action string, input map[string]any) (map[string]any, error) {
+		raw, _ := json.Marshal(input)
+		v, err := lib.call(context.Background(), c, action, raw)
+		if err != nil {
+			return nil, err
+		}
+		return v.(map[string]any), nil
+	}
+	page, err := call(lib, owner, "list_skills", map[string]any{"limit": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := page["items"].([]descriptor)[0].Ref
+	cursor := page["next_cursor"].(string)
+	if _, err = call(lib, paired, "list_skills", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = call(lib, owner, "read_skill", map[string]any{"ref": ref}); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []caller{paired, other} {
+		if _, err = call(lib, who, "read_skill", map[string]any{"ref": ref}); err == nil {
+			t.Fatal("accepted another caller's reference")
+		}
+		if _, err = call(lib, who, "list_skills", map[string]any{"cursor": cursor}); err == nil {
+			t.Fatal("accepted another caller's cursor")
+		}
+	}
+	for _, stale := range []string{"home-shared/same", cursor} {
+		if _, err = call(lib, owner, "read_skill", map[string]any{"ref": stale}); err == nil {
+			t.Fatal("unbound reference accepted")
+		}
+	}
+	if _, err = call(makeLibrary(), owner, "read_skill", map[string]any{"ref": ref}); err == nil {
+		t.Fatal("reference survived a restart")
+	}
+	for _, bad := range []caller{{"work", "anonymous:work"}, {"work", "consumer:work:TOKEN"}, {"wrong", owner.Identity}, {"work", "workspace:" + strings.Repeat("a", 64) + ":anonymous:work"}} {
+		if _, err = call(lib, bad, "list_skills", map[string]any{}); err == nil {
+			t.Fatal("untrusted identity accepted")
+		}
+	}
+	cfg["allowed_callers"] = []map[string]any{{"service": "work", "identity": "consumer:work:TOKEN", "root_ids": []string{"workspace-shared"}}}
+	if _, err = call(makeLibrary(), owner, "list_skills", map[string]any{}); err == nil {
+		t.Fatal("implicit grant bypassed explicit allowlist")
+	}
+	cfg["allow_managed_workspaces"] = true
+	page, err = call(makeLibrary(), owner, "list_skills", map[string]any{})
+	if err != nil || len(page["items"].([]descriptor)) != 1 || page["items"].([]descriptor)[0].Scope != "workspace" {
+		t.Fatal("explicit root restriction ignored", page, err)
+	}
+}
 
 func TestDisclosureGrantsAndReload(t *testing.T) {
 	workspace, home := t.TempDir(), t.TempDir()

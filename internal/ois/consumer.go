@@ -24,8 +24,9 @@ const pairedPrefix = "oi_consumer_"
 var pairingPage []byte
 
 type consumerGrant struct {
-	ID       string            `json:"id"`
-	Services map[string]Access `json:"services"`
+	ID         string            `json:"id"`
+	Services   map[string]Access `json:"services"`
+	Workspaces bool              `json:"workspaces,omitempty"`
 }
 
 func (g consumerGrant) permits(id string, access Access) bool {
@@ -65,17 +66,29 @@ func (s *Server) registerConsumerRoutes() {
 
 func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 	bearer := token(r)
-	s.mu.RLock()
-	_, paired := s.state.ConsumerGrants[secretDigest(bearer)]
+	s.mu.Lock()
+	grant, paired := s.state.ConsumerGrants[secretDigest(bearer)]
+	workspaceAccess := grant.Workspaces || s.workspaceCredential(bearer)
+	if workspaceAccess && s.workspaceDirty {
+		if err := s.reconcileWorkspacesLocked(); err != nil {
+			s.mu.Unlock()
+			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot persist managed workspace services"))
+			return
+		}
+	}
 	services := []map[string]any{}
-	requiresPairing := false
-	acceptedBearer := paired || bearer == ""
+	workspacePairing := !workspaceAccess && (s.cfg.Workspaces.CredentialEnv != "" || s.hasWorkspaceAppsLocked())
+	requiresPairing := !paired && !workspaceAccess && (len(s.state.Services) == 0 || workspacePairing)
+	acceptedBearer := paired || bearer == "" || workspaceAccess
 	for _, id := range keys(s.state.Services) {
 		svc, _, authErr := s.accessedServiceLocked(id, bearer, r.TLS != nil, false)
 		if authErr != nil {
 			if !paired && authErr.Code == "UNAUTHENTICATED" {
 				requiresPairing = true
 			}
+			continue
+		}
+		if s.state.WorkspaceHosts[id] != "" && len(s.workspaces[id]) == 0 {
 			continue
 		}
 		if svc.Access.CredentialEnv != "" {
@@ -93,6 +106,9 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 			actions = append(actions, map[string]any{"name": m.Name, "description": m.Description, "inputSchema": schema, "source": m.Source})
 		}
 		row := map[string]any{"id": id, "actions": actions, "ready": ready}
+		if profiles := s.workspaces[id]; len(profiles) != 0 {
+			row["workspaces"] = profiles
+		}
 		if !ready {
 			row["actions"] = []any{}
 			row["error"] = "published Action schema is unavailable"
@@ -100,12 +116,19 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 		services = append(services, row)
 	}
 	id := s.state.InstanceID
-	s.mu.RUnlock()
+	reply := map[string]any{"instance_id": id, "services": services, "requires_pairing": requiresPairing}
+	if workspacePairing {
+		reply["workspace_pairing"] = true
+	}
+	if workspaceAccess {
+		reply["workspace_issues"] = s.workspaceIssues
+	}
+	s.mu.Unlock()
 	if !acceptedBearer {
 		writeError(w, 401, "", protocol.Err("UNAUTHENTICATED", "consumer credential is unknown"))
 		return
 	}
-	if !writeBoundedJSON(w, 200, map[string]any{"instance_id": id, "services": services, "requires_pairing": requiresPairing}) {
+	if !writeBoundedJSON(w, 200, reply) {
 		writeError(w, 422, "", protocol.Err("RESULT_TOO_LARGE", "consumer catalog exceeds the transport limit"))
 	}
 }
@@ -254,13 +277,16 @@ func (s *Server) pairingScopes(w http.ResponseWriter, r *http.Request) {
 	}
 	privateIDs, publicIDs := []string{}, []string{}
 	for _, id := range keys(s.state.Services) {
+		if s.state.WorkspaceHosts[id] != "" {
+			continue
+		}
 		if s.state.Services[id].Access.CredentialEnv == "" {
 			publicIDs = append(publicIDs, id)
 		} else {
 			privateIDs = append(privateIDs, id)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"services": privateIDs, "public_services": publicIDs})
+	writeJSON(w, 200, map[string]any{"services": privateIDs, "public_services": publicIDs, "workspaces": true})
 }
 
 func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
@@ -268,10 +294,11 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		UserCode string   `json:"user_code"`
-		Services []string `json:"services"`
+		UserCode   string   `json:"user_code"`
+		Services   []string `json:"services"`
+		Workspaces bool     `json:"workspaces"`
 	}
-	if readJSON(w, r, &req) != nil || len(req.Services) == 0 {
+	if readJSON(w, r, &req) != nil || (len(req.Services) == 0 && !req.Workspaces) {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "provide the user code and select at least one service"))
 		return
 	}
@@ -290,10 +317,10 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "", protocol.Err("PAIRING_APPROVED", "pairing was already approved"))
 		return
 	}
-	grant := consumerGrant{ID: protocol.ID("grant_"), Services: map[string]Access{}}
+	grant := consumerGrant{ID: protocol.ID("grant_"), Services: map[string]Access{}, Workspaces: req.Workspaces}
 	for _, id := range req.Services {
 		svc, ok := s.state.Services[id]
-		if !ok {
+		if !ok || s.state.WorkspaceHosts[id] != "" {
 			writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "unknown service"))
 			return
 		}
@@ -302,7 +329,7 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		}
 		grant.Services[id] = svc.Access
 	}
-	if len(grant.Services) == 0 {
+	if len(grant.Services) == 0 && !grant.Workspaces {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "select at least one protected service"))
 		return
 	}
@@ -317,6 +344,9 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.state = next
+	if grant.Workspaces {
+		s.workspaceChangedLocked()
+	}
 	p.issued = bearer
 	writeJSON(w, 200, map[string]any{"grant_id": grant.ID})
 }
@@ -364,7 +394,7 @@ func (s *Server) manageGrants(w http.ResponseWriter, r *http.Request) {
 		grants := []map[string]any{}
 		for _, digest := range keys(s.state.ConsumerGrants) {
 			g := s.state.ConsumerGrants[digest]
-			grants = append(grants, map[string]any{"id": g.ID, "services": keys(g.Services)})
+			grants = append(grants, map[string]any{"id": g.ID, "services": keys(g.Services), "workspaces": g.Workspaces})
 		}
 		writeJSON(w, 200, map[string]any{"grants": grants})
 		return
@@ -381,6 +411,9 @@ func (s *Server) manageGrants(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.state = next
+		if g.Workspaces {
+			s.workspaceChangedLocked()
+		}
 		w.WriteHeader(204)
 		return
 	}

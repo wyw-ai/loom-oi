@@ -1,0 +1,13 @@
+version: 1
+host: {id: local, name: Local}
+channel: {id: local}
+ois: {url: "http://ois:25100", credential_env: OI_LOCAL_CHANNEL_TOKEN}
+state_dir: /data
+workspace_roles:
+  filesystem: {project: default}
+  shell: {project: default}
+  skills: {project: default}
+app_config:
+  filesystem: {root: /workspace, read_only: false}
+  shell: {default_cwd: /workspace, shell_path: /bin/bash}
+  skills: {workspace: /workspace, home: /home/agent}

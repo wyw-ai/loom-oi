@@ -35,7 +35,7 @@ func (p *pendingCall) result(frame protocol.Frame) outcome {
 	return outcome{result: frame.Result, resultFormat: p.format}
 }
 
-func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments map[string]any, bearer string, secure bool, mcpIdentity string, expected *Source) (string, outcome) {
+func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments map[string]any, bearer string, secure bool, mcpIdentity string, expected *Source, selected *workspaceSelection) (string, outcome) {
 	s.mu.Lock()
 	svc, identity, authErr := s.accessedServiceLocked(serviceID, bearer, secure, mcpIdentity != "")
 	if authErr == nil && mcpIdentity != "" && identity != mcpIdentity {
@@ -59,6 +59,11 @@ func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments m
 	if expected != nil && source != *expected {
 		s.mu.Unlock()
 		return "", outcome{err: protocol.Err("BINDING_CHANGED", "fixed source changed since discovery")}
+	}
+	identity, authErr = s.workspaceIdentityLocked(serviceID, name, identity, expected, selected)
+	if authErr != nil {
+		s.mu.Unlock()
+		return "", outcome{err: authErr}
 	}
 	if s.closed {
 		s.mu.Unlock()
@@ -126,12 +131,13 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Service        string         `json:"service"`
-		Action         string         `json:"action"`
-		VMCP           string         `json:"vmcp"`
-		Tool           string         `json:"tool"`
-		Arguments      map[string]any `json:"arguments"`
-		ExpectedSource *Source        `json:"expected_source,omitempty"`
+		Service        string              `json:"service"`
+		Action         string              `json:"action"`
+		VMCP           string              `json:"vmcp"`
+		Tool           string              `json:"tool"`
+		Arguments      map[string]any      `json:"arguments"`
+		ExpectedSource *Source             `json:"expected_source,omitempty"`
+		Workspace      *workspaceSelection `json:"workspace,omitempty"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "invalid execution request"))
@@ -151,7 +157,7 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 	// have their own server deadline and are never automatically replayed.
 	ctx, cancel := context.WithTimeout(context.Background(), duration(s.cfg.Server.RequestTimeoutMS))
 	defer cancel()
-	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", req.ExpectedSource)
+	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", req.ExpectedSource, req.Workspace)
 	if result.err != nil {
 		writeError(w, errorStatus(result.err), id, result.err)
 		return

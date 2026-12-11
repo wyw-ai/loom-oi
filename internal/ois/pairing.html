@@ -36,17 +36,23 @@ load.onclick=async()=>{
       input.name='services'; input.type='checkbox'; input.value=name;
       label.append(input,document.createTextNode(' '+name)); scopes.append(label);
     }
-    scopes.hidden=false;approve.disabled=!data.services.length;
+    if(data.workspaces) {
+      const label=document.createElement('label'), input=document.createElement('input');
+      input.name='workspaces'; input.type='checkbox'; input.checked=true;
+      label.append(input,document.createTextNode(' 自动准备并使用当前和以后接入的 Host 工作区（文件读写、执行命令和已启用的 Skills）')); scopes.append(label);
+    }
+    scopes.hidden=false;approve.disabled=!data.services.length && !data.workspaces;
     if(data.public_services?.length) result.textContent='可直接使用的公开 Service：'+data.public_services.join('、');
-    if(!data.services.length) result.textContent+=' 当前没有需要配对的 Service。';
+    if(!data.services.length && !data.workspaces) result.textContent+=' 当前没有需要配对的 Service。';
   } catch(e){result.textContent=e.message} finally{load.disabled=false}
 };
 form.onsubmit=async(event)=>{
   event.preventDefault();
-  const services=[...scopes.querySelectorAll('input:checked')].map(i=>i.value);
-  if(!services.length){result.textContent='请选择至少一个 Service。';return}
+  const services=[...scopes.querySelectorAll('input[name="services"]:checked')].map(i=>i.value);
+  const workspaces=!!form.elements.workspaces?.checked;
+  if(!services.length && !workspaces){result.textContent='请选择需要授权的 Service 或工作区。';return}
   approve.disabled=true;
-  try {await request('/approve',{user_code:form.elements.user_code.value.trim(),services});form.reset();form.remove();result.textContent='授权完成。请返回发起连接的页面。'}
+  try {await request('/approve',{user_code:form.elements.user_code.value.trim(),services,workspaces});form.reset();form.remove();result.textContent='授权完成。请返回发起连接的页面。'}
   catch(e){result.textContent=e.message;approve.disabled=false}
 };
 </script></html>

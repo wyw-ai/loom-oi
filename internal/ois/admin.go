@@ -53,6 +53,10 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	fail := func(code, msg string) { e := protocol.Err(code, msg); writeError(w, errorStatus(e), "", e) }
 	var response any
+	if (p[0] == "services" || p[0] == "vmcps") && next.WorkspaceHosts[id] != "" {
+		fail("RESOURCE_IN_USE", "workspace services are managed by Host registration")
+		return
+	}
 	switch p[0] {
 	case "channels":
 		old, exists := next.Channels[id]
@@ -67,7 +71,10 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			for _, service := range next.Services {
+			for sid, service := range next.Services {
+				if next.WorkspaceHosts[sid] != "" {
+					continue
+				}
 				for _, member := range service.Actions {
 					if member.Source.Channel == id {
 						fail("RESOURCE_IN_USE", "channel is referenced by a service")
@@ -90,6 +97,21 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 			}
 			next.Channels[id] = ch
 			response = map[string]any{"id": id, "description": ch.Description, "expected_host_id": ch.ExpectedHostID, "credential_env": ch.CredentialEnv}
+		}
+		if exists && (r.Method == http.MethodDelete || old.ExpectedHostID != ch.ExpectedHostID || old.CredentialEnv != ch.CredentialEnv) {
+			// Retain the Host's managed ID, not the old channel's executable
+			// members. A replacement channel must register its own roles.
+			for sid := range next.WorkspaceHosts {
+				service := next.Services[sid]
+				kept := service.Actions[:0]
+				for _, member := range service.Actions {
+					if member.Source.Channel != id {
+						kept = append(kept, member)
+					}
+				}
+				service.Actions = kept
+				next.Services[sid] = service
+			}
 		}
 	case "tools":
 		old, exists := next.Tools[id]
@@ -163,7 +185,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	if (p[0] == "services" || p[0] == "vmcps") && (r.Method == http.MethodDelete || next.Services[id].Access != s.state.Services[id].Access) {
 		for digest, grant := range next.ConsumerGrants {
 			delete(grant.Services, id)
-			if len(grant.Services) == 0 {
+			if len(grant.Services) == 0 && !grant.Workspaces {
 				delete(next.ConsumerGrants, digest)
 			}
 		}
@@ -183,6 +205,9 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.state = next
+	if p[0] != "tools" {
+		s.workspaceDirty = true
+	}
 	if r.Method == http.MethodDelete {
 		w.WriteHeader(204)
 		return
