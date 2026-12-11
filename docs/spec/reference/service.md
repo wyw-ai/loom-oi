@@ -2,7 +2,7 @@
 
 Service 是本版 beta 的发布和访问单位。OIS 用同一份配置提供 REST 与可选 MCP 入口。可运行的 Host A 示例把三个 App 的六个 Action 发布到一个 workbench。[部署指南](../../guides/service-files.md) · [完整 OIS 接口](ois-api.md)
 
-已确认的[Host 工作区 Service 设计](ra-workspaces.md)在这个模型上增加按 Host 自动准备、工作区选择和受信调用绑定，交付进度见[工作区目标](../goals/ra-workspaces.md)。
+现行[按 Host 组合的托管 Service](ra-workspaces.md#legacy)由 OIS 自动维护，普通管理接口不能修改其定义。[工作区目标](../goals/ra-workspaces.md)规定后续使用独立管理 Service，并为每个工作区发布一份聚合执行 Service。两种托管用途与普通 Service 互斥。[用途声明与调用边界](ra-workspaces.md)
 
 ## 模型与执行
 
