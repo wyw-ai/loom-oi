@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wyw-ai/loom-oi/apps/workspace"
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 	"gopkg.in/yaml.v3"
 )
@@ -30,9 +31,10 @@ type Config struct {
 		CredentialEnv string `yaml:"credential_env" json:"credential_env,omitempty"`
 		CAFile        string `yaml:"ca_file" json:"ca_file,omitempty"`
 	} `yaml:"ois" json:"ois"`
-	StateDir       string                          `yaml:"state_dir" json:"state_dir"`
-	AppConfig      map[string]map[string]any       `yaml:"app_config" json:"app_config,omitempty"`
-	WorkspaceRoles map[string]WorkspaceDeclaration `yaml:"workspace_roles" json:"workspace_roles,omitempty"`
+	StateDir         string                          `yaml:"state_dir" json:"state_dir"`
+	AppConfig        map[string]map[string]any       `yaml:"app_config" json:"app_config,omitempty"`
+	WorkspaceRoles   map[string]WorkspaceDeclaration `yaml:"workspace_roles" json:"workspace_roles,omitempty"`
+	WorkspaceManager *workspace.Config               `yaml:"workspace_manager" json:"workspace_manager,omitempty"`
 }
 
 type AppDefinition struct {
@@ -40,8 +42,18 @@ type AppDefinition struct {
 	App     struct {
 		Code string `yaml:"code" json:"code"`
 	} `yaml:"app" json:"app"`
-	Runtime map[string]any              `yaml:"runtime" json:"runtime,omitempty"`
-	Actions map[string]ActionDefinition `yaml:"actions" json:"actions"`
+	Runtime   map[string]any              `yaml:"runtime" json:"runtime,omitempty"`
+	Actions   map[string]ActionDefinition `yaml:"actions" json:"actions"`
+	Workspace *WorkspacePackage           `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+}
+
+// WorkspacePackage opts an installed App into Host-managed instances.
+// Only the listed actions are exported. The Host owns the root setting.
+type WorkspacePackage struct {
+	RootField string   `yaml:"root_field" json:"root_field"`
+	Role      string   `yaml:"role" json:"role,omitempty"`
+	Version   string   `yaml:"version" json:"version,omitempty"`
+	Actions   []string `yaml:"actions" json:"actions"`
 }
 
 type ActionDefinition struct {
@@ -92,6 +104,19 @@ func readConfig(path string) (Config, string, error) {
 		c.StateDir = ".oic"
 	}
 	c.StateDir = resolvePath(base, c.StateDir)
+	if m := c.WorkspaceManager; m != nil {
+		if m.LegacyProject != "" && (!projectID.MatchString(m.LegacyProject) || m.Default == nil) {
+			return c, "", fmt.Errorf("workspace_manager.legacy_project needs a valid project and default")
+		}
+		for _, paths := range []map[string]string{m.Environments, m.Packages} {
+			for key, path := range paths {
+				if !projectID.MatchString(key) || strings.TrimSpace(path) == "" {
+					return c, "", fmt.Errorf("invalid workspace_manager path for %q", key)
+				}
+				paths[key] = resolvePath(base, path)
+			}
+		}
+	}
 	if c.OIS.CAFile != "" {
 		c.OIS.CAFile = resolvePath(base, c.OIS.CAFile)
 	}

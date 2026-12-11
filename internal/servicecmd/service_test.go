@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,14 +23,19 @@ func TestOptions(t *testing.T) {
 			t.Fatalf("accepted invalid args %v", a)
 		}
 	}
-	if _, e := Parse("ois", []string{"load", "app.yaml"}); e == nil {
-		t.Fatal("OIS accepted App load")
+	for _, args := range [][]string{{"load", "app.yaml"}, {"install", "app.yaml"}, {"packages"}, {"uninstall", "myapp"}} {
+		if _, e := Parse("ois", args); e == nil {
+			t.Fatal("OIS accepted local App command", args)
+		}
+		if _, e := Parse("oic", args); e != nil {
+			t.Fatal("OIC rejected local App command", args, e)
+		}
 	}
 }
 
 func TestConcurrentStaleLockRecovery(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "service.pid"), []byte("not-a-live-pid\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "service.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var winners atomic.Int32
@@ -68,12 +74,15 @@ func TestConcurrentStaleLockRecovery(t *testing.T) {
 
 type testBackend struct{ closed atomic.Bool }
 
-func (b *testBackend) Run(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
-func (b *testBackend) Close(context.Context) error   { b.closed.Store(true); return nil }
-func (b *testBackend) Status() any                   { return map[string]bool{"ready": true} }
-func (b *testBackend) Apps() (any, error)            { return []string{"sample"}, nil }
-func (b *testBackend) Load(path string) (any, error) { return map[string]string{"path": path}, nil }
-func (b *testBackend) Unload(string) error           { return nil }
+func (b *testBackend) Run(ctx context.Context) error    { <-ctx.Done(); return ctx.Err() }
+func (b *testBackend) Close(context.Context) error      { b.closed.Store(true); return nil }
+func (b *testBackend) Status() any                      { return map[string]bool{"ready": true} }
+func (b *testBackend) Apps() (any, error)               { return []string{"sample"}, nil }
+func (b *testBackend) Load(path string) (any, error)    { return map[string]string{"path": path}, nil }
+func (b *testBackend) Unload(string) error              { return nil }
+func (b *testBackend) Install(path string) (any, error) { return map[string]string{"path": path}, nil }
+func (b *testBackend) Uninstall(string) error           { return nil }
+func (b *testBackend) Packages() (any, error)           { return []string{"fixture"}, nil }
 
 func TestLocalControlLifecycle(t *testing.T) {
 	dir := t.TempDir()
@@ -114,6 +123,11 @@ func TestLocalControlLifecycle(t *testing.T) {
 	}
 	if _, e = request(c, "/load", map[string]string{"path": "app.yaml"}); e != nil {
 		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"install", "app.yaml"}, {"packages"}, {"uninstall", "fixture"}} {
+		if err := Execute("oic", append([]string{"--config", config}, args...), nil, io.Discard); err != nil {
+			t.Fatal(args, err)
+		}
 	}
 	if _, e = request(c, "/stop", nil); e != nil {
 		t.Fatal(e)

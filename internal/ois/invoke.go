@@ -35,7 +35,7 @@ func (p *pendingCall) result(frame protocol.Frame) outcome {
 	return outcome{result: frame.Result, resultFormat: p.format}
 }
 
-func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments map[string]any, bearer string, secure bool, mcpIdentity string, expected *Source, selected *workspaceSelection) (string, outcome) {
+func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments map[string]any, bearer string, secure bool, mcpIdentity string, expected *Source, selected *workspaceSelection, idempotencyKey string) (string, outcome) {
 	s.mu.Lock()
 	svc, identity, authErr := s.accessedServiceLocked(serviceID, bearer, secure, mcpIdentity != "")
 	if authErr == nil && mcpIdentity != "" && identity != mcpIdentity {
@@ -60,7 +60,7 @@ func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments m
 		s.mu.Unlock()
 		return "", outcome{err: protocol.Err("BINDING_CHANGED", "fixed source changed since discovery")}
 	}
-	identity, authErr = s.workspaceIdentityLocked(serviceID, name, identity, expected, selected)
+	identity, authErr = s.workspaceIdentityLocked(serviceID, name, identity, source, expected, selected, bearer, secure)
 	if authErr != nil {
 		s.mu.Unlock()
 		return "", outcome{err: authErr}
@@ -87,6 +87,13 @@ func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments m
 	p := &pendingCall{conn: c, format: action.ResultFormat, done: make(chan outcome, 1)}
 	s.pending[id] = p
 	frame := protocol.Frame{Type: "invoke", CallID: id, App: source.App, Action: source.Action, Input: arguments, Context: protocol.Context{AccessIdentity: identity, VMCPID: serviceID}}
+	if s.isManagerLocked(serviceID) {
+		frame.Context.IdempotencyKey = idempotencyKey
+	} else if selected != nil && s.state.WorkspaceHosts[serviceID] == "" {
+		// A re-published alias has passed both access checks. Its worker sees
+		// the same canonical workspace identity and handle owner.
+		frame.Context.VMCPID = projectID(selected.Ref)
+	}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
 	// Business input is intentionally not validated against the consumer schema.
@@ -138,6 +145,7 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 		Arguments      map[string]any      `json:"arguments"`
 		ExpectedSource *Source             `json:"expected_source,omitempty"`
 		Workspace      *workspaceSelection `json:"workspace,omitempty"`
+		IdempotencyKey string              `json:"idempotency_key,omitempty"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "invalid execution request"))
@@ -149,6 +157,10 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "use one service/action or vmcp/tool pair"))
 		return
 	}
+	if len(req.IdempotencyKey) > 200 {
+		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "idempotency_key exceeds 200 bytes"))
+		return
+	}
 	if req.Service == "" || req.Action == "" || req.Arguments == nil {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "service, action and an arguments object are required"))
 		return
@@ -157,7 +169,7 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 	// have their own server deadline and are never automatically replayed.
 	ctx, cancel := context.WithTimeout(context.Background(), duration(s.cfg.Server.RequestTimeoutMS))
 	defer cancel()
-	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", req.ExpectedSource, req.Workspace)
+	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", req.ExpectedSource, req.Workspace, req.IdempotencyKey)
 	if result.err != nil {
 		writeError(w, errorStatus(result.err), id, result.err)
 		return

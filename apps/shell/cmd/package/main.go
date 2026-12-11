@@ -16,7 +16,7 @@ func build(target, arch, out string) error {
 	binary := "oiapp-shell"
 	var interpreter string
 	switch target {
-	case "linux":
+	case "linux", "darwin":
 		interpreter = "Bash"
 	case "windows":
 		interpreter = "PowerShell 7"
@@ -47,7 +47,7 @@ func build(target, arch, out string) error {
 }
 
 func main() {
-	target := flag.String("os", runtime.GOOS, "target OS (linux or windows)")
+	target := flag.String("os", runtime.GOOS, "target OS (linux, darwin or windows)")
 	arch := flag.String("arch", runtime.GOARCH, "target Go architecture")
 	out := flag.String("out", "", "output package directory (default dist/shell-<os>)")
 	flag.Parse()

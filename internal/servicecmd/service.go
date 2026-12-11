@@ -36,6 +36,14 @@ type Backend interface {
 }
 type Factory func(string) (Backend, error)
 
+// Package installation is an OIC-local administrative operation. OIS and
+// remote callers of App actions never get access to this control interface.
+type packageBackend interface {
+	Install(string) (any, error)
+	Uninstall(string) error
+	Packages() (any, error)
+}
+
 type Options struct {
 	Config, Command string
 	Args            []string
@@ -74,16 +82,16 @@ func Parse(name string, args []string) (Options, error) {
 		return o, errors.New("--foreground is only valid for start")
 	}
 	switch o.Command {
-	case "start", "stop", "status", "apps", "help":
-		if o.Command == "apps" && name != "oic" {
-			return o, errors.New("apps is only available on OIC")
+	case "start", "stop", "status", "apps", "packages", "help":
+		if (o.Command == "apps" || o.Command == "packages") && name != "oic" {
+			return o, fmt.Errorf("%s is only available on OIC", o.Command)
 		}
 		if len(o.Args) != 0 {
 			return o, errors.New("unexpected command arguments")
 		}
-	case "load", "unload":
+	case "load", "unload", "install", "uninstall":
 		if name != "oic" || len(o.Args) != 1 {
-			return o, errors.New("oic load/unload requires one argument")
+			return o, fmt.Errorf("oic %s requires one argument", o.Command)
 		}
 	default:
 		return o, fmt.Errorf("unknown command %s", o.Command)
@@ -137,6 +145,7 @@ func Execute(name string, args []string, factory Factory, out io.Writer) error {
 		fmt.Fprintf(out, "%s --config %s.yaml start [--foreground]\n%s --config %s.yaml status|stop\n", name, name, name, name)
 		if name == "oic" {
 			fmt.Fprintln(out, "oic --config oic.yaml load <app.yaml>|unload <app-code>|apps")
+			fmt.Fprintln(out, "oic --config oic.yaml install <app.yaml>|uninstall <app-code>|packages")
 		}
 		return nil
 	}
@@ -201,14 +210,14 @@ func Execute(name string, args []string, factory Factory, out io.Writer) error {
 		return fmt.Errorf("%s is not running: %w", name, err)
 	}
 	var body any
-	if o.Command == "load" {
+	if o.Command == "load" || o.Command == "install" {
 		path, e := filepath.Abs(o.Args[0])
 		if e != nil {
 			return e
 		}
 		body = map[string]string{"path": path}
 	}
-	if o.Command == "unload" {
+	if o.Command == "unload" || o.Command == "uninstall" {
 		body = map[string]string{"app": o.Args[0]}
 	}
 	b, err := request(c, "/"+o.Command, body)
@@ -247,6 +256,10 @@ func readControl(dir, config string) (control, error) {
 	return c, nil
 }
 
+func mutates(path string) bool {
+	return path == "/load" || path == "/unload" || path == "/install" || path == "/uninstall" || path == "/stop"
+}
+
 func request(c control, path string, body any) ([]byte, error) {
 	var buf bytes.Buffer
 	if body != nil {
@@ -255,7 +268,7 @@ func request(c control, path string, body any) ([]byte, error) {
 		}
 	}
 	method := http.MethodGet
-	if path == "/load" || path == "/unload" || path == "/stop" {
+	if mutates(path) {
 		method = http.MethodPost
 	}
 	req, err := http.NewRequest(method, c.URL+path, &buf)
@@ -298,7 +311,9 @@ func acquire(dir string) (func(), error) {
 	// lock. Recovery of a stale PID and acquisition are protected by one lock.
 	if b, e := os.ReadFile(path); e == nil {
 		pid, parseErr := strconv.Atoi(strings.TrimSpace(string(b)))
-		if parseErr == nil && alive(pid) {
+		// The kernel lock is held now. A stale PID can be this process,
+		// especially when a container restarts with PID 1 and a saved volume.
+		if parseErr == nil && pid != os.Getpid() && alive(pid) {
 			_ = lock.Close()
 			return nil, errors.New("service already running or starting")
 		}
@@ -358,7 +373,7 @@ func foreground(name, config, dir string, factory Factory) error {
 			write(w, 401, map[string]string{"error": "unauthorized"})
 			return
 		}
-		mutating := r.URL.Path == "/load" || r.URL.Path == "/unload" || r.URL.Path == "/stop"
+		mutating := mutates(r.URL.Path)
 		if (mutating && r.Method != http.MethodPost) || (!mutating && r.Method != http.MethodGet) {
 			write(w, 405, map[string]string{"error": "method not allowed"})
 			return
@@ -370,6 +385,34 @@ func foreground(name, config, dir string, factory Factory) error {
 			result = map[string]any{"running": true, "pid": c.PID, "service": name, "status": b.Status()}
 		case "/apps":
 			result, opErr = b.Apps()
+		case "/install", "/uninstall", "/packages":
+			packages, ok := b.(packageBackend)
+			if !ok || name != "oic" {
+				write(w, 404, map[string]string{"error": "not found"})
+				return
+			}
+			if r.URL.Path == "/packages" {
+				result, opErr = packages.Packages()
+				break
+			}
+			var input struct {
+				Path string `json:"path"`
+				App  string `json:"app"`
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxFrameBytes)).Decode(&input); err != nil {
+				write(w, 400, map[string]string{"error": "invalid package request"})
+				return
+			}
+			if r.URL.Path == "/install" {
+				if !filepath.IsAbs(input.Path) {
+					opErr = errors.New("absolute package path required")
+				} else {
+					result, opErr = packages.Install(input.Path)
+				}
+			} else {
+				opErr = packages.Uninstall(input.App)
+				result = map[string]bool{"uninstalled": opErr == nil}
+			}
 		case "/load", "/unload":
 			var input struct {
 				Path string `json:"path"`

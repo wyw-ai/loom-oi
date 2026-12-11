@@ -101,6 +101,11 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		if exists && (r.Method == http.MethodDelete || old.ExpectedHostID != ch.ExpectedHostID || old.CredentialEnv != ch.CredentialEnv) {
 			// Retain the Host's managed ID, not the old channel's executable
 			// members. A replacement channel must register its own roles.
+			for key, binding := range next.LegacyBindings {
+				if binding.Channel == id {
+					delete(next.LegacyBindings, key)
+				}
+			}
 			for sid := range next.WorkspaceHosts {
 				service := next.Services[sid]
 				kept := service.Actions[:0]
@@ -185,7 +190,7 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	if (p[0] == "services" || p[0] == "vmcps") && (r.Method == http.MethodDelete || next.Services[id].Access != s.state.Services[id].Access) {
 		for digest, grant := range next.ConsumerGrants {
 			delete(grant.Services, id)
-			if len(grant.Services) == 0 && !grant.Workspaces {
+			if len(grant.Services) == 0 && !grant.Workspaces && len(grant.WorkspaceManagers) == 0 {
 				delete(next.ConsumerGrants, digest)
 			}
 		}
@@ -423,7 +428,9 @@ func (s *Server) appViewsLocked(host, channel string) []map[string]any {
 		}
 		for _, app := range snap.Apps {
 			live := s.live[ch] != nil && s.live[ch].registered
-			result = append(result, map[string]any{"host_id": snap.Host.ID, "channel": ch, "app": app.App, "ready": app.Ready, "available": live && app.Ready, "stale": !live, "actions": app.Actions})
+			view := map[string]any{"host_id": snap.Host.ID, "channel": ch, "app": app.App, "ready": app.Ready, "available": live && app.Ready, "stale": !live, "actions": app.Actions}
+			includeInstance(view, app)
+			result = append(result, view)
 		}
 	}
 	return result
@@ -443,6 +450,7 @@ func (s *Server) actionViewsLocked(host, channel, appCode string) []map[string]a
 			for _, a := range app.Actions {
 				live := s.live[ch] != nil && s.live[ch].registered
 				view := map[string]any{"host_id": snap.Host.ID, "channel": ch, "app": app.App, "action": a.Name, "description": a.Description, "input_schema": a.InputSchema, "ready": app.Ready && a.Ready, "available": live && app.Ready && a.Ready, "stale": !live}
+				includeInstance(view, app)
 				if a.ResultFormat != "" {
 					view["result_format"] = a.ResultFormat
 				}
@@ -451,4 +459,13 @@ func (s *Server) actionViewsLocked(host, channel, appCode string) []map[string]a
 		}
 	}
 	return result
+}
+
+func includeInstance(view map[string]any, app protocol.AppInfo) {
+	if app.Package != "" {
+		view["package"], view["instance_id"] = app.Package, app.App
+	}
+	if role := app.Workspace; role != nil && role.WorkspaceID != "" {
+		view["workspace_id"] = role.WorkspaceID
+	}
 }

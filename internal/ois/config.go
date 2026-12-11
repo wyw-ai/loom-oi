@@ -84,14 +84,17 @@ type VMCP struct {
 }
 
 type persisted struct {
-	Version        int                      `json:"version"`
-	InstanceID     string                   `json:"instance_id"`
-	ConsumerGrants map[string]consumerGrant `json:"consumer_grants,omitempty"`
-	Channels       map[string]Channel       `json:"channels"`
-	Tools          map[string]Tool          `json:"tools"`
-	VMCPS          map[string]VMCP          `json:"vmcps,omitempty"`
-	Services       map[string]Service       `json:"services"`
-	WorkspaceHosts map[string]string        `json:"workspace_hosts,omitempty"`
+	Version               int                               `json:"version"`
+	InstanceID            string                            `json:"instance_id"`
+	ConsumerGrants        map[string]consumerGrant          `json:"consumer_grants,omitempty"`
+	Channels              map[string]Channel                `json:"channels"`
+	Tools                 map[string]Tool                   `json:"tools"`
+	VMCPS                 map[string]VMCP                   `json:"vmcps,omitempty"`
+	Services              map[string]Service                `json:"services"`
+	WorkspaceHosts        map[string]string                 `json:"workspace_hosts,omitempty"`
+	WorkspacePublications map[string]workspacePublication   `json:"workspace_publications,omitempty"`
+	WorkspaceSources      map[string]string                 `json:"workspace_sources,omitempty"`
+	LegacyBindings        map[string]legacyWorkspaceBinding `json:"legacy_workspace_bindings,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -270,6 +273,11 @@ func validateState(st persisted, server ServerConfig) error {
 		svc, exists := st.Services[id]
 		if _, legacy := st.VMCPS[id]; !exists || legacy || !validID(host) || svc.Publish.MCP || svc.Access.CredentialEnv == "" {
 			return fmt.Errorf("invalid managed workspace service %q", id)
+		}
+	}
+	for id, pub := range st.WorkspacePublications {
+		if st.WorkspaceHosts[id] == "" || !validID(pub.Channel) || (pub.WorkspaceID != "" && !validID(pub.WorkspaceID)) {
+			return fmt.Errorf("invalid workspace publication %q", id)
 		}
 	}
 	for id, vm := range st.VMCPS {

@@ -60,9 +60,11 @@ func configs(command string) (obj, obj, error) {
 	}
 	defs := schemas["$defs"].(map[string]any)
 	manifestActions := obj{}
+	var members []string
 	tools := obj{}
 	for _, action := range actions {
 		name := action["name"]
+		members = append(members, name)
 		schema := expand(defs[name+"_input"], defs)
 		meta := obj{"description": action["description"], "input_schema": schema}
 		if format := action["result_format"]; format != "" {
@@ -71,7 +73,8 @@ func configs(command string) (obj, obj, error) {
 		manifestActions[name] = meta
 		tools["filesystem_"+name] = obj{"description": action["description"], "input_schema": schema, "source": obj{"channel": "local-workstation", "app": "filesystem", "action": name}}
 	}
-	return obj{"version": 1, "app": obj{"code": "filesystem"}, "runtime": obj{"command": []string{command}}, "actions": manifestActions}, obj{"tools": tools}, nil
+	return obj{"version": 1, "app": obj{"code": "filesystem"}, "runtime": obj{"command": []string{command}}, "actions": manifestActions,
+		"workspace": obj{"root_field": "root", "role": "files", "version": "1", "actions": members}}, obj{"tools": tools}, nil
 }
 func writeYAML(name string, value any) error {
 	b, err := yaml.Marshal(value)
@@ -95,7 +98,7 @@ func runGo(target, arch string, args ...string) (string, error) {
 	return string(b), err
 }
 func build(target, arch, out string) error {
-	if !slices.Contains([]string{"linux/amd64", "linux/arm64", "windows/amd64"}, target+"/"+arch) {
+	if !slices.Contains([]string{"linux/amd64", "linux/arm64", "windows/amd64", "darwin/amd64", "darwin/arm64"}, target+"/"+arch) {
 		return fmt.Errorf("unsupported target %s/%s", target, arch)
 	}
 	for _, sub := range []string{"runtime", "examples", "LICENSES"} {

@@ -13,9 +13,10 @@ import (
 // The persistent record owns the Service ID; only live registrations can supply
 // routes. A cached Service alone can never authorize dispatch after a restart.
 type WorkspaceConfig struct {
-	CredentialEnv string            `yaml:"credential_env,omitempty" json:"credential_env,omitempty"`
-	ServiceIDs    map[string]string `yaml:"service_ids,omitempty" json:"service_ids,omitempty"`
-	HostProjects  map[string]string `yaml:"host_projects,omitempty" json:"host_projects,omitempty"`
+	CredentialEnv           string            `yaml:"credential_env,omitempty" json:"credential_env,omitempty"`
+	ManagementCredentialEnv string            `yaml:"management_credential_env,omitempty" json:"management_credential_env,omitempty"`
+	ServiceIDs              map[string]string `yaml:"service_ids,omitempty" json:"service_ids,omitempty"`
+	HostProjects            map[string]string `yaml:"host_projects,omitempty" json:"host_projects,omitempty"`
 }
 
 type workspaceSelection struct {
@@ -55,6 +56,11 @@ func (s *Server) workspaceCredential(token string) bool {
 	return env != "" && matchesEnv(token, env)
 }
 
+func (s *Server) managementCredential(token string) bool {
+	env := s.cfg.Workspaces.ManagementCredentialEnv
+	return env != "" && matchesEnv(token, env)
+}
+
 func (s *Server) workspaceEnabledLocked() bool {
 	if s.cfg.Workspaces.CredentialEnv != "" {
 		return true
@@ -91,7 +97,7 @@ func hostAlias(host string) string {
 
 func (s *Server) workspaceServiceID(host string) string {
 	for id, owner := range s.state.WorkspaceHosts {
-		if owner == host {
+		if _, managed := s.state.WorkspacePublications[id]; !managed && owner == host {
 			return id
 		}
 	}
@@ -193,22 +199,22 @@ func (s *Server) workspaceChangedLocked() {
 
 func (s *Server) reconcileWorkspacesLocked() error {
 	s.workspaces = nil
+	s.workspaceManagers = nil
 	s.workspaceIssues = nil
-	if !s.workspaceEnabledLocked() {
-		s.workspaceDirty = false
-		return nil
-	}
 	profiles := make(map[string][]workspaceProfile)
-	hosts := s.workspaceCandidatesLocked()
-	issues := []workspaceIssue{}
-	var next *persisted
+	next, managers, issues := s.projectServicesLocked(profiles)
+	var hosts map[string][]*workspaceCandidate
+	if s.workspaceEnabledLocked() {
+		hosts = s.workspaceCandidatesLocked()
+	}
 	for _, host := range keys(hosts) {
 		id := s.workspaceServiceID(host)
 		state := &s.state
 		if next != nil {
 			state = next
 		}
-		if _, occupied := state.Services[id]; occupied && state.WorkspaceHosts[id] != host {
+		_, reserved := state.WorkspacePublications[id]
+		if _, occupied := state.Services[id]; reserved || (occupied && state.WorkspaceHosts[id] != host) {
 			issues = append(issues, workspaceIssue{host, "SERVICE_ID_CONFLICT"})
 			continue
 		}
@@ -217,6 +223,7 @@ func (s *Server) reconcileWorkspacesLocked() error {
 			env = "LOOM_OI_PAIRING_ONLY"
 		}
 		svc := Service{Actions: []ServiceAction{}, Access: Access{CredentialEnv: env}}
+		bindings := map[string]legacyWorkspaceBinding{}
 		refs, roots := map[string]int{}, map[string]int{}
 		for _, c := range hosts[host] {
 			refs[c.profile.Ref]++
@@ -224,6 +231,11 @@ func (s *Server) reconcileWorkspacesLocked() error {
 		}
 		for _, c := range hosts[host] {
 			p := c.profile
+			// During rolling upgrades old static apps can remain loaded beside
+			// the new project instances. Never advertise a confirmed pair twice.
+			if state.migratedWorkspace(id, p.Ref) {
+				continue
+			}
 			if c.conflict || refs[p.Ref] > 1 || roots[p.rootID[:12]] > 1 {
 				issues = append(issues, workspaceIssue{host, "AMBIGUOUS_WORKSPACE"})
 				continue
@@ -251,8 +263,15 @@ func (s *Server) reconcileWorkspacesLocked() error {
 			p.Revision = secretDigest(string(data))
 			svc.Actions = append(svc.Actions, members...)
 			profiles[id] = append(profiles[id], p)
+			bindings[id+"/"+p.Ref] = legacyWorkspaceBinding{Channel: p.Channel, RootID: p.rootID}
 		}
-		if len(svc.Actions) == 0 || reflect.DeepEqual(s.state.Services[id], svc) {
+		changed := !reflect.DeepEqual(s.state.Services[id], svc)
+		for key, binding := range bindings {
+			if state.LegacyBindings[key] != binding {
+				changed = true
+			}
+		}
+		if len(svc.Actions) == 0 || !changed {
 			continue
 		}
 		if next == nil {
@@ -264,6 +283,12 @@ func (s *Server) reconcileWorkspacesLocked() error {
 		}
 		next.Services[id] = svc
 		next.WorkspaceHosts[id] = host
+		if next.LegacyBindings == nil {
+			next.LegacyBindings = map[string]legacyWorkspaceBinding{}
+		}
+		for key, binding := range bindings {
+			next.LegacyBindings[key] = binding
+		}
 	}
 	if next != nil {
 		if err := validateState(*next, s.cfg.Server); err != nil {
@@ -275,12 +300,47 @@ func (s *Server) reconcileWorkspacesLocked() error {
 		s.state = *next
 	}
 	s.workspaces = profiles
+	s.workspaceManagers = managers
 	s.workspaceIssues = issues
 	s.workspaceDirty = false
 	return nil
 }
 
-func (s *Server) workspaceIdentityLocked(id, name, identity string, expected *Source, selected *workspaceSelection) (string, *protocol.Error) {
+func (s *Server) workspaceIdentityLocked(id, name, identity string, source Source, expected *Source, selected *workspaceSelection, bearer string, secure bool) (string, *protocol.Error) {
+	if s.isManagerLocked(id) {
+		if expected == nil || selected != nil {
+			return "", protocol.Err("INVALID_REQUEST", "workspace management requires expected_source and no execution binding")
+		}
+		if !s.workspaceManagers[id] {
+			return "", protocol.Err("BINDING_CHANGED", "workspace manager is not currently registered")
+		}
+		return "workspace-manager:" + identity, nil
+	}
+	// An ordinary Service may publish an alias of an instance member. Require
+	// both grants and check against the exact same live execution binding.
+	if s.state.WorkspaceHosts[id] == "" {
+		app := s.sourceAppLocked(source)
+		if s.state.WorkspaceSources[instanceKey(source)] != "" && (app.Workspace == nil || app.Workspace.Role != "member") {
+			return "", protocol.Err("FORBIDDEN", "workspace source requires its dedicated service")
+		}
+		if role := app.Workspace; role != nil {
+			switch role.Role {
+			case "manager":
+				return "", protocol.Err("FORBIDDEN", "workspace management requires its dedicated service")
+			case "member":
+				id = projectID(role.WorkspaceID)
+				if !s.publishedSourceLocked(id, source) {
+					return "", protocol.Err("BINDING_CHANGED", "workspace instance is unavailable")
+				}
+				_, canonicalIdentity, err := s.accessedServiceLocked(id, bearer, secure, false)
+				if err != nil {
+					return "", err
+				}
+				identity = canonicalIdentity
+				name = source.Action
+			}
+		}
+	}
 	if s.state.WorkspaceHosts[id] == "" {
 		if selected != nil {
 			return "", protocol.Err("BINDING_CHANGED", "service is not a managed workspace")

@@ -12,11 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wyw-ai/loom-oi/apps/workspace"
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
 type AppStatus struct {
 	App          string                `json:"app"`
+	Package      string                `json:"package,omitempty"`
+	WorkspaceID  string                `json:"workspace_id,omitempty"`
 	Path         string                `json:"path"`
 	Ready        bool                  `json:"ready"`
 	Registered   bool                  `json:"registered"`
@@ -37,6 +40,8 @@ type Status struct {
 
 type loadedApp struct {
 	spec       *appSpec
+	manager    *workspace.App
+	instanceID string
 	workers    map[string]*worker
 	workspace  *workspaceBinding
 	registered bool
@@ -47,8 +52,9 @@ type loadRecord struct {
 	Path string `json:"path"`
 }
 type persistedLoads struct {
-	Version int          `json:"version"`
-	Apps    []loadRecord `json:"apps"`
+	Version  int               `json:"version"`
+	Apps     []loadRecord      `json:"apps"`
+	Packages map[string]string `json:"packages,omitempty"`
 }
 type callRecord struct {
 	fingerprint string
@@ -65,8 +71,10 @@ type Host struct {
 	configPath      string
 	mu              sync.RWMutex
 	lifecycle       sync.Mutex
+	registration    sync.Mutex
 	apps            map[string]*loadedApp
 	records         map[string]loadRecord
+	installed       map[string]string
 	calls           map[string]*callRecord
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -85,6 +93,12 @@ func New(configPath string) (*Host, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Host{config: c, configPath: abs, apps: map[string]*loadedApp{}, records: map[string]loadRecord{}, calls: map[string]*callRecord{}, ctx: ctx, cancel: cancel}
+	if c.WorkspaceManager != nil {
+		if err = h.installManager(); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	b, err := os.ReadFile(filepath.Join(c.StateDir, "loaded.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return h, nil
@@ -102,7 +116,18 @@ func New(configPath string) (*Host, error) {
 		cancel()
 		return nil, fmt.Errorf("unsupported loaded record version")
 	}
+	h.installed = persisted.Packages
+	for code, path := range h.installed {
+		if !projectID.MatchString(code) || reservedApp(code) || !filepath.IsAbs(path) {
+			cancel()
+			return nil, fmt.Errorf("invalid installed package %q", code)
+		}
+	}
 	for _, record := range persisted.Apps {
+		if h.config.WorkspaceManager != nil && reservedApp(record.App) {
+			cancel()
+			return nil, fmt.Errorf("saved app %q conflicts with workspace management", record.App)
+		}
 		if record.App == "" || record.Path == "" {
 			cancel()
 			return nil, fmt.Errorf("invalid loaded record")
@@ -134,12 +159,15 @@ func (h *Host) Apps() []AppStatus {
 
 func statusOf(a *loadedApp) AppStatus {
 	s := AppStatus{App: a.spec.definition.App.Code, Path: a.spec.path, Ready: a.loadError == "", Registered: a.registered, Registration: "pending", Error: a.loadError, RuntimeCount: len(a.workers), Actions: []protocol.ActionInfo{}}
+	if a.instanceID != "" {
+		s.Package, s.App, s.WorkspaceID = s.App, a.instanceID, a.workspace.role.WorkspaceID
+	}
 	if s.Registered {
 		s.Registration = "registered"
 	}
 	for name, action := range a.spec.definition.Actions {
 		w := a.workers[a.spec.actionRuntime[name]]
-		ready := w != nil && w.alive.Load()
+		ready := a.manager != nil || (w != nil && w.alive.Load())
 		if !ready {
 			s.Ready = false
 			if s.Error == "" {
@@ -159,6 +187,9 @@ func (h *Host) Load(path string) (AppStatus, error) {
 	if err != nil {
 		return AppStatus{}, err
 	}
+	if h.config.WorkspaceManager != nil && reservedApp(spec.definition.App.Code) {
+		return AppStatus{}, protocol.Err("ACCESS_DENIED", "reserved workspace instance identity")
+	}
 	h.mu.RLock()
 	existing := h.apps[spec.definition.App.Code]
 	closed := h.closed
@@ -175,53 +206,65 @@ func (h *Host) Load(path string) (AppStatus, error) {
 		h.mu.RUnlock()
 		return status, nil
 	}
+	a, err := h.startApp(h.ctx, spec, h.config.AppConfig[spec.definition.App.Code])
+	if err != nil {
+		return AppStatus{}, err
+	}
+	a.workspace = bindWorkspace(h.config, a)
+	return h.commitLoad(a, existing)
+}
+
+func stopApp(a *loadedApp) error {
+	var err error
+	for _, w := range a.workers {
+		err = errors.Join(err, w.close(context.Background()))
+	}
+	return err
+}
+
+func (h *Host) startApp(ctx context.Context, spec *appSpec, settings map[string]any) (*loadedApp, error) {
 	a := &loadedApp{spec: spec, workers: map[string]*worker{}}
 	keys := make([]string, 0, len(spec.runtimes))
 	for key := range spec.runtimes {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	rollback := func() {
-		for _, w := range a.workers {
-			_ = w.close(context.Background())
-		}
-	}
 	for _, key := range keys {
-		w, err := startWorker(h.ctx, spec.runtimes[key], spec.dir, h.config.AppConfig[spec.definition.App.Code], filepath.Join(h.config.StateDir, "logs"), spec.definition.App.Code, h.config.OIS.CredentialEnv, h.workerExited)
+		w, err := startWorker(ctx, spec.runtimes[key], spec.dir, settings, filepath.Join(h.config.StateDir, "logs"), spec.definition.App.Code, h.config.OIS.CredentialEnv, h.workerExited)
 		if err != nil {
-			rollback()
-			return AppStatus{}, fmt.Errorf("initialize %s: %w", key, err)
+			_ = stopApp(a)
+			return nil, fmt.Errorf("initialize %s: %w", key, err)
 		}
 		a.workers[key] = w
 		for name, action := range spec.definition.Actions {
 			if spec.actionRuntime[name] == key && !w.handlers[action.Handler] {
-				rollback()
-				return AppStatus{}, fmt.Errorf("worker %s does not expose handler %s", key, action.Handler)
+				_ = stopApp(a)
+				return nil, fmt.Errorf("worker %s does not expose handler %s", key, action.Handler)
 			}
 		}
 	}
-	a.workspace = bindWorkspace(h.config, a)
+	return a, nil
+}
+
+func (h *Host) commitLoad(a, existing *loadedApp) (AppStatus, error) {
+	spec := a.spec
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		rollback()
+		_ = stopApp(a)
 		return AppStatus{}, protocol.Err("HOST_STOPPED", "OIC is stopping")
 	}
 	oldRecord, hadRecord := h.records[spec.definition.App.Code]
 	if !statusOf(a).Ready {
 		h.mu.Unlock()
-		rollback()
+		_ = stopApp(a)
 		return AppStatus{}, fmt.Errorf("App runtime exited during initialization")
 	}
 	// A complete registration must fit even when a later connection supports
 	// fewer formats (JSON false is one byte longer than true). Check before
 	// publishing or persisting the new App, including during offline loads.
 	h.apps[spec.definition.App.Code] = a
-	maxRegistration := h.registrationLocked([]string{})
-	for i := range maxRegistration.Apps {
-		maxRegistration.Apps[i].Ready = false
-	}
-	_, frameErr := protocol.MarshalFrame(maxRegistration, false)
+	frameErr := h.checkRegistrationLocked()
 	if existing == nil {
 		delete(h.apps, spec.definition.App.Code)
 	} else {
@@ -229,18 +272,18 @@ func (h *Host) Load(path string) (AppStatus, error) {
 	}
 	if frameErr != nil {
 		h.mu.Unlock()
-		rollback()
+		_ = stopApp(a)
 		return AppStatus{}, fmt.Errorf("App registration: %w", frameErr)
 	}
 	h.records[spec.definition.App.Code] = loadRecord{App: spec.definition.App.Code, Path: spec.path}
-	if err = h.persistLocked(); err != nil {
+	if err := h.persistLocked(); err != nil {
 		if hadRecord {
 			h.records[spec.definition.App.Code] = oldRecord
 		} else {
 			delete(h.records, spec.definition.App.Code)
 		}
 		h.mu.Unlock()
-		rollback()
+		_ = stopApp(a)
 		return AppStatus{}, err
 	}
 	h.apps[spec.definition.App.Code] = a
@@ -255,6 +298,9 @@ func (h *Host) Load(path string) (AppStatus, error) {
 func (h *Host) Unload(code string) error {
 	h.lifecycle.Lock()
 	defer h.lifecycle.Unlock()
+	if h.config.WorkspaceManager != nil && reservedApp(code) {
+		return protocol.Err("ACCESS_DENIED", "managed instances use the workspace lifecycle")
+	}
 	h.mu.Lock()
 	a := h.apps[code]
 	record, hasRecord := h.records[code]
@@ -289,7 +335,7 @@ func (h *Host) Unload(code string) error {
 }
 
 func (h *Host) persistLocked() error {
-	p := persistedLoads{Version: 1, Apps: []loadRecord{}}
+	p := persistedLoads{Version: 1, Apps: []loadRecord{}, Packages: h.installed}
 	for _, r := range h.records {
 		p.Apps = append(p.Apps, r)
 	}
@@ -346,6 +392,7 @@ func (h *Host) restore() {
 			h.mu.Unlock()
 		}
 	}
+	h.restoreWorkspaces()
 }
 
 func (h *Host) Close(ctx context.Context) error {
@@ -390,6 +437,15 @@ func (h *Host) Close(ctx context.Context) error {
 
 func (h *Host) workerExited() { h.publishRegistration() }
 
+func (h *Host) checkRegistrationLocked() error {
+	maxRegistration := h.registrationLocked([]string{})
+	for i := range maxRegistration.Apps {
+		maxRegistration.Apps[i].Ready = false
+	}
+	_, err := protocol.MarshalFrame(maxRegistration, false)
+	return err
+}
+
 func (h *Host) registrationLocked(formats []string) protocol.Frame {
 	name := h.config.Host.Name
 	if name == "" {
@@ -403,7 +459,7 @@ func (h *Host) registrationLocked(formats []string) protocol.Frame {
 				s.Actions[i].Ready = false
 			}
 		}
-		info := protocol.AppInfo{App: s.App, Ready: s.Ready, Actions: s.Actions}
+		info := protocol.AppInfo{App: s.App, Package: s.Package, Ready: s.Ready, Actions: s.Actions}
 		if a.workspace != nil {
 			declared := a.workspace.role
 			info.Workspace = &declared
@@ -415,6 +471,8 @@ func (h *Host) registrationLocked(formats []string) protocol.Frame {
 }
 
 func (h *Host) publishRegistration() {
+	h.registration.Lock()
+	defer h.registration.Unlock()
 	h.mu.RLock()
 	p := h.peer
 	if p == nil {
@@ -518,10 +576,13 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, started chan struct
 			pe = protocol.Err("INVALID_ARGUMENT", err.Error())
 		}
 		r.result = protocol.Frame{Type: "error", CallID: f.CallID, Error: pe}
-	} else if !acceptWorkspace(a.workspace, f.Context) {
-		r.result = workerError(f.CallID, "WORKSPACE_MISMATCH", "workspace binding no longer matches the loaded App")
 	} else if callCtx.Err() != nil {
 		r.result = workerError(f.CallID, "CALL_CANCELLED", "call cancelled before dispatch")
+	} else if a.manager != nil {
+		f.Input = bound
+		r.result = h.callManager(callCtx, a.manager, f)
+	} else if !acceptWorkspace(a.workspace, f.Context) {
+		r.result = workerError(f.CallID, "WORKSPACE_MISMATCH", "workspace binding no longer matches the loaded App")
 	} else {
 		r.result = w.call(callCtx, protocol.Frame{Type: "invoke", CallID: f.CallID, Handler: action.Handler, Input: bound, Context: f.Context})
 		if r.result.Type == "result" {

@@ -25,6 +25,7 @@ func Err(code, message string) *Error { return &Error{Code: code, Message: messa
 type Context struct {
 	AccessIdentity string `json:"access_identity"`
 	VMCPID         string `json:"vmcp_id"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 type HostInfo struct {
@@ -45,13 +46,20 @@ type ActionInfo struct {
 // WorkspaceRole describes a fixed execution root without publishing its path.
 // Only roles sharing a root on the same authenticated Host can be composed.
 type WorkspaceRole struct {
-	Role    string `json:"role"`
-	RootID  string `json:"root_id"`
-	Project string `json:"project,omitempty"`
+	Role          string `json:"role"`
+	RootID        string `json:"root_id"`
+	Project       string `json:"project,omitempty"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Alias         string `json:"alias,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	LegacyRootID  string `json:"legacy_root_id,omitempty"`
+	LegacyProject string `json:"legacy_project,omitempty"`
 }
 
 type AppInfo struct {
 	App       string         `json:"app"`
+	Package   string         `json:"package,omitempty"`
 	Ready     bool           `json:"ready"`
 	Actions   []ActionInfo   `json:"actions"`
 	Workspace *WorkspaceRole `json:"workspace,omitempty"`

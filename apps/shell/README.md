@@ -1,6 +1,6 @@
 # Shell OIApp
 
-`shell` 在 Linux 上运行 Bash，在 Windows 上运行 PowerShell 7。两个平台提供相同的 `exec_command` 和 `write_stdin`。工具描述注明解释器，调用方按对应语法传入 `cmd`。OIC 每次加载启动一个 worker，两个 Action 在其中共享进程、终端、会话和输出缓冲。
+`shell` 在 Linux 和 macOS 上运行 Bash，在 Windows 上运行 PowerShell 7。各平台提供相同的 `exec_command` 和 `write_stdin`。每个 [工作区](../workspace/README.md) 独立启动 worker，两个 Action 在实例内共享进程、终端、会话和输出缓冲。工作区调用的初始 `workdir` 须位于该项目内，命令执行时仍继承系统账户或容器权限。
 
 ## 构建与加载
 
@@ -9,6 +9,7 @@
 | 平台 | 构建命令 | 生成的清单 |
 | --- | --- | --- |
 | Linux | `sh ./build.sh` | `dist/shell-linux/app.yaml` |
+| macOS | `go run ./cmd/package -os darwin -arch arm64 -out ./dist/shell-darwin` | `dist/shell-darwin/app.yaml` |
 | Windows | `./build.ps1` | `dist/shell-windows/app.yaml` |
 
 交叉构建可直接指定目标，例如 `go run ./cmd/package -os linux -arch amd64 -out ./dist/shell-linux`。打包命令将 worker 放入 `runtime/`，从 `app.yaml.tmpl` 生成平台清单。在 Linux 和 Windows 各运行 `go test ./...` 可验证本机的命令、交互终端、取消及进程回收行为。部署 Linux worker 时须保留可执行权限。

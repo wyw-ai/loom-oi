@@ -82,11 +82,15 @@ func bindWorkspace(cfg Config, a *loadedApp) *workspaceBinding {
 	if err != nil || !dir.IsDir() {
 		return nil
 	}
-	digest := sha256.Sum256([]byte("loom-oi/workspace/v1\x00" + cfg.Host.ID + "\x00" + cfg.Channel.ID + "\x00" + canonical))
 	return &workspaceBinding{
-		role: protocol.WorkspaceRole{Role: role, RootID: hex.EncodeToString(digest[:]), Project: local.Project},
+		role: protocol.WorkspaceRole{Role: role, RootID: legacyRootID(cfg, canonical), Project: local.Project},
 		path: path, dir: dir,
 	}
+}
+
+func legacyRootID(cfg Config, canonical string) string {
+	digest := sha256.Sum256([]byte("loom-oi/workspace/v1\x00" + cfg.Host.ID + "\x00" + cfg.Channel.ID + "\x00" + canonical))
+	return hex.EncodeToString(digest[:])
 }
 
 // OIS sets this identity only for an authorized managed Service. Check again
@@ -94,17 +98,21 @@ func bindWorkspace(cfg Config, a *loadedApp) *workspaceBinding {
 func acceptWorkspace(binding *workspaceBinding, c protocol.Context) bool {
 	scope, managed := strings.CutPrefix(c.AccessIdentity, "workspace:")
 	if !managed {
-		return true
+		return (binding == nil || binding.role.WorkspaceID == "") && !strings.HasPrefix(c.AccessIdentity, "workspace-manager:")
 	}
 	root, identity, ok := strings.Cut(scope, ":")
 	if !ok || binding == nil || root != binding.role.RootID {
 		return false
 	}
-	parts := strings.SplitN(identity, ":", 3)
-	if len(parts) != 3 || parts[1] == "" || parts[2] == "" ||
-		!((parts[0] == "consumer" && parts[1] == c.VMCPID) || (parts[0] == "paired" && parts[2] == c.VMCPID)) {
+	if !isWorkspaceCaller(identity, c.VMCPID) {
 		return false
 	}
 	dir, err := os.Stat(binding.path)
 	return err == nil && os.SameFile(binding.dir, dir)
+}
+
+func isWorkspaceCaller(identity, service string) bool {
+	parts := strings.SplitN(identity, ":", 3)
+	return len(parts) == 3 && parts[1] != "" && parts[2] != "" &&
+		((parts[0] == "consumer" && parts[1] == service) || (parts[0] == "paired" && parts[2] == service))
 }

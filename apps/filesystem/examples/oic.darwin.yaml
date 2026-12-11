@@ -1,0 +1,7 @@
+version: 1
+host: {id: mac-a, name: Mac}
+channel: {id: mac-a}
+ois: {url: "http://127.0.0.1:25100", credential_env: OI_CHANNEL_TOKEN}
+state_dir: ./state/oic
+app_config:
+  filesystem: {root: /Users/Shared/loom-projects, read_only: false}

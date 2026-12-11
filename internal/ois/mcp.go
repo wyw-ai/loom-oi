@@ -291,7 +291,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		sess.requests[key] = cancel
 		sess.mu.Unlock()
 		defer func() { cancel(); sess.mu.Lock(); delete(sess.requests, key); sess.mu.Unlock() }()
-		id, result := s.invoke(ctx, serviceID, p.Name, arguments, token(r), r.TLS != nil, sess.identity, expected, nil)
+		id, result := s.invoke(ctx, serviceID, p.Name, arguments, token(r), r.TLS != nil, sess.identity, expected, nil, "")
 		if ctx.Err() == context.Canceled {
 			w.WriteHeader(204)
 			return

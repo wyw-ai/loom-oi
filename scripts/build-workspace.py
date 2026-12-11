@@ -1,4 +1,4 @@
-"""Build an OIS, OIC and the three official workspace Apps for one target."""
+"""Build OIS, OIC, the embedded workspace manager and project packages."""
 import argparse
 import os
 from pathlib import Path
@@ -21,6 +21,9 @@ def build(target, arch, out):
 
     for name in ("ois", "oic"):
         binary(ROOT, name, "./cmd/" + name)
+    manager = out / "apps/workspace"
+    manager.mkdir(parents=True, exist_ok=True)
+    (manager / "app.yaml").write_bytes((ROOT / "apps/workspace/app.yaml").read_bytes())
     for name in ("filesystem", "shell"):
         subprocess.run(["go", "run", "./cmd/package", "-os", target, "-arch", arch,
                         "-out", str(out / "apps" / name)], cwd=ROOT / "apps" / name,
@@ -39,7 +42,7 @@ def build(target, arch, out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--os", choices=["linux", "windows"], default="linux")
+    parser.add_argument("--os", choices=["linux", "windows", "darwin"], default="linux")
     parser.add_argument("--arch", choices=["amd64", "arm64"], default="amd64")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

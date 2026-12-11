@@ -22,19 +22,21 @@ type snapshot struct {
 }
 
 type Server struct {
-	cfg             Config
-	mu              sync.RWMutex
-	state           persisted
-	live            map[string]*connection
-	snapshots       map[string]snapshot
-	pending         map[string]*pendingCall
-	sessions        map[string]*mcpSession
-	pairings        map[string]*consumerPairing
-	workspaces      map[string][]workspaceProfile
-	workspaceIssues []workspaceIssue
-	workspaceDirty  bool
-	closed          bool
-	mux             *http.ServeMux
+	cfg               Config
+	mu                sync.RWMutex
+	state             persisted
+	live              map[string]*connection
+	snapshots         map[string]snapshot
+	pending           map[string]*pendingCall
+	sessions          map[string]*mcpSession
+	pairings          map[string]*consumerPairing
+	catalogKey        [32]byte
+	workspaces        map[string][]workspaceProfile
+	workspaceManagers map[string]bool
+	workspaceIssues   []workspaceIssue
+	workspaceDirty    bool
+	closed            bool
+	mux               *http.ServeMux
 }
 
 func New(configPath string) (*Server, error) {
@@ -92,7 +94,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if s.workspaceCredential(token(r)) && (r.URL.Path == "/api/v1/consumer/services" || r.URL.Path == "/api/v1/exec") && !s.pairingTransport(w, r) {
+		if (s.workspaceCredential(token(r)) || s.managementCredential(token(r))) && (r.URL.Path == "/api/v1/consumer/services" || r.URL.Path == "/api/v1/exec") && !s.pairingTransport(w, r) {
 			return
 		}
 		if closed {
@@ -224,19 +226,19 @@ func errorStatus(e *protocol.Error) int {
 	switch e.Code {
 	case "UNAUTHENTICATED":
 		return 401
-	case "FORBIDDEN", "HTTPS_REQUIRED":
+	case "FORBIDDEN", "HTTPS_REQUIRED", "ACCESS_DENIED":
 		return 403
 	case "NOT_FOUND":
 		return 404
 	case "INVALID_REQUEST":
 		return 400
-	case "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "BINDING_CHANGED", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT":
+	case "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "BINDING_CHANGED", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT", "ALIAS_CONFLICT", "REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "WORKSPACE_MISMATCH":
 		return 409
 	case "CHANNEL_UNAVAILABLE", "APP_UNAVAILABLE", "CAPACITY_EXCEEDED":
 		return 503
 	case "CALL_RESULT_UNKNOWN":
 		return 504
-	case "INTERNAL_ERROR":
+	case "INTERNAL_ERROR", "STORAGE_ERROR", "WORKSPACE_CLEANUP_FAILED":
 		return 500
 	case "EXECUTION_ERROR":
 		return 502

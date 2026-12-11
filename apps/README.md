@@ -1,18 +1,19 @@
-# 独立 oiapp
+# 官方 OIApp
 
-这里收录随项目维护的独立 App。每个目录都是完整源码包：YAML、worker 实现、依赖、构建入口、测试和使用说明放在一起，可以整体复制到主工程之外构建和交付。
+这里收录随项目维护的 App。独立运行的 App 包含清单、worker、依赖、构建入口、测试和使用说明，可单独构建。工作区管理 App 使用 OIC 的受限宿主接口，随 OIC 编译。
 
 | App | 目标平台 | 构建入口 | 运行包 |
 | --- | --- | --- | --- |
-| [Shell](shell/README.md) | Linux（Bash）、Windows（PowerShell 7） | 在 App 目录执行 `sh ./build.sh` 或 `./build.ps1` | `dist/shell-linux/` 或 `dist/shell-windows/`，各含一份 `app.yaml` 和平台 worker |
-| [Filesystem](filesystem/README.md) | Windows amd64、Linux amd64/arm64 | `go run ./cmd/package -os <windows或linux> -arch <amd64或arm64>` | `dist/filesystem-<os>-<arch>/`，一份清单和一个 Go worker |
+| [Workspace](workspace/README.md) | Linux、Windows、macOS | 仓库根目录执行 `python scripts/build-workspace.py --os <平台> --arch <架构> --out ./dist/oi` | OIS、内置管理 App 的 OIC、Filesystem、Shell 和 Skills 运行包 |
+| [Shell](shell/README.md) | Linux、macOS（Bash）、Windows（PowerShell 7） | 在 App 目录执行 `go run ./cmd/package -os <平台> -arch <架构> -out ./dist/shell` | `app.yaml` 和平台 worker |
+| [Filesystem](filesystem/README.md) | Windows amd64、Linux 和 macOS amd64/arm64 | `go run ./cmd/package -os <windows或linux或darwin> -arch <amd64或arm64>` | `dist/filesystem-<os>-<arch>/`，一份清单和一个 Go worker |
 | [Browser](browser/README.md) | Windows 11 x64、Ubuntu 24.04 x64 | 在目标平台运行 `npm ci`、`npm run install-browser`、`npm run package` | `dist/browser-*.zip` 或 `dist/browser-*.tar.gz`，解压后加载随包 Node、worker 与 Chromium |
 | [Computer Use](computer-use/README.md) | Windows x64 交互桌面 | App 目录下 `./build.ps1` | `app.yaml` + `runtime/oiapp-computer-use.exe` |
 | [File Store](file-store/README.md) | Windows、Linux | App 目录下 `./build.ps1` 或 `sh ./build.sh` | 对应平台的 `app.yaml` 和 worker，Windows 包位于 `dist/file-store-windows/` |
 | [Loom OI](loom-oi/README.md) | Windows、Linux | App 目录下 `./build.ps1` 或 `sh ./build.sh` | 在管理 OIC 加载，按调用身份查询目录和管理 Service。 |
 | [Skills](skills/README.md) | Windows、Linux | App 目录下 `./build.ps1` 或 `sh ./build.sh` | 在目标 Host 加载，分层读取工作区和用户目录中的 Skill。 |
 
-各 Go App 有独立的 `go.mod` / `go.sum`。Browser 使用自己的 npm lockfile。根目录的构建脚本组合交付 OIS、OIC 和 Shell 的两个平台包。其余 App 使用上表的独立构建入口。根模块的 `go test ./...` 之外，各 App 模块分别测试。CI 也在仓库外验证 App 源码的独立构建。
+独立 Go App 有自己的 `go.mod` / `go.sum`。Browser 使用自己的 npm lockfile。根模块的 `go test ./...` 包含工作区管理测试，各独立 App 模块分别测试。
 
 要在 workbench Service 中组合 Computer Use、File Store 和 Filesystem，把 Host A 截图经服务端 AList 上传、下载并交给 agent 辨认，请使用配套的构建、部署与验收示例。[Host A 截图验收指南](../docs/guides/service-files.md)
 

@@ -8,15 +8,21 @@ beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 
 官方 `shell` App 在 Linux 上使用 Bash，在 Windows 上使用 PowerShell 7。两端提供相同的 `exec_command` 和 `write_stdin`。示例 `workbench` 按固定通道发布两组工具，Agent 根据工具说明选用目标 Host 的命令语法。
 
-## 自动发布工作区
+## 工作区管理与自动发布
+
+在 OIC 中配置 `workspace_manager` 的环境根和可用包，按需设置首次启动的默认项目。OIC 内置的 [Workspace OIApp](apps/workspace/README.md) 管理项目定义，按项目启动独立的 App 实例。每台已启用的 Host 有一个管理 Service，每个工作区各有一个执行 Service。项目改名或重启沿用同一 ID，删除会保留项目文件。新项目和配置示例见[本机 OIC 配置](scripts/workspace/oic.yaml)。
 
 用 `python scripts/build-workspace.py --os linux --out build/workspace` 构建 OIS、OIC、官方 filesystem、shell 和 skills。Linux 包还包含本机 OIC 的容器入口和配置示例。Windows 使用 `--os windows` 和 PowerShell 7。
 
 OIS 通过一次配对授予工作区访问权，也可以在服务端设置 `workspaces.credential_env`，指向专用的消费者令牌环境变量。每台 Host 仍通过设置了 `expected_host_id` 和 `credential_env` 的独立 Channel 接入。Channel 凭据、工作区凭据和管理员凭据应分别生成。
 
-OIC 加载官方 App 后会自动报告角色。将可写 filesystem 的 `root`、shell 的 `default_cwd` 及可选 skills 的 `workspace` 设为同一项目目录。OIS 根据注册快照按 Host 维护 `ra-workspace-<host>`，在 HTTP 消费目录中列出各项目。无需逐个声明 Service 或 Action。缺少 Skills 时先提供文件和终端，补装后加入两个 Skills 工具。项目离线后从可选目录撤回，重连时继续使用原标识。手工 Service 同名时保留原配置并报告冲突。
+管理权限单独授予。可以在 OIS 配对页选择对应 Host 的管理 Service，或在 OIS 侧设置 `workspaces.management_credential_env`。消费者通过 HTTP 目录发现已授权的管理和执行入口，再调用各自发布的 Action。
 
-同一 Host 的多个项目使用不同 App 实例，按实际目录配对。可在 OIC 的 `workspace_roles` 下按 App 代码设置 `project` 短名，未命名时使用目录标识生成名称。设置 `disabled: true` 可排除某个实例。Skills 若已配置 `allowed_callers`，还需显式允许 `allow_managed_workspaces: true`。完整示例见 [本机 OIC 配置](scripts/workspace/oic.yaml)。
+### 原有固定项目的兼容方式
+
+未启用管理 App 的旧 Host 可继续使用原配置。将可写 filesystem 的 `root`、shell 的 `default_cwd` 及可选 skills 的 `workspace` 设为同一项目目录。OIS 根据注册快照按 Host 维护 `ra-workspace-<host>`，在 HTTP 消费目录中列出各项目。
+
+同一 Host 的多个项目使用不同 App 实例，按实际目录配对。可在 OIC 的 `workspace_roles` 下按 App 代码设置 `project` 短名，未命名时使用目录标识生成名称。设置 `disabled: true` 可排除某个实例。Skills 若已配置 `allowed_callers`，还需显式允许 `allow_managed_workspaces: true`。
 
 OIS 默认使用 `<Host 短标识>.<项目名>` 作为 `workspace_ref`。可选的 `workspaces.host_projects` 映射为每台 Host 指定一个直接使用 Host 短标识的项目。例如 `host_projects: {office: default}` 让该机的 `default` 项目使用 `office`，其他项目仍使用 `office.<项目名>`。更改此映射会改变对应的项目引用，已有会话需要重新选择工作区。
 

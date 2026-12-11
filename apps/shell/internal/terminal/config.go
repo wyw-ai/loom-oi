@@ -1,4 +1,4 @@
-//go:build linux || windows
+//go:build linux || darwin || windows
 
 // Package terminal implements the Shell App's two Actions and owns its
 // execution sessions. OIC only hosts the worker protocol.

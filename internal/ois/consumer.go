@@ -1,16 +1,22 @@
 package ois
 
 import (
+	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,9 +30,10 @@ const pairedPrefix = "oi_consumer_"
 var pairingPage []byte
 
 type consumerGrant struct {
-	ID         string            `json:"id"`
-	Services   map[string]Access `json:"services"`
-	Workspaces bool              `json:"workspaces,omitempty"`
+	ID                string            `json:"id"`
+	Services          map[string]Access `json:"services"`
+	Workspaces        bool              `json:"workspaces,omitempty"`
+	WorkspaceManagers map[string]bool   `json:"workspace_managers,omitempty"`
 }
 
 func (g consumerGrant) permits(id string, access Access) bool {
@@ -48,6 +55,7 @@ func secretDigest(value string) string {
 
 func (s *Server) registerConsumerRoutes() {
 	s.pairings = make(map[string]*consumerPairing)
+	rand.Read(s.catalogKey[:])
 	s.mux.HandleFunc("GET /.well-known/loom-oi", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.RLock()
 		id := s.state.InstanceID
@@ -65,11 +73,17 @@ func (s *Server) registerConsumerRoutes() {
 }
 
 func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, err := catalogPageRequest(r)
+	if err != nil {
+		writeError(w, 400, "", err)
+		return
+	}
 	bearer := token(r)
 	s.mu.Lock()
 	grant, paired := s.state.ConsumerGrants[secretDigest(bearer)]
-	workspaceAccess := grant.Workspaces || s.workspaceCredential(bearer)
-	if workspaceAccess && s.workspaceDirty {
+	workspaceAccess := grant.Workspaces || (!paired && s.workspaceCredential(bearer))
+	managementAccess := len(grant.WorkspaceManagers) != 0 || (!paired && s.managementCredential(bearer))
+	if (workspaceAccess || managementAccess) && s.workspaceDirty {
 		if err := s.reconcileWorkspacesLocked(); err != nil {
 			s.mu.Unlock()
 			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot persist managed workspace services"))
@@ -79,7 +93,7 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 	services := []map[string]any{}
 	workspacePairing := !workspaceAccess && (s.cfg.Workspaces.CredentialEnv != "" || s.hasWorkspaceAppsLocked())
 	requiresPairing := !paired && !workspaceAccess && (len(s.state.Services) == 0 || workspacePairing)
-	acceptedBearer := paired || bearer == "" || workspaceAccess
+	acceptedBearer := paired || bearer == "" || workspaceAccess || managementAccess
 	for _, id := range keys(s.state.Services) {
 		svc, _, authErr := s.accessedServiceLocked(id, bearer, r.TLS != nil, false)
 		if authErr != nil {
@@ -88,24 +102,48 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		if s.state.WorkspaceHosts[id] != "" && len(s.workspaces[id]) == 0 {
+		pub, isProjectService := s.state.WorkspacePublications[id]
+		if pub.Withdrawn {
+			continue
+		}
+		if !isProjectService && s.state.WorkspaceHosts[id] != "" && len(s.workspaces[id]) == 0 {
 			continue
 		}
 		if svc.Access.CredentialEnv != "" {
 			acceptedBearer = true
 		}
+		if isProjectService && !s.workspaceManagers[id] && len(s.workspaces[id]) == 0 {
+			// A live manager omitting a project has withdrawn its execution
+			// endpoint. Offline hosts retain a diagnostic-only catalog entry.
+			host := s.state.WorkspaceHosts[id]
+			if pub.WorkspaceID != "" && s.workspaceManagers[managerID(host)] {
+				continue
+			}
+			row := map[string]any{"id": id, "ready": false, "actions": []any{}, "error": "workspace registration unavailable"}
+			pub.describe(row, host)
+			services = append(services, row)
+			continue
+		}
 		actions := make([]map[string]any, 0, len(svc.Actions))
 		ready := true
 		for _, member := range svc.Actions {
+			info, permitted := s.actionDescriptionLocked(id, member, workspaceAccess, grant.ID)
+			if !permitted {
+				continue
+			}
 			m := s.resolveMemberLocked(member)
 			schema := m.InputSchema
 			if schema == nil {
 				ready = false
 				break
 			}
-			actions = append(actions, map[string]any{"name": m.Name, "description": m.Description, "inputSchema": schema, "source": m.Source})
+			info["name"], info["description"], info["inputSchema"], info["source"] = m.Name, m.Description, schema, m.Source
+			actions = append(actions, info)
 		}
 		row := map[string]any{"id": id, "actions": actions, "ready": ready}
+		if isProjectService {
+			pub.describe(row, s.state.WorkspaceHosts[id])
+		}
 		if profiles := s.workspaces[id]; len(profiles) != 0 {
 			row["workspaces"] = profiles
 		}
@@ -120,17 +158,144 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 	if workspacePairing {
 		reply["workspace_pairing"] = true
 	}
-	if workspaceAccess {
-		reply["workspace_issues"] = s.workspaceIssues
+	if workspaceAccess && len(s.workspaceManagers) != 0 {
+		// An execution-only consumer may have zero projects (e.g. after
+		// deletion). Report Host readiness without exposing management
+		// Services, their Actions or an administrator credential.
+		hosts := make([]map[string]any, 0, len(s.workspaceManagers))
+		for _, mid := range keys(s.workspaceManagers) {
+			hosts = append(hosts, map[string]any{
+				"host": s.state.WorkspaceHosts[mid], "channel": s.state.WorkspacePublications[mid].Channel, "ready": true,
+			})
+		}
+		reply["workspace_hosts"] = hosts
+	}
+	if workspaceAccess || managementAccess {
+		var issues []workspaceIssue
+		for _, issue := range s.workspaceIssues {
+			if workspaceAccess || (!paired && s.managementCredential(bearer)) || grant.WorkspaceManagers[managerID(issue.Host)] {
+				issues = append(issues, issue)
+			}
+		}
+		reply["workspace_issues"] = issues
 	}
 	s.mu.Unlock()
 	if !acceptedBearer {
 		writeError(w, 401, "", protocol.Err("UNAUTHENTICATED", "consumer credential is unknown"))
 		return
 	}
+	if limit != 0 {
+		s.writeCatalogPage(w, bearer, limit, cursor, reply, services)
+		return
+	}
 	if !writeBoundedJSON(w, 200, reply) {
 		writeError(w, 422, "", protocol.Err("RESULT_TOO_LARGE", "consumer catalog exceeds the transport limit"))
 	}
+}
+
+const maxCatalogPage = 100
+
+func catalogPageRequest(r *http.Request) (int, string, *protocol.Error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	header := r.Header.Values("Loom-Catalog-Limit")
+	if err != nil || len(header) > 1 || len(q["limit"]) > 1 || len(q["cursor"]) > 1 ||
+		(len(header) != 0 && q.Has("limit") && q.Get("limit") != header[0]) {
+		return 0, "", protocol.Err("INVALID_REQUEST", "invalid catalog pagination parameters")
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		return 0, "", protocol.Err("INVALID_CURSOR", "empty catalog cursor")
+	}
+	if !q.Has("limit") && len(header) == 0 {
+		if cursor != "" {
+			return maxCatalogPage, cursor, nil
+		}
+		return 0, "", nil // Unpaged clients retain the original response shape.
+	}
+	raw := q.Get("limit")
+	if len(header) > 0 {
+		raw = header[0]
+	}
+	limit, bad := strconv.ParseUint(raw, 10, 8)
+	if bad != nil || limit == 0 || limit > maxCatalogPage {
+		return 0, "", protocol.Err("INVALID_REQUEST", "catalog limit must be between 1 and 100")
+	}
+	return int(limit), cursor, nil
+}
+
+// A page token identifies an offset in one consumer's exact authorized
+// catalog. Reevaluate access before every page. No snapshot or token cache
+// can preserve a revoked grant, or be shared across simultaneous consumers.
+func (s *Server) catalogMAC(bearer string, payload []byte) []byte {
+	h := hmac.New(sha256.New, s.catalogKey[:])
+	h.Write([]byte(bearer))
+	h.Write(payload)
+	return h.Sum(nil)
+}
+
+func (s *Server) writeCatalogPage(w http.ResponseWriter, bearer string, limit int, cursor string, reply map[string]any, services []map[string]any) {
+	// The source list and diagnostic fields are sorted. Stream one row at a
+	// time into the digest rather than serializing a second full catalog.
+	delete(reply, "services")
+	digest := sha256.New()
+	enc := json.NewEncoder(digest)
+	if err := enc.Encode(reply); err != nil {
+		writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot encode catalog metadata"))
+		return
+	}
+	sizes := make([]int, len(services))
+	for i, row := range services {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot encode catalog entry"))
+			return
+		}
+		sizes[i] = len(raw)
+		digest.Write(raw)
+	}
+	rev := digest.Sum(nil)
+	reply["revision"] = hex.EncodeToString(rev)
+	const payloadSize = 8 + sha256.Size
+	start := 0
+	if cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || len(raw) != payloadSize+sha256.Size || !hmac.Equal(raw[payloadSize:], s.catalogMAC(bearer, raw[:payloadSize])) {
+			writeError(w, 400, "", protocol.Err("INVALID_CURSOR", "catalog cursor is not valid for this consumer"))
+			return
+		}
+		if !bytes.Equal(raw[8:payloadSize], rev) {
+			writeError(w, 409, "", protocol.Err("CATALOG_CHANGED", "authorized catalog changed; restart from the first page"))
+			return
+		}
+		start = int(binary.BigEndian.Uint64(raw))
+		if start <= 0 || start >= len(services) {
+			writeError(w, 400, "", protocol.Err("INVALID_CURSOR", "catalog offset is out of range"))
+			return
+		}
+	}
+	// Large Action schemas can exhaust the byte budget before the row limit.
+	// Keep Services whole and continue at the first omitted row.
+	end, remaining := start, protocol.MaxFrameBytes
+	for end < len(services) && end-start < limit && sizes[end] <= remaining {
+		remaining -= sizes[end]
+		end++
+	}
+	for end > start || len(services) == 0 {
+		reply["services"] = services[start:end]
+		if end < len(services) {
+			payload := binary.BigEndian.AppendUint64(nil, uint64(end))
+			payload = append(payload, rev...)
+			reply["next_cursor"] = base64.RawURLEncoding.EncodeToString(append(payload, s.catalogMAC(bearer, payload)...))
+		}
+		if writeBoundedJSON(w, 200, reply) {
+			return
+		}
+		if end-start <= 1 {
+			break
+		}
+		end = start + (end-start)/2
+	}
+	writeError(w, 422, "", protocol.Err("RESULT_TOO_LARGE", "catalog entry exceeds the transport limit"))
 }
 
 // Pairing credentials must not cross an unencrypted remote connection. Require both the
@@ -286,7 +451,7 @@ func (s *Server) pairingScopes(w http.ResponseWriter, r *http.Request) {
 			privateIDs = append(privateIDs, id)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"services": privateIDs, "public_services": publicIDs, "workspaces": true})
+	writeJSON(w, 200, map[string]any{"services": privateIDs, "public_services": publicIDs, "workspaces": true, "workspace_managers": keys(s.workspaceManagers)})
 }
 
 func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
@@ -294,11 +459,12 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		UserCode   string   `json:"user_code"`
-		Services   []string `json:"services"`
-		Workspaces bool     `json:"workspaces"`
+		UserCode          string   `json:"user_code"`
+		Services          []string `json:"services"`
+		Workspaces        bool     `json:"workspaces"`
+		WorkspaceManagers []string `json:"workspace_managers"`
 	}
-	if readJSON(w, r, &req) != nil || (len(req.Services) == 0 && !req.Workspaces) {
+	if readJSON(w, r, &req) != nil || (len(req.Services) == 0 && !req.Workspaces && len(req.WorkspaceManagers) == 0) {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "provide the user code and select at least one service"))
 		return
 	}
@@ -318,6 +484,16 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := consumerGrant{ID: protocol.ID("grant_"), Services: map[string]Access{}, Workspaces: req.Workspaces}
+	for _, manager := range req.WorkspaceManagers {
+		if !s.workspaceManagers[manager] {
+			writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "unknown or offline workspace manager"))
+			return
+		}
+		if grant.WorkspaceManagers == nil {
+			grant.WorkspaceManagers = make(map[string]bool)
+		}
+		grant.WorkspaceManagers[manager] = true
+	}
 	for _, id := range req.Services {
 		svc, ok := s.state.Services[id]
 		if !ok || s.state.WorkspaceHosts[id] != "" {
@@ -329,7 +505,7 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		}
 		grant.Services[id] = svc.Access
 	}
-	if len(grant.Services) == 0 && !grant.Workspaces {
+	if len(grant.Services) == 0 && !grant.Workspaces && len(grant.WorkspaceManagers) == 0 {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "select at least one protected service"))
 		return
 	}
@@ -394,7 +570,7 @@ func (s *Server) manageGrants(w http.ResponseWriter, r *http.Request) {
 		grants := []map[string]any{}
 		for _, digest := range keys(s.state.ConsumerGrants) {
 			g := s.state.ConsumerGrants[digest]
-			grants = append(grants, map[string]any{"id": g.ID, "services": keys(g.Services), "workspaces": g.Workspaces})
+			grants = append(grants, map[string]any{"id": g.ID, "services": keys(g.Services), "workspaces": g.Workspaces, "workspace_managers": keys(g.WorkspaceManagers)})
 		}
 		writeJSON(w, 200, map[string]any{"grants": grants})
 		return

@@ -39,7 +39,12 @@ load.onclick=async()=>{
     if(data.workspaces) {
       const label=document.createElement('label'), input=document.createElement('input');
       input.name='workspaces'; input.type='checkbox'; input.checked=true;
-      label.append(input,document.createTextNode(' 自动准备并使用当前和以后接入的 Host 工作区（文件读写、执行命令和已启用的 Skills）')); scopes.append(label);
+      label.append(input,document.createTextNode(' 使用当前及以后接入的工作区中已发布的工具，包括文件读写、命令和其他 App')); scopes.append(label);
+    }
+    for(const id of data.workspace_managers ?? []) {
+      const label=document.createElement('label'), input=document.createElement('input');
+      input.name='workspace_managers'; input.type='checkbox'; input.value=id;
+      label.append(input, document.createTextNode(' 管理工作区（创建、修改、启停和删除） · '+id)); scopes.append(label);
     }
     scopes.hidden=false;approve.disabled=!data.services.length && !data.workspaces;
     if(data.public_services?.length) result.textContent='可直接使用的公开 Service：'+data.public_services.join('、');
@@ -49,10 +54,11 @@ load.onclick=async()=>{
 form.onsubmit=async(event)=>{
   event.preventDefault();
   const services=[...scopes.querySelectorAll('input[name="services"]:checked')].map(i=>i.value);
+  const workspace_managers=[...scopes.querySelectorAll('input[name="workspace_managers"]:checked')].map(i=>i.value);
   const workspaces=!!form.elements.workspaces?.checked;
-  if(!services.length && !workspaces){result.textContent='请选择需要授权的 Service 或工作区。';return}
+  if(!services.length && !workspaces && !workspace_managers.length){result.textContent='请选择需要授权的 Service 或工作区。';return}
   approve.disabled=true;
-  try {await request('/approve',{user_code:form.elements.user_code.value.trim(),services,workspaces});form.reset();form.remove();result.textContent='授权完成。请返回发起连接的页面。'}
+  try {await request('/approve',{user_code:form.elements.user_code.value.trim(),services,workspaces,workspace_managers});form.reset();form.remove();result.textContent='授权完成。请返回发起连接的页面。'}
   catch(e){result.textContent=e.message;approve.disabled=false}
 };
 </script></html>

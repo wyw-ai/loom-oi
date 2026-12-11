@@ -1,6 +1,11 @@
 # Filesystem 目标发行清单（Linux amd64 / arm64）；Windows amd64 包把命令改成 ./runtime/oiapp-filesystem.exe。
 # 所有 Action 使用根 runtime，handler 默认等于 Action 名。view_image 的 result_format 需要新版 OIC/OIS。
 version: 1
+workspace:
+  root_field: root
+  role: files
+  version: "1"
+  actions: [list_directory, find_files, search_content, read_file, write_file, edit_file, view_image]
 app:
   code: filesystem
 runtime:

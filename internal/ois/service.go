@@ -88,6 +88,10 @@ func (s *Server) serviceViewLocked(id string, svc Service) map[string]any {
 	if owner := s.state.WorkspaceHosts[id]; owner != "" {
 		view["workspace_host"] = owner
 		view["workspaces"] = s.workspaces[id]
+		if pub, ok := s.state.WorkspacePublications[id]; ok {
+			pub.describe(view, owner)
+			view["ready"] = s.workspaceManagers[id] || len(s.workspaces[id]) != 0
+		}
 	}
 	if svc.Publish.MCP {
 		view["endpoint"] = s.serviceEndpoint(id, svc.Access)
@@ -103,6 +107,12 @@ func (s *Server) accessedServiceLocked(id, bearer string, secure, mcp bool) (Ser
 	if grant, ok := s.state.ConsumerGrants[secretDigest(bearer)]; ok {
 		if svc.Access.RequireHTTPS && !secure {
 			return Service{}, "", protocol.Err("HTTPS_REQUIRED", "this service requires an HTTPS connection")
+		}
+		if s.isManagerLocked(id) {
+			if !grant.WorkspaceManagers[id] {
+				return Service{}, "", protocol.Err("FORBIDDEN", "workspace management is outside this pairing grant")
+			}
+			return svc, "paired:" + grant.ID + ":" + id, nil
 		}
 		if s.state.WorkspaceHosts[id] != "" {
 			if !grant.Workspaces {
@@ -120,6 +130,12 @@ func (s *Server) accessedServiceLocked(id, bearer string, secure, mcp bool) (Ser
 	}
 	if strings.HasPrefix(bearer, pairedPrefix) {
 		return Service{}, "", protocol.Err("UNAUTHENTICATED", "pairing grant is no longer valid")
+	}
+	if s.isManagerLocked(id) {
+		if !s.managementCredential(bearer) {
+			return Service{}, "", protocol.Err("UNAUTHENTICATED", "workspace management credentials required")
+		}
+		return svc, "consumer:" + id + ":" + s.cfg.Workspaces.ManagementCredentialEnv, nil
 	}
 	if s.state.WorkspaceHosts[id] != "" {
 		if !s.workspaceCredential(bearer) {

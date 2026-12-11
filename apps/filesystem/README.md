@@ -1,10 +1,10 @@
 # Filesystem oiapp
 
-Filesystem 通过 OIC 在一个固定本地目录中提供七个 Action。使用当前支持 `content.v1` 的 OIC 加载发行包中的 `app.yaml`，在 OIS 上为所需 Action 绑定 Tool 和 vMCP。实例默认只读。安装不同 `app.code` 的实例可分别绑定不同目录。
+Filesystem 通过 OIC 在一个固定本地目录中提供七个 Action。实例默认只读。通过 [Workspace](../workspace/README.md) 选择同一个包，即可为多个项目分别创建实例并绑定不同目录。单独加载时，使用支持 `content.v1` 的 OIC 加载发行包中的 `app.yaml`，在 OIS 上为所需 Action 绑定 Tool 和 vMCP。
 
 ## 构建与安装
 
-使用 Go 1.26 或更高版本，在模块根目录运行 `go test ./...`。通过 `go run ./cmd/package -os windows -arch amd64` 或 `go run ./cmd/package -os linux -arch amd64` 构建。Linux 还可选择 `-arch arm64`。`build.sh` 和 `build.ps1` 调用同一打包入口。
+使用 Go 1.26 或更高版本，在模块根目录运行 `go test ./...`。通过 `go run ./cmd/package -os windows -arch amd64` 或 `go run ./cmd/package -os linux -arch amd64` 构建。macOS 使用 `-os darwin`。Linux 和 macOS 也可选择 `-arch arm64`。`build.sh` 和 `build.ps1` 调用同一打包入口。
 
 将 `dist/filesystem-<os>-<arch>/` 作为整体复制到受控端。`checksums.txt` 包含包内数据和可执行文件的 SHA-256 校验和。运行包已携带 worker，无需在受控机安装 Go、Python、Node、rg 或 shell。Linux 本地文件系统须支持同目录硬链接与重命名，Windows 修改目标须在本地 NTFS。避免部署到要求完整复制扩展属性、SACL、EA 或 POSIX ACL 的目录。
 

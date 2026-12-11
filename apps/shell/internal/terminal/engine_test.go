@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,22 @@ func testEngine(t *testing.T, adjust func(*Config)) *Engine {
 }
 func invocation(handler string, input map[string]any) protocol.Frame {
 	return protocol.Frame{Type: "invoke", CallID: protocol.ID("test_"), Handler: handler, Input: input, Context: protocol.Context{AccessIdentity: "test-identity", VMCPID: "test-vmcp"}}
+}
+
+func TestWorkspaceWorkdirMustStayInSelectedRoot(t *testing.T) {
+	e := testEngine(t, nil)
+	outside := t.TempDir()
+	paths := []string{"..", outside}
+	if err := os.Symlink(outside, filepath.Join(e.config.DefaultCwd, "link")); err == nil {
+		paths = append(paths, "link")
+	}
+	for _, path := range paths {
+		f := invocation("exec_command", map[string]any{"workdir": path, "cmd": "echo OK"})
+		f.Context.AccessIdentity = "workspace:test:paired:user:workbench"
+		if err := e.Invoke(f).Error; err == nil || err.Code != "WORKDIR_UNAVAILABLE" {
+			t.Fatalf("accepted escaped managed workdir %q: %v", path, err)
+		}
+	}
 }
 func result(t *testing.T, frame protocol.Frame) Result {
 	t.Helper()
