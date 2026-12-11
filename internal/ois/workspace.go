@@ -15,6 +15,7 @@ import (
 type WorkspaceConfig struct {
 	CredentialEnv string            `yaml:"credential_env,omitempty" json:"credential_env,omitempty"`
 	ServiceIDs    map[string]string `yaml:"service_ids,omitempty" json:"service_ids,omitempty"`
+	HostProjects  map[string]string `yaml:"host_projects,omitempty" json:"host_projects,omitempty"`
 }
 
 type workspaceSelection struct {
@@ -174,6 +175,9 @@ func (s *Server) workspaceCandidatesLocked() map[string][]*workspaceCandidate {
 				c.project = key[:12]
 			}
 			c.profile.Ref = c.profile.Host + "." + c.project
+			if s.cfg.Workspaces.HostProjects[conn.hostID] == c.project {
+				c.profile.Ref = c.profile.Host
+			}
 			hosts[conn.hostID] = append(hosts[conn.hostID], c)
 		}
 	}

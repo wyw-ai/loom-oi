@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -87,6 +88,46 @@ func managedProfiles(t *testing.T, f *fixture, key string) []workspaceProfile {
 func managedFixture(t *testing.T) *fixture {
 	t.Setenv("OIS_TEST_WORKSPACES", "workspace-secret")
 	return testFixture(t, func(c *Config) { c.Workspaces.CredentialEnv = "OIS_TEST_WORKSPACES" })
+}
+
+func TestWorkspaceHostProject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ois.yaml")
+	load := func(mapping string) (Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("workspaces:\n  host_projects: {"+mapping+"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return loadConfig(path)
+	}
+	for _, mapping := range []string{"bad/host: default", "host: ''", "host: bad/path", "host: " + strings.Repeat("x", 65)} {
+		if _, err := load(mapping); err == nil || !strings.Contains(err.Error(), "workspaces.host_projects") {
+			t.Fatalf("invalid mapping %q: %v", mapping, err)
+		}
+	}
+	cfg, err := load("canfuu-windows: default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OIS_TEST_WORKSPACES", "workspace-secret")
+	f := testFixture(t, func(c *Config) {
+		c.Workspaces.HostProjects = cfg.Workspaces.HostProjects
+		c.Workspaces.CredentialEnv = "OIS_TEST_WORKSPACES"
+	})
+	f.must("PUT", "/api/v1/channels/canfuu-windows", "secret-admin", Channel{ExpectedHostID: "canfuu-windows", CredentialEnv: "OIS_TEST_LINUX"}, 201)
+	apps := managedApps("default", "root-A", false)
+	ch := f.connectWithApps("canfuu-windows", apps)
+	if got := managedProfiles(t, f, "workspace-secret"); len(got) != 1 || got[0].Ref != "canfuu-windows" {
+		t.Fatal(got)
+	}
+	updateApps(t, ch, append(apps, managedApps("notes", "root-B", true)...))
+	f.connectWithApps("linux-151", managedApps("default", "root-C", false))
+	refs := map[string]bool{}
+	for _, p := range managedProfiles(t, f, "workspace-secret") {
+		refs[p.Ref] = true
+	}
+	if len(refs) != 3 || !refs["canfuu-windows"] || !refs["canfuu-windows.notes"] || !refs["linux-151.default"] {
+		t.Fatal(refs)
+	}
 }
 
 func TestManagedWorkspaceRegistrationRefreshAndExecution(t *testing.T) {

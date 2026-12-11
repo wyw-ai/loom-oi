@@ -151,6 +151,11 @@ func loadConfig(path string) (Config, error) {
 			return cfg, fmt.Errorf("workspaces.service_ids requires valid Host and Service identifiers")
 		}
 	}
+	for host, project := range cfg.Workspaces.HostProjects {
+		if !validID(host) || !validID(project) || len(project) > 64 {
+			return cfg, fmt.Errorf("workspaces.host_projects requires a valid Host ID and a project ID of up to 64 characters")
+		}
+	}
 	legacy := cfg.Server.TLSCert != "" || cfg.Server.TLSKey != ""
 	if legacy && cfg.Server.HTTPS != nil {
 		return cfg, fmt.Errorf("server.https cannot be combined with legacy tls_cert/tls_key")

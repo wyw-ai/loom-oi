@@ -18,6 +18,8 @@ OIC 加载官方 App 后会自动报告角色。将可写 filesystem 的 `root`�
 
 同一 Host 的多个项目使用不同 App 实例，按实际目录配对。可在 OIC 的 `workspace_roles` 下按 App 代码设置 `project` 短名，未命名时使用目录标识生成名称。设置 `disabled: true` 可排除某个实例。Skills 若已配置 `allowed_callers`，还需显式允许 `allow_managed_workspaces: true`。完整示例见 [本机 OIC 配置](scripts/workspace/oic.yaml)。
 
+OIS 默认使用 `<Host 短标识>.<项目名>` 作为 `workspace_ref`。可选的 `workspaces.host_projects` 映射为每台 Host 指定一个直接使用 Host 短标识的项目。例如 `host_projects: {office: default}` 让该机的 `default` 项目使用 `office`，其他项目仍使用 `office.<项目名>`。更改此映射会改变对应的项目引用，已有会话需要重新选择工作区。
+
 ## 使用
 
 完整阅读路径见[文档导航](docs/README.md)，其中区分操作指南、项目规范、验收报告和讨论记录。
