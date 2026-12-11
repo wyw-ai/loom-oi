@@ -40,6 +40,7 @@ OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 
 | 字段 | 类型 / 默认 | 说明 |
 |---|---|---|
 | `server.listen` | string；`:25100` | 主 TCP 监听地址。未配置旧 TLS 字段时是 HTTP。 |
+| `server.host_loopback_peer` | 可选，单个精确 IP | 容器端口仅发布到宿主回环时，可指定 OIS 实际看到的宿主 bridge 网关 IP。只有来自该 IP 且 HTTP Host 是回环地址的请求可使用本机配对传输。TLS、管理员与 Service 的授权规则不变。不要在对外发布的端口或将外部客户端统一转发为该 IP 的代理上启用。 |
 | `server.public_url` | string；根据主监听推导 | 主入口 origin。仅允许匹配监听协议的绝对 `http://` 或 `https://` 地址，不含用户信息、路径、query、fragment；末尾 `/` 被移除。用于返回 MCP endpoint 和检查 Origin，不改变实际监听。 |
 | `server.tls_cert` | string；空 | 兼容字段：主监听使用的 TLS 证书链文件。 |
 | `server.tls_key` | string；空 | 兼容字段：主监听使用的对应私钥。必须和 `tls_cert` 同时设置。 |

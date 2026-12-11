@@ -29,6 +29,7 @@ type Server struct {
 	snapshots map[string]snapshot
 	pending   map[string]*pendingCall
 	sessions  map[string]*mcpSession
+	pairings  map[string]*consumerPairing
 	closed    bool
 	mux       *http.ServeMux
 }
@@ -44,6 +45,7 @@ func New(configPath string) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, state: st, live: make(map[string]*connection), snapshots: make(map[string]snapshot), pending: make(map[string]*pendingCall), sessions: make(map[string]*mcpSession)}
 	s.mux = http.NewServeMux()
+	s.registerConsumerRoutes()
 	s.mux.HandleFunc("/healthz", s.health)
 	s.mux.HandleFunc("/api/v1/oic/connect", s.connect)
 	s.mux.HandleFunc("/api/v1/exec", s.restExec)
@@ -70,7 +72,23 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.mu.RLock()
 		closed := s.closed
+		expected := r.Header.Get("Loom-Expected-Instance")
+		wrongInstance := expected != "" && expected != s.state.InstanceID
 		s.mu.RUnlock()
+		if wrongInstance {
+			writeError(w, http.StatusConflict, "", protocol.Err("INSTANCE_CHANGED", "unexpected OIS instance"))
+			return
+		}
+		if strings.HasPrefix(token(r), pairedPrefix) {
+			path := r.URL.Path
+			if path != "/api/v1/consumer/services" && path != "/api/v1/exec" && !strings.HasPrefix(path, "/mcp/") {
+				writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "credential is restricted to Service consumption"))
+				return
+			}
+			if !s.pairingTransport(w, r) {
+				return
+			}
+		}
 		if closed {
 			writeError(w, http.StatusServiceUnavailable, "", protocol.Err("UNAVAILABLE", "server is closing"))
 			return
@@ -110,6 +128,12 @@ func (s *Server) validOrigin(r *http.Request) bool {
 		return false
 	}
 	canonical := u.Scheme + "://" + u.Host
+	// A loopback browser can open the pairing page by its literal IP even
+	// when the listener advertised "localhost". Only accept its own origin.
+	if strings.HasPrefix(r.URL.Path, "/pair/") && r.TLS == nil && s.securePairing(r) &&
+		strings.EqualFold(canonical, "http://"+r.Host) {
+		return true
+	}
 	for _, allowed := range s.cfg.Server.AllowedOrigins {
 		if strings.EqualFold(strings.TrimRight(allowed, "/"), canonical) {
 			return true
@@ -200,7 +224,7 @@ func errorStatus(e *protocol.Error) int {
 		return 404
 	case "INVALID_REQUEST":
 		return 400
-	case "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT":
+	case "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "BINDING_CHANGED", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT":
 		return 409
 	case "CHANNEL_UNAVAILABLE", "APP_UNAVAILABLE", "CAPACITY_EXCEEDED":
 		return 503

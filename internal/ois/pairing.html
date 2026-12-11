@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>连接授权 · Loom OI</title>
+<style>
+:root{color-scheme:light dark;font:16px system-ui}body{max-width:32rem;margin:8vh auto;padding:0 1rem}form{display:grid;gap:1rem}label,fieldset{display:grid;gap:.35rem}input,button{font:inherit;padding:.55rem}button{cursor:pointer}fieldset label{display:block}#result{min-height:1.5em}
+</style>
+<style>[hidden]{display:none}</style>
+<main><h1>授权连接 Loom OI</h1>
+<p>核对发起连接的页面上显示的配对码，选择允许它使用的 Service。</p>
+<form id="pair" autocomplete="off">
+<label>OIS 管理令牌或本机授权密钥<input type="password" name="admin_token" required></label>
+<small>未配置管理令牌时，可从 OIS 状态文件旁的 <code>.pairing-key</code> 文件读取本机授权密钥。</small>
+<button type="button" id="load">读取 Service</button>
+<label>配对码<input name="user_code" placeholder="XXXX-XXXX" required maxlength="9" spellcheck="false"></label>
+<fieldset hidden id="scopes"><legend>允许访问的受保护 Service</legend></fieldset>
+<button type="submit" disabled id="approve">确认授权</button>
+</form><p id="result" role="status"></p></main>
+<script>
+const form=document.querySelector('form'), result=document.querySelector('#result'), scopes=document.querySelector('#scopes'), approve=document.querySelector('#approve'), load=document.querySelector('#load');
+async function request(path,body) {
+  const headers={Authorization:'Bearer '+form.elements.admin_token.value};
+  if(body) headers['Content-Type']='application/json';
+  const response=await fetch(location.pathname+path,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,redirect:'error'});
+  const data=await response.json();
+  if(!response.ok) throw Error(response.status===401?'请检查 OIS 管理令牌或本机授权密钥。':data.error?.message || '请求失败');
+  return data;
+}
+load.onclick=async()=>{
+  load.disabled=true;approve.disabled=true; result.textContent='';
+  try {
+    const data=await request('/services');
+    scopes.querySelectorAll('label').forEach(n=>n.remove());
+    for(const name of data.services) {
+      const label=document.createElement('label'), input=document.createElement('input');
+      input.name='services'; input.type='checkbox'; input.value=name;
+      label.append(input,document.createTextNode(' '+name)); scopes.append(label);
+    }
+    scopes.hidden=false;approve.disabled=!data.services.length;
+    if(data.public_services?.length) result.textContent='可直接使用的公开 Service：'+data.public_services.join('、');
+    if(!data.services.length) result.textContent+=' 当前没有需要配对的 Service。';
+  } catch(e){result.textContent=e.message} finally{load.disabled=false}
+};
+form.onsubmit=async(event)=>{
+  event.preventDefault();
+  const services=[...scopes.querySelectorAll('input:checked')].map(i=>i.value);
+  if(!services.length){result.textContent='请选择至少一个 Service。';return}
+  approve.disabled=true;
+  try {await request('/approve',{user_code:form.elements.user_code.value.trim(),services});form.reset();form.remove();result.textContent='授权完成。请返回发起连接的页面。'}
+  catch(e){result.textContent=e.message;approve.disabled=false}
+};
+</script></html>

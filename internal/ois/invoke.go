@@ -126,11 +126,12 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Service   string         `json:"service"`
-		Action    string         `json:"action"`
-		VMCP      string         `json:"vmcp"`
-		Tool      string         `json:"tool"`
-		Arguments map[string]any `json:"arguments"`
+		Service        string         `json:"service"`
+		Action         string         `json:"action"`
+		VMCP           string         `json:"vmcp"`
+		Tool           string         `json:"tool"`
+		Arguments      map[string]any `json:"arguments"`
+		ExpectedSource *Source        `json:"expected_source,omitempty"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "invalid execution request"))
@@ -150,7 +151,7 @@ func (s *Server) restExec(w http.ResponseWriter, r *http.Request) {
 	// have their own server deadline and are never automatically replayed.
 	ctx, cancel := context.WithTimeout(context.Background(), duration(s.cfg.Server.RequestTimeoutMS))
 	defer cancel()
-	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", nil)
+	id, result := s.invoke(ctx, req.Service, req.Action, req.Arguments, token(r), r.TLS != nil, "", req.ExpectedSource)
 	if result.err != nil {
 		writeError(w, errorStatus(result.err), id, result.err)
 		return

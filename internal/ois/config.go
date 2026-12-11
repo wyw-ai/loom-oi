@@ -12,11 +12,13 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/wyw-ai/loom-oi/internal/protocol"
 	"gopkg.in/yaml.v3"
 )
 
 type ServerConfig struct {
 	Listen              string       `yaml:"listen" json:"listen"`
+	HostLoopbackPeer    string       `yaml:"host_loopback_peer,omitempty" json:"host_loopback_peer,omitempty"`
 	PublicURL           string       `yaml:"public_url" json:"public_url"`
 	TLSCert             string       `yaml:"tls_cert" json:"tls_cert"`
 	TLSKey              string       `yaml:"tls_key" json:"tls_key"`
@@ -81,11 +83,13 @@ type VMCP struct {
 }
 
 type persisted struct {
-	Version  int                `json:"version"`
-	Channels map[string]Channel `json:"channels"`
-	Tools    map[string]Tool    `json:"tools"`
-	VMCPS    map[string]VMCP    `json:"vmcps,omitempty"`
-	Services map[string]Service `json:"services"`
+	Version        int                      `json:"version"`
+	InstanceID     string                   `json:"instance_id"`
+	ConsumerGrants map[string]consumerGrant `json:"consumer_grants,omitempty"`
+	Channels       map[string]Channel       `json:"channels"`
+	Tools          map[string]Tool          `json:"tools"`
+	VMCPS          map[string]VMCP          `json:"vmcps,omitempty"`
+	Services       map[string]Service       `json:"services"`
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -111,6 +115,13 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.Server.Listen == "" {
 		cfg.Server.Listen = ":25100"
+	}
+	if peer := cfg.Server.HostLoopbackPeer; peer != "" {
+		ip := net.ParseIP(peer)
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+			return cfg, fmt.Errorf("server.host_loopback_peer must be one exact unicast IP address")
+		}
+		cfg.Server.HostLoopbackPeer = ip.String()
 	}
 	if cfg.StateDir == "" {
 		cfg.StateDir = ".ois"
@@ -290,6 +301,10 @@ func loadState(cfg Config) (persisted, error) {
 		return st, err
 	}
 	normalizeState(&st)
+	assignID := st.InstanceID == ""
+	if assignID {
+		st.InstanceID = protocol.ID("ois_")
+	}
 	migrate := st.Version == 1
 	if migrate {
 		for id := range st.VMCPS {
@@ -306,7 +321,7 @@ func loadState(cfg Config) (persisted, error) {
 	if err := validateState(st, cfg.Server); err != nil {
 		return st, err
 	}
-	if bootstrap || migrate {
+	if bootstrap || migrate || assignID {
 		err = writeState(cfg.Server.DataFile, st)
 	}
 	return st, err

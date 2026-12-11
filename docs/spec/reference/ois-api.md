@@ -2,6 +2,8 @@
 
 本文描述 beta 当前实现的 OIS HTTP、MCP 和 OIC 接入接口。新部署使用 Service 管理固定来源、访问规则和 MCP 发布。旧 Tool、vMCP 管理路由继续服务于兼容配置。[Service 契约与迁移](service.md) · [配置参考](configuration.md) · [App 运行协议](app-runtime.md)
 
+客户端通过实例发现、消费目录和配对接口接入 OIS。Workspace 角色、自动准备与绑定修订的完整设计见 [HTTP 接入与 Host 工作区 Service](ra-workspaces.md)。
+
 第 7 节规定 `content.v1` 在 REST 和 MCP 中的成功回执，支持 Filesystem 等 App 返回原生图像。
 
 OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channel + app + action`。Host、App、Action 是 OIC 登记的只读视图，不提供通过 Host 选择执行位置、自动换目标、离线排队或失败重跑的接口。
@@ -11,6 +13,8 @@ OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channe
 | 入口 | 用途 | 访问控制来源 |
 | --- | --- | --- |
 | `GET /healthz` | OIS 存活检查 | 不要求 Token |
+| `GET /.well-known/loom-oi` | 返回 `product: loom-oi`、`protocol: loom-oi-connect.v1` 和持久化的 `instance_id` | 公开 |
+| `GET /api/v1/consumer/services` | 返回该身份可见的 Service、Action 签名与固定来源 | 匿名权限、Service 凭据或配对授权 |
 | `/api/v1/` 下的管理接口 | 配置与登记查询 | `admin.token_env` |
 | `POST /api/v1/exec` | 调用指定 Service 内的成员 | 该 Service 的 `access` |
 | `/mcp/{service_id}` | 已发布的 MCP 发现、调用和协议会话 | 该 Service 的 `access` |
@@ -21,6 +25,21 @@ OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channe
 Service 的 `access.require_https` 默认 `false`，与 Token 开关独立。设为 `true` 时必须存在已配置的 HTTPS 入口；MCP 和 REST 执行只接受 OIS 收到的真实 TLS 连接，HTTP 返回 `403 HTTPS_REQUIRED`，`Forwarded` 和 `X-Forwarded-Proto` 不能代替 TLS。这个开关不改变管理 API 或 OIC 通道的访问方式。
 
 所有入口都校验存在的 `Origin`：允许配置的公共 HTTP/HTTPS origin 以及 `server.allowed_origins`，其他来源返回 `403 FORBIDDEN`。没有 `Origin` 的客户端可继续按对应入口鉴权。响应包含 `Cache-Control: no-store` 和 `X-Content-Type-Options: nosniff`。
+
+### 消费者连接和配对
+
+客户端按用户提供的 OIS 地址读取 `/.well-known/loom-oi`。同一份持久状态在重启、改端口和升级后沿用同一个实例 ID。客户端可在目录读取、配对和执行请求中发送 `Loom-Expected-Instance`，身份变化时 OIS 在处理前返回 `409 INSTANCE_CHANGED`。
+
+`GET /api/v1/consumer/services` 返回 `{instance_id, services, requires_pairing}`。每个 Service 包含 `id, ready, actions`，每个成员包含 `name, description, inputSchema, source`。目录独立于 MCP 发布开关，只展示调用者能够访问的 Service。匿名调用尚有受保护 Service 可配对时返回 `requires_pairing: true`，受限对象的名称不会随这个提示公开。某个 Service 的成员签名未就绪时，该行返回 `ready: false`、固定错误说明和空成员数组，消费者可保留上次完整定义并暂停调用。目录只在 HTTPS 上展示要求 TLS 的 Service。
+
+| 操作 | 契约 |
+| --- | --- |
+| 开始 | `POST /api/v1/consumer/pairings` 返回 201，含 `id, device_code, user_code, verification_path, expires_in`。配对窗口为十分钟。用户只需打开发起方展示的 OIS 授权页面，核对配对码。 |
+| 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取 Service 名称并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/services` 读取可选的受保护 Service 和已经可用的公开 Service，`POST /pair/{id}/approve` 提交 `{user_code,services}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
+| 兑换 | 发起方在 `POST /api/v1/consumer/pairings/{id}/token` 的 JSON 正文提交 `device_code`。等待返回 202，授权后返回 200 和 `access_token`。同一设备在有效期内重复兑换可取回同一令牌。OIS 重启或窗口过期使未完成的配对返回 410，已经保存的授权继续生效。 |
+| 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的 Service，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。删除 Service 或修改其访问策略会解除该 Service 的既有授权。 |
+
+配对页面、配对流程、配对令牌均使用 HTTPS 或本机回环连接。容器端口只绑定到宿主回环时，可按[配置参考](configuration.md)显式指定单个宿主 bridge 对端。调用方提供的转发头不会改变传输判定。有效的配对令牌可访问消费目录，并通过 REST 或已发布的 MCP 使用公开 Service 和授权时明确选择的受保护 Service。公开 Service 的调用继续沿用匿名身份；对受保护 Service 的调用使用 `paired:<grant_id>:<service_id>`。两种调用均遵从 Service 的 HTTPS 要求及 App 自己的访问规则。撤销后的令牌即使访问公开 Service 也会被拒绝。HTTP 执行正文可携带 `expected_source: {channel,app,action}`，与当前发布名所指来源不一致时返回 `409 BINDING_CHANGED`，不执行调用。
 
 ### 1.1 JSON 与标识符
 
@@ -156,7 +175,7 @@ OIS 不自动用 OIC 登记改写 Tool，也不要求两侧 Schema 相等。当�
 
 `endpoint` 为根 `public_url + /mcp/{id}`；`require_https=true` 时选择配置的 HTTPS 公共地址。未配置 HTTPS 入口时创建或更新这种 vMCP 返回 `400 INVALID_REQUEST`，已有持久配置也不能在失去 HTTPS 入口后静默降级启动。`require_https=false` 并不禁止客户端使用已有 HTTPS 入口。
 
-vMCP 仅暴露其列表中的 Tool。没有单独的消费者账号、Token 签发或访问角色 CRUD。无 Token 时该 vMCP 的所有调用共享 `anonymous:<vmcp_id>` 身份，随意提交不同 Bearer 不会产生不同用户。启用 Token 后可信身份由 vMCP 与凭据引用确定，不由业务参数提供。
+vMCP 仅暴露其列表中的 Tool。公开 Service 的调用共享 `anonymous:<vmcp_id>` 身份。使用部署方配置的消费 Token 时，可信身份由 vMCP 与凭据引用确定。经过显式配对的客户端在受保护 Service 上获得独立的授权身份，具体见[消费者连接和配对](#消费者连接和配对)。
 
 ### 2.5 Host、App、Action 登记视图
 

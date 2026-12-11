@@ -2,6 +2,7 @@ package ois
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
@@ -94,6 +95,21 @@ func (s *Server) accessedServiceLocked(id, bearer string, secure, mcp bool) (Ser
 	svc, ok := s.state.Services[id]
 	if !ok || (mcp && !svc.Publish.MCP) {
 		return Service{}, "", protocol.Err("NOT_FOUND", "service does not exist at this endpoint")
+	}
+	if grant, ok := s.state.ConsumerGrants[secretDigest(bearer)]; ok {
+		if svc.Access.RequireHTTPS && !secure {
+			return Service{}, "", protocol.Err("HTTPS_REQUIRED", "this service requires an HTTPS connection")
+		}
+		if svc.Access.CredentialEnv == "" {
+			return svc, "anonymous:" + id, nil
+		}
+		if !grant.permits(id, svc.Access) {
+			return Service{}, "", protocol.Err("FORBIDDEN", "service is outside this pairing grant")
+		}
+		return svc, "paired:" + grant.ID + ":" + id, nil
+	}
+	if strings.HasPrefix(bearer, pairedPrefix) {
+		return Service{}, "", protocol.Err("UNAUTHENTICATED", "pairing grant is no longer valid")
 	}
 	identity, err := authorizeAccess(id, svc.Access, bearer, secure)
 	return svc, identity, err

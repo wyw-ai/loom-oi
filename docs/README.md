@@ -2,6 +2,8 @@
 
 oi 让 Agent 调用不同机器上的受控能力，目前支持 HTTP API 与 MCP 接入。本版通过 MCP 验证完整使用流程，未来会加入更多消费方式。
 
+RA 原生 HTTP 接入的下一项目标包含每 Host 托管工作区 Service、配对本机 OIC，以及同一 Mac 上两份项目的 Shell 写入与文件读回。[目标与验收](spec/goals/ra-workspaces.md) · [接口与执行边界](spec/reference/ra-workspaces.md)
+
 按阅读目的选择入口：
 
 | 目录 | 用途 | 从这里开始 |

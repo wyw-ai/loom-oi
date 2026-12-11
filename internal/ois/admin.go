@@ -160,6 +160,14 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	next.syncLegacyServices()
+	if (p[0] == "services" || p[0] == "vmcps") && (r.Method == http.MethodDelete || next.Services[id].Access != s.state.Services[id].Access) {
+		for digest, grant := range next.ConsumerGrants {
+			delete(grant.Services, id)
+			if len(grant.Services) == 0 {
+				delete(next.ConsumerGrants, digest)
+			}
+		}
+	}
 	if err := validateState(next, s.cfg.Server); err != nil {
 		fail("INVALID_REQUEST", err.Error())
 		return
