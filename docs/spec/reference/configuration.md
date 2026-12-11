@@ -30,8 +30,11 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 | `admin` | object；省略 | 管理接口认证。 |
 | `channels` | map；空 | 首次导入的通道，以 channel ID 为键。 |
 | `services` | map，默认空 | 首次导入的 Service，以 Service ID 为键。成员、访问规则和发布选项见 [Service 契约](service.md)。 |
+| `workspaces` | object，可选 | 现行工作区的消费凭据及 Host 映射，见下文。 |
 | `tools` | map；空 | 旧格式的消费工具，以工具名为键。 |
 | `vmcps` | map；空 | 旧格式的发布配置，以 vMCP ID 为键。首次导入时展开为 Service。 |
+
+现行按 Host 聚合的工作区可以通过配对获得授权，也可用 `workspaces.credential_env` 指向工作区专用消费令牌。`workspaces.service_ids` 将 Host ID 映射到首次创建时的托管 Service ID，已有归属优先。这些字段只说明[现行工作区协议](ra-workspaces.md#legacy)。新目标由[管理 App](ra-workspaces.md)维护工作区定义。
 
 OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 Schema 对象，不受固定配置结构的字段枚举限制。
 
@@ -94,6 +97,7 @@ Token 引用属于三个独立范围：管理 API、OIC 通道、vMCP 消费。�
 | `ois.credential_env` | string；空 | 连接 OIS 使用的 Token 环境变量名；省略时不发送 Authorization。 |
 | `ois.ca_file` | string；空 | HTTPS/WSS 额外信任的 PEM CA 证书集合；相对 OIC 配置文件。 |
 | `state_dir` | string；`.oic` | 本地控制、App 加载记录与诊断日志目录。 |
+| `workspace_roles.<code>` | object，可选 | 现行固定 App 的工作区声明。可指定 `role`（`files`、`terminal` 或 `skills`）和 `project` 标签，`disabled: true` 可停用。项目标签不改变实际目录。 |
 | `app_config` | map；空 | 以 App code 为键的本机配置，每个值必须为对象。 |
 | `app_config.<code>` | object | 在 worker 启动时作为 `start.config` 交付给该 App；内容由 App 定义，OIC 不识别 Bash/PowerShell 分支。 |
 

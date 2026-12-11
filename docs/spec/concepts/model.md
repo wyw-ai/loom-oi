@@ -22,6 +22,10 @@ Host 承载 App，App 组织 Action。Host 和 Action 登记视图来自 OIC。S
 
 “Node”不作为 Host 的别名。未来若引入逻辑节点或负载池，需要单独定义；当前没有该实体。
 
+### 工作区目标中的身份
+
+[工作区管理与执行契约](../reference/ra-workspaces.md)扩展以上模型。一个 Host 上的管理 App 持有多个工作区定义。一个工作区以稳定 ID 标识，选择执行环境与 App 包。包可复用，每个项目中的实际实例独立登记。管理 Service 面向这些定义，执行 Service 每个工作区一份，发布该项目可用的实例成员。工作区名称、工具别名与磁盘路径均不承担身份识别。
+
 ## 两侧 Schema
 
 OIS 的 Tool 输入 Schema 用于消费侧说明，本地 App 的 Action Schema 用于执行参数适配。二者由各自负责的一侧维护，登记不会自动覆盖中心定义，加载也不要求两份 Schema 相等。

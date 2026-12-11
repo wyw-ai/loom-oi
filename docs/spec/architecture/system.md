@@ -34,6 +34,37 @@ Service 及其固定来源的成员由 OIS 管理。OIC 主动向 OIS 建立 WS/
 
 `apps/` 是本仓库收录独立 App 的位置，不是 OIC 插件编译目录；第三方 App 可从任意目录加载，无须修改 OIC。当前各 App 自有少量协议类型与进程管理实现，未来是否提供公共 SDK 另行决定。开发与交付入口见 [apps](../../../apps/README.md)。
 
+### 工作区管理与执行（已确认目标）
+
+现行按 Host 组合的流程见[兼容说明](../reference/ra-workspaces.md#legacy)。下图描述目标机制。RA 通过同一份消费目录发现入口，管理和执行均复用 OIS 的 HTTP 调用。管理操作先保存期望状态，执行请求按当前获授权的实际绑定派发。
+
+```mermaid
+sequenceDiagram
+    participant R as RA
+    participant S as OIS
+    participant C as Host 上的 OIC
+    participant M as workspace 管理 App
+    participant A as 工作区 App 实例
+    C->>S: 登记管理 App
+    R->>S: 读取消费目录，发现管理 Service
+    R->>S: 经管理 Service 创建或修改工作区
+    S->>C: 核验管理权限，转交固定来源
+    C->>M: 调用管理 Action
+    M->>C: 按定义请求所选包的实例
+    C->>A: 在获准环境内配置、启动、核对
+    A-->>C: 实际能力与状态
+    C->>S: 登记实例、工作区归属和成员
+    S->>S: 按工作区维护聚合执行 Service
+    R->>S: 刷新同一目录，选择工作区并调用成员
+    S->>C: 复核授权、来源和绑定后派发
+    C->>A: 在原实例执行
+    A-->>C: 结果
+    C-->>S: 回执
+    S-->>R: 可关联的调用结果
+```
+
+管理入口独立于项目的启停状态。工作区实例只接受对应执行范围内的调用。停止、重试、部分可用及撤权规则见[管理与执行契约](../reference/ra-workspaces.md)，跨仓验证见[Mac 双项目验收](../goals/ra-workspaces.md#mac-ws-01)。
+
 ### 已封板的 Filesystem 与 Browser 扩展
 
 HTTP 与 MCP 均通过 Service 中的固定成员调用 OIC 上的本地 worker。Filesystem 的 Go worker 持有根句柄和写入锁。Browser 的 Node.js worker 启动随包 Chromium，维护页面、会话、事件和 profile。两者可独立安装，普通业务结果沿用现有 JSON 通道。[扩展目标](../goals/oiapp-expansion.md) · [两个 App 的技术参考](../reference/oiapps/README.md)

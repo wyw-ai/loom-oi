@@ -2,6 +2,8 @@
 
 **2026-11-24 目标、接口行为与验收范围已封板，两款 App 已实现并通过本地 OIS/OIC 集成验收。** 以 Service beta `212b970` 为基线。OI 新增两个普通 OIApp。`loom-oi` 供创造者盘点 Host 已启用的能力并管理 Service，`skills` 在目标 Host 读取现有 Skill。harness 的内部工具插件自动发现可访问的 Service，将集合和成员登记为与传输方式独立的工具身份。[目标说明](../../goal-shaping/current/creator-workspace/design.md) · [封板记录](../../goal-shaping/archive/creator-workspace/2026-11-24-service-skills/notes.md)
 
+本文保留既有创造者工具与 Skills 验收。下列七个 Action 面向 Host 目录和普通 Service。新目标将工作区定义和生命周期交给独立的 `workspace` 管理 App。托管 Service 由 OIS 按实际登记维护，不能用普通 Service 编辑操作覆盖。[工作区目标](ra-workspaces.md) · [管理 Action 与发布契约](../reference/ra-workspaces.md)
+
 ## `loom-oi` 管理 App
 
 部署方可在 OIS 同机的 OIC 加载 `loom-oi`，用预设的管理 Service 将下表七个 Action 授予创造者。`app_config.loom-oi` 提供固定的 OIS 管理地址、管理凭据引用及操作者可查看的 Host、可发布的来源和可管理的 Service。OIS 管理凭据由部署方注入该 App 的 worker。对外消费每个 Service 时使用该 Service 的访问身份。OIC 使用自己的通道身份连接 OIS，通过本机 `oic load <app.yaml>` 加载已配置的 App。[管理 App 实际配置](../../../apps/loom-oi/README.md)和[Skill App 实际配置](../../../apps/skills/README.md)给出调用者匹配、授权范围、凭据文件与根目录的完整示例。[配置职责](../reference/configuration.md) · [OIC 本机 CLI](../reference/cli.md)
