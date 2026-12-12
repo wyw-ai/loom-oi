@@ -83,7 +83,10 @@ func (b *backend) Run(ctx context.Context) error {
 	}
 }
 func (b *backend) Close(ctx context.Context) error {
-	err := b.service.Close()
+	// Leave time for the unknown-outcome fallback, outbox and HTTP teardown.
+	drain, cancel := context.WithTimeout(ctx, 22*time.Second)
+	err := b.service.Shutdown(drain)
+	cancel()
 	for _, ep := range b.listeners {
 		shutdownErr := ep.http.Shutdown(ctx)
 		if shutdownErr != nil {

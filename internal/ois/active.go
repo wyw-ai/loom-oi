@@ -71,6 +71,10 @@ func (c *connection) activeRequest(ctx context.Context, f protocol.Frame) outcom
 		}
 	}
 	parent := s.pending[f.ParentCallID]
+	if s.closed || (s.draining && parent == nil) {
+		s.mu.Unlock()
+		return outcome{err: protocol.Err("UNAVAILABLE", "server is closing")}
+	}
 	cfg := s.state.Channels[c.channel]
 	active := s.live[c.channel] == c && c.registered && cfg.ExpectedHostID == c.hostID
 	var sourceApp protocol.AppInfo

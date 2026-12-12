@@ -98,7 +98,8 @@ func (s *Server) startNative() error {
 		return err
 	}
 	n.background(n.presence)
-	for range 4 {
+	s.nativeWorkers = 4
+	for range s.nativeWorkers {
 		n.background(s.processNative)
 	}
 	s.mux.HandleFunc("GET /api/v1/consumer/core", s.discoverCore)
@@ -281,11 +282,27 @@ func (s *Server) executorLocked(bearer string) map[string]any {
 }
 func (s *Server) processNative(ctx context.Context) {
 	n := s.native
+	defer func() { s.mu.Lock(); s.nativeWorkers--; s.mu.Unlock() }()
 	for ctx.Err() == nil {
+		s.mu.RLock()
+		stop := s.draining || s.closed
+		s.mu.RUnlock()
+		if stop {
+			return
+		}
 		w, err := n.store.Claim(ctx, n.instance, duration(s.cfg.Server.RequestTimeoutMS)+10*time.Second)
 		if err != nil {
 			pause(ctx, 40*time.Millisecond)
 			continue
+		}
+		s.mu.RLock()
+		stop = s.draining || s.closed
+		s.mu.RUnlock()
+		if stop && !w.Uncertain {
+			// A claim can race shutdown. Only pre-dispatch work can go
+			// back to the queue for a different replica.
+			_ = n.store.Relinquish(ctx, w)
+			return
 		}
 		id, res := s.executeNative(ctx, w)
 		if res.err != nil && res.err.Code == "OWNERSHIP_CHANGED" {

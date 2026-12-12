@@ -348,9 +348,10 @@ func foreground(name, config, dir string, factory Factory) error {
 	defer cancel()
 	var closeOnce sync.Once
 	var closeErr error
+	closeTimeout := 12 * time.Second
 	closeBackend := func() {
 		closeOnce.Do(func() {
-			closeCtx, c := context.WithTimeout(context.Background(), 12*time.Second)
+			closeCtx, c := context.WithTimeout(context.Background(), closeTimeout)
 			defer c()
 			closeErr = b.Close(closeCtx)
 		})
@@ -489,6 +490,11 @@ func foreground(name, config, dir string, factory Factory) error {
 	select {
 	case <-stop:
 	case <-sigs:
+		if name == "ois" {
+			// Docker stops OIS with a 30s grace period. Keep the control
+			// endpoint's own shutdown budget separate from call draining.
+			closeTimeout = 26 * time.Second
+		}
 	case err = <-runErrors:
 	case e := <-controlErrors:
 		if !errors.Is(e, http.ErrServerClosed) {

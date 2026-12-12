@@ -2,6 +2,7 @@ package ois
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -40,6 +41,9 @@ type Server struct {
 	workspaceManagers map[string]bool
 	workspaceIssues   []workspaceIssue
 	workspaceDirty    bool
+	draining          bool
+	nativeWorkers     int
+	httpCalls         int
 	closed            bool
 	mux               *http.ServeMux
 }
@@ -94,11 +98,15 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		s.mu.RLock()
-		closed := s.closed
+		s.mu.Lock()
+		closed := s.closed || s.draining
 		expected := r.Header.Get("Loom-Expected-Instance")
 		wrongInstance := expected != "" && expected != s.state.InstanceID
-		s.mu.RUnlock()
+		if !closed && r.Method == http.MethodPost && (r.URL.Path == "/api/v1/exec" || strings.HasPrefix(r.URL.Path, "/mcp/")) {
+			s.httpCalls++
+			defer func() { s.mu.Lock(); s.httpCalls--; s.mu.Unlock() }()
+		}
+		s.mu.Unlock()
 		if wrongInstance {
 			writeError(w, http.StatusConflict, "", protocol.Err("INSTANCE_CHANGED", "unexpected OIS instance"))
 			return
@@ -122,6 +130,32 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.mux.ServeHTTP(w, r)
 	})
+}
+
+// Shutdown stops admission but keeps live sockets, ownership renewals and
+// receipt processing available to previously dispatched operations. Native
+// workers exit only after persisting their response and transactional outbox.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	s.draining = true
+	s.mu.Unlock()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		s.mu.RLock()
+		idle := len(s.pending) == 0 && s.nativeWorkers == 0 && s.httpCalls == 0
+		s.mu.RUnlock()
+		if idle {
+			return s.Close()
+		}
+		select {
+		case <-ctx.Done():
+			// Do not replay or assume cancellation if the execution owner
+			// has not confirmed an outcome by the deployment deadline.
+			return s.Close()
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *Server) Close() error {

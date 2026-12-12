@@ -117,7 +117,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	config, exists := s.state.Channels[c.channel]
-	if s.closed || !exists || s.sdkPeerLocked(c.channel) != "" || !s.hostMatchesLocked(c.channel, t) || config.ExpectedHostID != c.hostID {
+	if s.closed || s.draining || !exists || s.sdkPeerLocked(c.channel) != "" || !s.hostMatchesLocked(c.channel, t) || config.ExpectedHostID != c.hostID {
 		s.mu.Unlock()
 		reject("FORBIDDEN", "channel and Host do not match the credential binding")
 		return
