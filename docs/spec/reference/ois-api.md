@@ -2,9 +2,9 @@
 
 本文描述 beta 当前实现的 OIS HTTP、MCP 和 OIC 接入接口。新部署使用 Service 管理固定来源、访问规则和 MCP 发布。旧 Tool、vMCP 管理路由继续服务于兼容配置。[Service 契约与迁移](service.md) · [配置参考](configuration.md) · [App 运行协议](app-runtime.md)
 
-[Core 原生通信及外部事件订阅](../architecture/host-events.md)属于待实现目标。外部 SSE 与 MCP 端点分开，原有 MCP 对 GET 的限制继续适用。RA 自身的 Run 流由 RA 提供。
+[OIS 标准接入协议与 OIC SDK](ois-access.md)、[Core 原生通信及外部事件订阅](../architecture/host-events.md)属于待实现目标。外部 SSE 与 MCP 端点分开，原有 MCP 对 GET 的限制继续适用。RA 自身的 Run 流由 RA 提供。
 
-客户端通过实例发现、消费目录和配对接口接入 OIS。现行按 Host 组合的[工作区协议](ra-workspaces.md#legacy)和待实现的[独立管理与逐工作区发布](ra-workspaces.md)共用这些 HTTP 入口。
+客户端通过实例发现、消费目录和配对接口接入 OIS。现有[内置工作区管理及按 Host 组合](ra-workspaces.md#legacy)复用这些入口。目标改用[应用申请的托管发布](service.md#managed-publication)，Workspace 契约由管理 App 与消费插件解释。[内置 `oic` 管理 App](packages.md#oic-management)在设备配对确认管理范围后申请本机私有 Service。可选 Registry 通过普通 Service 发布。[设备配对](cli.md#target)分别核验登记、发布及管理范围，下文消费配对不能直接取得这些权限。
 
 第 7 节规定 `content.v1` 在 REST 和 MCP 中的成功回执，支持 Filesystem 等 App 返回原生图像。
 
@@ -34,12 +34,12 @@ Service 的 `access.require_https` 默认 `false`，与 Token 开关独立。设
 
 `GET /api/v1/consumer/services` 返回 `{instance_id, services, requires_pairing}`。每个 Service 包含 `id, ready, actions`，每个成员包含 `name, description, inputSchema, source`。目录独立于 MCP 发布开关，只展示调用者能够访问的 Service。匿名调用尚有受保护 Service 可配对时返回 `requires_pairing: true`，受限对象的名称不会随这个提示公开。某个 Service 的成员签名未就绪时，该行返回 `ready: false`、固定错误说明和空成员数组，消费者可保留上次完整定义并暂停调用。目录只在 HTTPS 上展示要求 TLS 的 Service。
 
-现行工作区授权可在配对时单独勾选 `workspaces`。尚未授权时，目录可能以 `workspace_pairing: true` 提示可配对。获授后可查看 `workspace_issues`，有效的托管 Service 行附带 `workspaces[]`。每项提供 `workspace_ref, revision, host, channel, members`，标识可调用项目及其成员映射。没有有效项目的托管 Service 暂不返回。这个授权只覆盖现行工作区执行。
+现行工作区授权可在配对时单独勾选 `workspaces`，只覆盖执行。内置管理入口由 `workspace_managers` 按管理 Service 另授。尚未授权时，目录可能以 `workspace_pairing: true` 提示可配对。获授后可查看 `workspace_issues`。旧版按 Host 聚合的有效条目附带 `workspaces[]`，每项提供 `workspace_ref, revision, host, channel, members`。内置管理模式为管理和各项目执行入口分别写入用途声明，见[现有协议与迁移](ra-workspaces.md#legacy)。
 
 | 操作 | 契约 |
 | --- | --- |
 | 开始 | `POST /api/v1/consumer/pairings` 返回 201，含 `id, device_code, user_code, verification_path, expires_in`。配对窗口为十分钟。用户只需打开发起方展示的 OIS 授权页面，核对配对码。 |
-| 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取 Service 名称并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/services` 读取可选的受保护 Service 和已经可用的公开 Service，`POST /pair/{id}/approve` 提交 `{user_code,services,workspaces?}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
+| 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取 Service 名称并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/services` 读取可选的受保护 Service、管理入口和已经可用的公开 Service，`POST /pair/{id}/approve` 提交 `{user_code,services,workspaces?,workspace_managers?}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
 | 兑换 | 发起方在 `POST /api/v1/consumer/pairings/{id}/token` 的 JSON 正文提交 `device_code`。等待返回 202，授权后返回 200 和 `access_token`。同一设备在有效期内重复兑换可取回同一令牌。OIS 重启或窗口过期使未完成的配对返回 410，已经保存的授权继续生效。 |
 | 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的 Service，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。删除 Service 或修改其访问策略会解除该 Service 的既有授权。 |
 

@@ -74,7 +74,7 @@ func (s *Server) workspaceEnabledLocked() bool {
 }
 
 func (s *Server) hasWorkspaceAppsLocked() bool {
-	for ch, c := range s.live {
+	for ch, c := range s.directoryLocked() {
 		if !c.registered {
 			continue
 		}
@@ -123,7 +123,7 @@ func (c workspaceCandidate) roleMembers(role string) []ServiceAction {
 			if action.Name == name && action.Ready && action.InputSchema != nil {
 				// Adding a second project must not rename the first one's members.
 				out = append(out, ServiceAction{Name: name + "__" + c.profile.rootID[:12],
-					Source: Source{c.profile.Channel, app.App, name}})
+					Source: Source{Channel: c.profile.Channel, App: app.App, Action: name}})
 				break
 			}
 		}
@@ -136,10 +136,10 @@ func (c workspaceCandidate) roleMembers(role string) []ServiceAction {
 
 func (s *Server) workspaceCandidatesLocked() map[string][]*workspaceCandidate {
 	hosts := map[string][]*workspaceCandidate{}
-	for _, ch := range keys(s.live) {
-		conn := s.live[ch]
+	for _, ch := range keys(s.directoryLocked()) {
+		conn := s.registeredLocked(ch)
 		binding := s.state.Channels[ch]
-		if !conn.registered || binding.CredentialEnv == "" || binding.ExpectedHostID != conn.hostID {
+		if !conn.registered || (binding.CredentialEnv == "" && s.state.HostTokens[ch] == "") || binding.ExpectedHostID != conn.hostID {
 			continue
 		}
 		grouped := map[string]*workspaceCandidate{}
@@ -294,7 +294,7 @@ func (s *Server) reconcileWorkspacesLocked() error {
 		if err := validateState(*next, s.cfg.Server); err != nil {
 			return err
 		}
-		if err := writeState(s.cfg.Server.DataFile, *next); err != nil {
+		if err := s.saveLocked(*next); err != nil {
 			return err
 		}
 		s.state = *next
@@ -306,7 +306,7 @@ func (s *Server) reconcileWorkspacesLocked() error {
 	return nil
 }
 
-func (s *Server) workspaceIdentityLocked(id, name, identity string, source Source, expected *Source, selected *workspaceSelection, bearer string, secure bool) (string, *protocol.Error) {
+func (s *Server) workspaceIdentityLocked(id, name, identity string, source Source, expected *Source, selected *workspaceSelection, bearer string, secure bool, grantDigest string) (string, *protocol.Error) {
 	if s.isManagerLocked(id) {
 		if expected == nil || selected != nil {
 			return "", protocol.Err("INVALID_REQUEST", "workspace management requires expected_source and no execution binding")
@@ -332,7 +332,7 @@ func (s *Server) workspaceIdentityLocked(id, name, identity string, source Sourc
 				if !s.publishedSourceLocked(id, source) {
 					return "", protocol.Err("BINDING_CHANGED", "workspace instance is unavailable")
 				}
-				_, canonicalIdentity, err := s.accessedServiceLocked(id, bearer, secure, false)
+				_, canonicalIdentity, err := s.accessedServiceForGrantLocked(id, bearer, secure, false, grantDigest)
 				if err != nil {
 					return "", err
 				}

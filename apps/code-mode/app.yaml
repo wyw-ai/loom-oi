@@ -1,0 +1,88 @@
+version: 1
+app: {code: code-mode}
+runtime:
+  command: [./loom-code-mode]
+actions:
+  execute:
+    description: Run bounded Lua with delegated tools
+    input_schema:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, maxLength: 65536}
+        input: {type: object}
+      additionalProperties: false
+  save_program:
+    description: Save an immutable program revision
+    input_schema:
+      type: object
+      required: [id, code, schema, description]
+      properties:
+        id: {type: string}
+        code: {type: string}
+        description: {type: string}
+        schema: {type: object}
+        dependencies: {type: object}
+        expected_revision: {type: string}
+      additionalProperties: false
+  get_program:
+    description: Read a program revision
+    input_schema:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        revision: {type: string}
+      additionalProperties: false
+  list_programs:
+    description: List saved and active revisions
+    input_schema:
+      type: object
+      properties:
+        query: {type: string}
+        cursor: {type: integer}
+      additionalProperties: false
+  test_program:
+    description: Test an immutable revision with mock dependencies
+    input_schema:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        revision: {type: string}
+        input: {type: object}
+        mocks: {type: object}
+      additionalProperties: false
+  publish_program:
+    description: Register a verified revision
+    input_schema:
+      type: object
+      required: [id, revision]
+      properties:
+        id: {type: string}
+        revision: {type: string}
+      additionalProperties: false
+  unpublish_program:
+    description: Withdraw a published action
+    input_schema:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+      additionalProperties: false
+  delete_program:
+    description: Retire an inactive program
+    input_schema:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+      additionalProperties: false
+  list_executions:
+    description: Find executions and child receipts
+    input_schema:
+      type: object
+      properties:
+        program_id: {type: string}
+        cursor: {type: integer}
+      additionalProperties: false

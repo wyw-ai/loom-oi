@@ -18,6 +18,17 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 
 这里的环境引用字段存放的是**变量名**，不是 Token 本身。当前没有通用 `${ENV}` YAML 插值。设置环境变量后应从该环境启动服务；改变调用者的环境不会修改已运行服务的环境。
 
+<a id="deployment"></a>
+
+## 部署与管理配置 · 目标，待实现
+
+以下为[部署目标](../architecture/system.md#deployment)，不增加现行 YAML 字段。
+
+- 手动引导脚本或 Compose 初始化任务复用[目标 CLI](cli.md#target)。复用已有身份及持久记录，先确认 OIS 就绪，再按设备授权配对。首次无人值守接入需有受限邀请或预授权，缺少时返回待办。不要把一次性凭据写入示例配置或日志。
+- 独立 OIC 按逻辑 OIS 分开保存连接、Host 与通道绑定、凭据引用和已核准范围。本机安装、实例和初始化记录由宿主持久保存。容器重建后恢复这些记录，同一部署不为每次启动重复创建实例。容器内的 OIC 只能管理它实际获准访问的环境。
+- 内置 [`oic` 管理 App](packages.md#oic-management)与本机 CLI 共用配置。远程读写仅涉及获准字段，读取脱敏，更新核对修订与归属。信任策略、管理权限与秘密材料不能由普通配置更新改写。工作区项目定义仍归 `workspace` 应用。
+- 初始可不配 Registry。安装源可为本地交付目录或可信 URL，后续可按权限增减官方或私有源。跨环境分别核实[发行源和取件授权](packages.md#distribution)，与设备管理连接相互独立。
+
 ## OIS 字段
 
 ### 顶层
@@ -34,7 +45,7 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 | `tools` | map；空 | 旧格式的消费工具，以工具名为键。 |
 | `vmcps` | map；空 | 旧格式的发布配置，以 vMCP ID 为键。首次导入时展开为 Service。 |
 
-现行按 Host 聚合的工作区可以通过配对获得授权，也可用 `workspaces.credential_env` 指向工作区专用消费令牌。`workspaces.service_ids` 将 Host ID 映射到首次创建时的托管 Service ID，已有归属优先。这些字段只说明[现行工作区协议](ra-workspaces.md#legacy)。新目标由[管理 App](ra-workspaces.md)维护工作区定义。
+现行工作区可通过配对授权，也可用 `workspaces.credential_env` 指向工作区执行令牌。`workspaces.management_credential_env` 用于现有内置管理模式的管理入口。旧版 `workspaces.service_ids` 将 Host ID 映射到首次创建时的托管 Service ID，已有归属优先。这些字段只说明[现行工作区协议](ra-workspaces.md#legacy)。目标通过[通用托管发布](service.md#managed-publication)传递管理 App 的声明，无须为新类型在 OIS 增加专用配置。
 
 OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 Schema 对象，不受固定配置结构的字段枚举限制。
 
@@ -98,6 +109,7 @@ Token 引用属于三个独立范围：管理 API、OIC 通道、vMCP 消费。�
 | `ois.ca_file` | string；空 | HTTPS/WSS 额外信任的 PEM CA 证书集合；相对 OIC 配置文件。 |
 | `state_dir` | string；`.oic` | 本地控制、App 加载记录与诊断日志目录。 |
 | `workspace_roles.<code>` | object，可选 | 现行固定 App 的工作区声明。可指定 `role`（`files`、`terminal` 或 `skills`）和 `project` 标签，`disabled: true` 可停用。项目标签不改变实际目录。 |
+| `workspace_manager` | object，可选 | 现行内置管理模式的 `environments`、`packages`、`default` 等配置见[运行示例](../../../apps/workspace/README.md)。未来由 [Bundle](packages.md#bundle) 向独立管理实例传递初始配置，项目的后续修改保存在管理 App 中。 |
 | `app_config` | map；空 | 以 App code 为键的本机配置，每个值必须为对象。 |
 | `app_config.<code>` | object | 在 worker 启动时作为 `start.config` 交付给该 App；内容由 App 定义，OIC 不识别 Bash/PowerShell 分支。 |
 

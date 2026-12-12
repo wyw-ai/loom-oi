@@ -72,7 +72,7 @@ func TestAuthorizedCatalogPagesAreSnapshotAndConsumerBound(t *testing.T) {
 func TestCatalogPagesRespectTransportLimit(t *testing.T) {
 	f := testFixture(t, nil)
 	for _, id := range []string{"large-a", "large-b"} {
-		large := Service{Actions: []ServiceAction{{Name: "probe", Source: Source{"linux-151", "probe", "read"}, Description: strings.Repeat("x", protocol.MaxFrameBytes/2), InputSchema: map[string]any{"type": "object"}}}}
+		large := Service{Actions: []ServiceAction{{Name: "probe", Source: Source{Channel: "linux-151", App: "probe", Action: "read"}, Description: strings.Repeat("x", protocol.MaxFrameBytes/2), InputSchema: map[string]any{"type": "object"}}}}
 		f.must("PUT", "/api/v1/services/"+id, "secret-admin", large, 201)
 	}
 	f.must("GET", workspaceCatalogPath, "", nil, 422)

@@ -1,0 +1,299 @@
+package ois
+
+import (
+	"crypto/subtle"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/wyw-ai/loom-core/storage"
+	"github.com/wyw-ai/loom-oi/internal/protocol"
+)
+
+// This sentinel is handled before ordinary environment authentication.
+const pairedOnly = "@pairing"
+
+type hostPublication struct {
+	// DeclaredID is present only when an authorized manager's local name
+	// differs from its deployment-wide Service ID.
+	DeclaredID string         `json:"declared_id,omitempty"`
+	Revision   string         `json:"revision,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Aggregate  bool           `json:"aggregate,omitempty"`
+	Channel    string         `json:"channel"`
+	Host       string         `json:"host"`
+	App        string         `json:"app"`
+	Package    string         `json:"package,omitempty"`
+	Management bool           `json:"management,omitempty"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+}
+
+func (p hostPublication) localID(id string) string {
+	if p.DeclaredID != "" {
+		return p.DeclaredID
+	}
+	return id
+}
+
+func (p hostPublication) sameSource(other hostPublication) bool {
+	return p.Channel == other.Channel && p.Host == other.Host && p.App == other.App &&
+		p.Package == other.Package && p.Management == other.Management && p.Aggregate == other.Aggregate
+}
+
+// Only an approved manager's own declaration and its delegated publications
+// may be disambiguated. Name-scoped publish_services grants remain literal.
+// Prefer the persisted assignment even when the original name becomes free.
+func managedServiceID(st persisted, cfg Channel, seen map[string]bool, name string, pub hostPublication) string {
+	if !slices.Contains(cfg.ManagedApps, pub.App) || pub.Management ||
+		!(name == pub.App && !pub.Aggregate || pub.Aggregate && strings.HasPrefix(name, pub.App+"-")) {
+		return name
+	}
+	for id, previous := range st.Published {
+		if previous.sameSource(pub) && previous.localID(id) == name {
+			return id
+		}
+	}
+	free := func(id string) bool {
+		_, exists := st.Services[id]
+		return !exists && !seen[id]
+	}
+	if free(name) {
+		return name
+	}
+	if alias := name + "--" + hostAlias(pub.Host); validID(alias) && free(alias) {
+		return alias
+	}
+	digest := storage.Digest(pub.Channel, pub.Host, pub.App, pub.Package, name)
+	if alias := name[:min(106, len(name))] + "--" + digest[:20]; free(alias) {
+		return alias
+	}
+	return ""
+}
+
+func (p hostPublication) describe(row map[string]any) {
+	row["host_id"] = p.Host
+	row["channel"] = p.Channel
+	if p.Revision != "" {
+		row["revision"] = p.Revision
+	}
+	if p.Name != "" {
+		row["name"] = p.Name
+	}
+	if p.Management {
+		row["metadata"] = map[string]any{"capabilities": []string{"loom.oic.v1"}}
+	} else if p.Metadata != nil {
+		row["metadata"] = p.Metadata
+	}
+}
+func (s *Server) hostMatchesLocked(id, t string) bool {
+	cfg, ok := s.state.Channels[id]
+	if !ok {
+		return false
+	}
+	if want := s.state.HostTokens[id]; want != "" {
+		return t != "" && subtle.ConstantTimeCompare([]byte(secretDigest(t)), []byte(want)) == 1
+	}
+	if cfg.CredentialEnv == "" && (len(cfg.ManagementActions) > 0 || len(cfg.ManagedApps) > 0 || len(cfg.PublishServices) > 0 || len(cfg.AppConsumers) > 0 || len(cfg.DelegateActions) > 0) {
+		return false
+	}
+	return matchesEnv(t, cfg.CredentialEnv)
+}
+func withdraw(st *persisted, id string) {
+	delete(st.Published, id)
+	delete(st.Services, id)
+	for digest, g := range st.ConsumerGrants {
+		if _, ok := g.Services[id]; !ok {
+			continue
+		}
+		delete(g.Services, id)
+		if len(g.Services) == 0 && !g.Workspaces && len(g.WorkspaceManagers) == 0 {
+			delete(st.ConsumerGrants, digest)
+		}
+	}
+}
+func publicationFor(channel string, cfg Channel, app protocol.AppInfo) (string, hostPublication, Service) {
+	p := hostPublication{Channel: channel, Host: cfg.ExpectedHostID, App: app.App, Package: app.Package}
+	if app.Service == nil || !app.Service.AutoPublish || !validID(app.Service.Name) || app.Workspace != nil {
+		return "", p, Service{}
+	}
+	name := app.Service.Name
+	env := cfg.PublishCredentialEnv
+	if app.App == "oic" {
+		if name != "oic" || len(cfg.ManagementActions) == 0 {
+			return "", p, Service{}
+		}
+		p.Management = true
+		name = "oic-" + cfg.ExpectedHostID
+		env = cfg.ManagementCredentialEnv
+	} else {
+		managed := slices.Contains(cfg.ManagedApps, app.App) && name == app.App
+		if managed && cfg.ManagementCredentialEnv != "" {
+			env = cfg.ManagementCredentialEnv
+		}
+		if !managed && !slices.Contains(cfg.PublishServices, name) {
+			return "", p, Service{}
+		}
+		// Platform capabilities are minted by the server, not by arbitrary
+		// metadata on a package claiming to be a trusted management app.
+		p.Metadata = publicationMetadata(app.Metadata, managed)
+	}
+	if env == "" {
+		env = pairedOnly
+	}
+	svc := Service{Access: Access{CredentialEnv: env}}
+	requested := map[string]bool{}
+	for _, member := range app.Service.Actions {
+		if requested[member] || !validID(member) {
+			return "", p, Service{}
+		}
+		requested[member] = true
+	}
+	for _, a := range app.Actions {
+		if !requested[a.Name] || (p.Management && !slices.Contains(cfg.ManagementActions, a.Name)) {
+			continue
+		}
+		svc.Actions = append(svc.Actions, ServiceAction{Name: a.Name, Source: Source{Channel: channel, App: app.App, Action: a.Name}})
+	}
+	if !validID(name) || len(svc.Actions) == 0 {
+		return "", p, Service{}
+	}
+	return name, p, svc
+}
+
+func publicationMetadata(m map[string]any, managed bool) map[string]any {
+	var safe map[string]any
+	for k, v := range m {
+		if k == "capabilities" {
+			if !managed {
+				continue
+			}
+			var capabilities []string
+			switch list := v.(type) {
+			case []any:
+				for _, i := range list {
+					if name, ok := i.(string); ok {
+						capabilities = append(capabilities, name)
+					}
+				}
+			case []string:
+				capabilities = slices.Clone(list)
+			}
+			v = slices.DeleteFunc(capabilities, func(x string) bool { return x == "loom.oic.v1" })
+		}
+		if safe == nil {
+			safe = map[string]any{}
+		}
+		safe[k] = v
+	}
+	return safe
+}
+
+// A composed publication cannot synthesize sources on other channels,
+// bypass the host management Service, or expose a workspace component.
+func aggregatePublication(channel string, cfg Channel, a protocol.AppInfo, p protocol.Publication, apps map[string]protocol.AppInfo) (string, hostPublication, Service) {
+	var h hostPublication
+	var svc Service
+	managed := slices.Contains(cfg.ManagedApps, a.App) && strings.HasPrefix(p.ID, a.App+"-")
+	if !validID(p.ID) || len(p.Members) == 0 || (!managed && !slices.Contains(cfg.PublishServices, p.ID)) || a.App == "oic" || p.Revision == "" {
+		return "", h, svc
+	}
+	seen := map[string]bool{}
+	for _, m := range p.Members {
+		source, ok := apps[m.App]
+		if !ok || m.App == "oic" || source.Workspace != nil || !validID(m.Name) || seen[m.Name] || !slices.ContainsFunc(source.Actions, func(x protocol.ActionInfo) bool { return x.Name == m.Action }) {
+			return "", h, Service{}
+		}
+		seen[m.Name] = true
+		svc.Actions = append(svc.Actions, ServiceAction{Name: m.Name, Source: Source{Channel: channel, App: m.App, Action: m.Action}})
+	}
+	svc.Access.CredentialEnv = cfg.PublishCredentialEnv
+	if svc.Access.CredentialEnv == "" {
+		svc.Access.CredentialEnv = pairedOnly
+	}
+	h = hostPublication{Channel: channel, Host: cfg.ExpectedHostID, App: a.App, Package: a.Package, Aggregate: true, Name: p.Name, Revision: p.Revision, Metadata: publicationMetadata(p.Metadata, managed)}
+	return p.ID, h, svc
+}
+
+// A registration can maintain only its own explicitly approved names.
+// Interrupted links keep the definition, a complete withdrawal removes it.
+func (s *Server) publishAppsLocked(channel string, host protocol.HostInfo, apps []protocol.AppInfo, owner storage.Ownership) error {
+	cfg := s.state.Channels[channel]
+	var next *persisted
+	edit := func() *persisted {
+		if next == nil {
+			x := cloneState(s.state)
+			next = &x
+		}
+		return next
+	}
+	seen := map[string]bool{}
+	consider := func(declared string, p hostPublication, svc Service) string {
+		if declared == "" {
+			return ""
+		}
+		name := managedServiceID(s.state, cfg, seen, declared, p)
+		if name == "" || seen[name] {
+			return ""
+		}
+		if name != declared {
+			p.DeclaredID = declared
+		}
+		prev, managed := s.state.Published[name]
+		if old, exists := s.state.Services[name]; exists {
+			if !managed || !prev.sameSource(p) || prev.localID(name) != declared {
+				return ""
+			}
+			seen[name] = true
+			if reflect.DeepEqual(old, svc) && reflect.DeepEqual(prev, p) {
+				return name
+			}
+			if !reflect.DeepEqual(old, svc) {
+				withdraw(edit(), name)
+			}
+		}
+		seen[name] = true
+		edit().Services[name] = svc
+		next.Published[name] = p
+		return name
+	}
+	index := make(map[string]protocol.AppInfo, len(apps))
+	for _, a := range apps {
+		index[a.App] = a
+	}
+	for _, a := range apps {
+		manager := consider(publicationFor(channel, cfg, a))
+		for _, p := range a.Publications {
+			id, pub, svc := aggregatePublication(channel, cfg, a, p, index)
+			if manager != "" && manager != a.App && pub.Metadata["manager_service"] == a.App {
+				pub.Metadata["manager_service"] = manager
+			}
+			consider(id, pub, svc)
+		}
+	}
+	for id, p := range s.state.Published {
+		if p.Channel == channel && !seen[id] {
+			withdraw(edit(), id)
+		}
+	}
+	if s.native != nil {
+		reg := registration{Snapshot: snapshot{Host: host, Apps: apps}, Owner: owner}
+		if !reflect.DeepEqual(s.state.Registrations[channel], reg) {
+			n := edit()
+			if n.Registrations == nil {
+				n.Registrations = map[string]registration{}
+			}
+			n.Registrations[channel] = reg
+		}
+	}
+	if next == nil {
+		return nil
+	}
+	if err := validateState(*next, s.cfg.Server); err != nil {
+		return err
+	}
+	if err := s.saveLocked(*next); err != nil {
+		return err
+	}
+	s.state = *next
+	return nil
+}

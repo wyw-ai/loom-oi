@@ -107,7 +107,7 @@ func TestWorkspaceHTTPManagedInstancesEndToEnd(t *testing.T) {
 	stop := start()
 	manage := func(action, key string, args obj, status int) obj {
 		t.Helper()
-		request := obj{"service": manager, "action": action, "expected_source": Source{host, "workspace", action}, "arguments": args, "idempotency_key": key}
+		request := obj{"service": manager, "action": action, "expected_source": Source{Channel: host, App: "workspace", Action: action}, "arguments": args, "idempotency_key": key}
 		out := f.must("POST", "/api/v1/exec", token, request, status)
 		if status != 200 {
 			return out.data
@@ -163,10 +163,10 @@ func TestWorkspaceHTTPManagedInstancesEndToEnd(t *testing.T) {
 	// A manually published alias is deduplicable and reaches that very
 	// same instance, but never grants execution by itself.
 	binding := bindings["project-a"]
-	src := Source{host, binding["expected_source"].(obj)["app"].(string), "probe"}
+	src := Source{Channel: host, App: binding["expected_source"].(obj)["app"].(string), Action: "probe"}
 	f.must("PUT", "/api/v1/services/also", "secret-admin", Service{Actions: []ServiceAction{
 		{Name: "alias_probe", Source: src},
-		{Name: "manager_alias", Source: Source{host, "workspace", "list_workspaces"}},
+		{Name: "manager_alias", Source: Source{Channel: host, App: "workspace", Action: "list_workspaces"}},
 	}}, 201)
 	rows := catalogByID(t, f, token)
 	aliases := rows["also"]["actions"].([]any)

@@ -1,6 +1,6 @@
 // Package workspace implements the official workspace OIApp. It owns project
-// definitions, never process handles or OIS credentials. The embedded App is
-// the only package given this restricted in-process runtime interface.
+// definitions, never process handles or OIS credentials. The standalone worker
+// and the legacy embedded adapter implement the same runtime interface.
 package workspace
 
 import (
@@ -20,7 +20,7 @@ import (
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
-//go:embed app.yaml
+//go:embed legacy.yaml
 var Manifest []byte
 
 type Selection struct {
@@ -163,6 +163,16 @@ func (a *App) save(next state) error {
 	return nil
 }
 
+func (a *App) OwnedInstances() map[string]bool {
+	keep := map[string]bool{}
+	for _, project := range a.state.Projects {
+		for _, id := range project.InstanceIDs {
+			keep[id] = true
+		}
+	}
+	return keep
+}
+
 func (a *App) Restore(ctx context.Context) error {
 	// The durable flag remains set even after an explicit stop or deletion.
 	for _, d := range a.state.Projects {
@@ -228,8 +238,11 @@ func invalid(message string) *protocol.Error { return protocol.Err("INVALID_ARGU
 
 func (a *App) list(in map[string]any) (any, error) {
 	limit := int64(25)
-	if x, ok := in["limit"].(int64); ok {
+	switch x := in["limit"].(type) {
+	case int64:
 		limit = x
+	case float64:
+		limit = int64(x)
 	}
 	if limit < 1 || limit > 100 {
 		return nil, invalid("limit must be between 1 and 100")

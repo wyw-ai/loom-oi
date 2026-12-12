@@ -7,6 +7,18 @@ import (
 	"github.com/wyw-ai/loom-oi/apps/workspace"
 )
 
+// LegacyWorkspacePackage selects the v1 installation path only for a
+// previously configured embedded manager and one of its workspace packages.
+// Fresh deployments always install through the device lifecycle.
+func LegacyWorkspacePackage(config, path string) bool {
+	c, _, e := readConfig(config)
+	if e != nil || c.WorkspaceManager == nil {
+		return false
+	}
+	spec, e := readApp(path, c.AppConfig)
+	return e == nil && spec.definition.Workspace != nil
+}
+
 // The authenticated local control listener is the only installation entry.
 // Installing records the operator's unpacked package, without starting a worker
 // or giving the management App access to the manifest path.

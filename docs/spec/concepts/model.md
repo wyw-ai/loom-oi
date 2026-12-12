@@ -26,17 +26,34 @@ Host 承载 App，App 组织 Action。Host 和 Action 登记视图来自 OIC。S
 
 | 概念 | 在 OI 中的含义 |
 | --- | --- |
+| OIS 标准接入协议 | 宿主与 OIS 之间的登记、调用、事件、订阅与回执约定。WS/WSS 和 Core 是传输选择。 |
+| OIC SDK | 该协议的官方实现。独立 OIC 复用 SDK 并托管本机 worker。已有宿主可以嵌入 SDK 注册自身处理函数。 |
+| 逻辑通道 | OIS 维护的稳定接入身份，绑定获准宿主。可对应设备的有效 WS 连接或已配对的逻辑端点。连接代次、进程名与传输方式不进入 Service 成员标识。 |
+| App 实例 | 在通道内稳定登记的能力集合。可由独立 OIC 托管，也可由宿主进程直接提供。 |
 | Event 与 Event 成员 | App 声明能够上报的事实类型。OIS 将获准的来源按发布名纳入 Service，消费者按可见范围订阅。[发布边界](../reference/service.md#event-members) |
 | Subscription | 持续有效的逻辑消费关系，包含来源范围、消费身份、修订和处理位置。目的地可为支持事件的 App、受权外部接收者或已有 Action。 |
 | Action 绑定 | 一种订阅投递方式。OIS 用获准的事实正文生成正常调用，旧 worker 仍只接收原有协议。 |
-| Ownership | 某个运行中的 OIS 进程暂时持有一项资源的关系。Channel 是 OI 定义的资源，Core 按域、逻辑端点和稳定资源键管理归属及代次。 |
+| Ownership | 进程暂时独占一项资源的关系，例如 OIS 实例持有设备通道的 WS 连接。无独占资源的共享收件端点可由同组实例竞争处理。 |
 | 事实、命令、回执 | 一项已发生的变化、一次要求目标处理的请求、推进该请求的结果或进度。来源事实 ID、命令请求 ID 和设备调用 ID 各自独立。 |
 
-同一个 App 可以提供 Action、发布 Event，或者只主动订阅和调用。接入方式见[目标架构](../architecture/host-events.md)和[清单扩展](../reference/app-events.md)。
+同一个 App 可以提供 Action、发布 Event，或者只主动订阅和调用。接入方式见[标准协议](../reference/ois-access.md)、[目标架构](../architecture/host-events.md)和[清单扩展](../reference/app-events.md)。
+
+### 应用从分发到使用（目标）
+
+| 概念 | 可据此判断什么 |
+| --- | --- |
+| App 包 | 一个可以单独安装的应用版本，带清单和对应平台的运行产物。同包可有多个实例 |
+| Bundle | 声明包组合、安装输入和待初始化实例的交付清单。留存安装记录，没有运行时身份 |
+| Registry | 可选的应用源 OIApp，维护可分发版本、清单、发布者与产物引用。与列出可调用成员的 OIS 目录各自维护不同数据 |
+| 内置管理 App `oic` | 独立 OIC 在进程内提供的管理入口。远程经本机获准的管理 Service 调用，和本地 CLI 共用宿主的配置、包、实例和源管理逻辑。包管理器是宿主内部模块，无独立 worker |
+| Metadata 与 Capability | 提供者可以用 `metadata.capabilities` 指明自己遵循的接口和版本。解释权在契约双方。标识本身不说明实例归属、是否就绪或谁能调用 |
+| 托管 Service | 获准管理实例按实际成员提出发布意图，OIS 保存可信管理主体、固定来源、授权和修订。管理关系不随通道的当前连接进程变化 |
+
+[分发与安装](../reference/packages.md) · [托管发布与元数据](../reference/service.md#managed-publication)
 
 ### 工作区目标中的身份
 
-[工作区管理与执行契约](../reference/ra-workspaces.md)扩展以上模型。一个 Host 上的管理 App 持有多个工作区定义。一个工作区以稳定 ID 标识，选择执行环境与 App 包。包可复用，每个项目中的实际实例独立登记。管理 Service 面向这些定义，执行 Service 每个工作区一份，发布该项目可用的实例成员。工作区名称、工具别名与磁盘路径均不承担身份识别。
+[工作区管理与执行契约](../reference/ra-workspaces.md)由 Workspace OIApp 和 RA 工作区插件解释。一个 Host 上的管理 App 持有多个工作区定义。一个工作区以稳定 ID 标识，选择执行环境与 App 包。包可复用，每个项目中的实际实例独立登记。管理 Service 面向这些定义，执行 Service 每个工作区一份，发布该项目可用的实例成员。工作区名称、工具别名与磁盘路径均不承担身份识别。
 
 ## 两侧 Schema
 

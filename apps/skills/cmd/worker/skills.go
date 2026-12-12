@@ -314,7 +314,7 @@ func (l *library) list(ctx context.Context, c caller, rule readerGrant, raw json
 			break
 		}
 	}
-	if strings.HasPrefix(c.Identity, "workspace:") {
+	if strings.HasPrefix(c.Identity, "workspace:") || strings.HasPrefix(c.Identity, "managed:") {
 		for i := range out {
 			out[i].Ref = l.seal(c, "skill", "", out[i].Ref)
 		}
@@ -394,7 +394,7 @@ func (l *library) read(ctx context.Context, c caller, rule readerGrant, raw json
 		return nil, err
 	}
 	ref := args.Ref
-	if strings.HasPrefix(c.Identity, "workspace:") {
+	if strings.HasPrefix(c.Identity, "workspace:") || strings.HasPrefix(c.Identity, "managed:") {
 		var ok bool
 		ref, ok = l.unseal(c, "skill", "", ref)
 		if !ok {
@@ -460,6 +460,9 @@ var rootDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (l *library) grant(c caller) (readerGrant, bool) {
 	scope, managed := strings.CutPrefix(c.Identity, "workspace:")
+	if !managed {
+		scope, managed = strings.CutPrefix(c.Identity, "managed:")
+	}
 	if !managed {
 		r, ok := l.readers[c]
 		return r, ok

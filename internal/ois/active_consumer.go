@@ -1,0 +1,234 @@
+package ois
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"slices"
+
+	"github.com/wyw-ai/loom-core/storage"
+	"github.com/wyw-ai/loom-core/wire"
+	"github.com/wyw-ai/loom-oi/internal/protocol"
+)
+
+// The device credential authenticates the channel. Its application must
+// still have an explicit consumption scope and a separate service grant.
+type appOrigin struct {
+	Channel string `json:"channel"`
+	Host    string `json:"host"`
+	App     string `json:"app"`
+}
+
+func (c *connection) origin(f protocol.Frame) appOrigin { return appOrigin{c.channel, c.hostID, f.App} }
+func (o appOrigin) principal(token string) string {
+	return storage.Digest("app", o.Channel, o.Host, o.App, token)
+}
+func (s *Server) appScopeLocked(o appOrigin, services ...string) (AppConsumer, bool) {
+	ch := s.state.Channels[o.Channel]
+	scope, ok := ch.AppConsumers[o.App]
+	if !ok || ch.ExpectedHostID != o.Host || os.Getenv(scope.CredentialEnv) == "" {
+		return AppConsumer{}, false
+	}
+	for _, id := range services {
+		if !slices.Contains(scope.Services, id) {
+			return AppConsumer{}, false
+		}
+	}
+	return scope, true
+}
+func appReply(value any) outcome {
+	data, err := json.Marshal(value)
+	if err != nil || len(data) > protocol.MaxFrameBytes-1024 {
+		return outcome{err: protocol.Err("RESULT_TOO_LARGE", "request response exceeds channel limit")}
+	}
+	return outcome{result: data}
+}
+func appDenied() outcome {
+	return outcome{err: protocol.Err("FORBIDDEN", "App consumer authorization required")}
+}
+
+func (c *connection) appCatalog(f protocol.Frame) outcome {
+	s := c.s
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	scope, ok := s.appScopeLocked(c.origin(f))
+	if !ok {
+		return appDenied()
+	}
+	token := os.Getenv(scope.CredentialEnv)
+	rows := []any{}
+	for _, id := range scope.Services {
+		svc, _, err := s.accessedServiceLocked(id, token, true, false)
+		if err != nil {
+			continue
+		}
+		row := map[string]any{"id": id, "events": svc.Events}
+		actions := []any{}
+		ready := true
+		for _, m := range svc.Actions {
+			a := s.resolveMemberLocked(m)
+			if !s.availableLocked(a.Source) {
+				ready = false
+			}
+			info := map[string]any{"name": a.Name, "description": a.Description, "source": a.Source, "inputSchema": a.InputSchema}
+			if descriptor, _ := s.catalogActionLocked(a.Source); descriptor.Revision != "" {
+				info["action_revision"] = descriptor.Revision
+			}
+			actions = append(actions, info)
+		}
+		if published, ok := s.state.Published[id]; ok {
+			published.describe(row)
+		}
+		row["ready"], row["actions"] = ready, actions
+		rows = append(rows, row)
+	}
+	return appReply(map[string]any{"instance_id": s.state.InstanceID, "services": rows})
+}
+func (c *connection) requestKey(f protocol.Frame, token string) string {
+	return storage.RequestKey(wire.Envelope{Realm: c.s.cfg.Core.Realm, From: localSource, To: c.s.cfg.Core.Endpoint, RequestID: f.ChildID}, c.origin(f).principal(token))
+}
+func (c *connection) activeStatus(ctx context.Context, f protocol.Frame) outcome {
+	s := c.s
+	if s.native == nil || f.ChildID == "" {
+		return appDenied()
+	}
+	s.mu.RLock()
+	scope, ok := s.appScopeLocked(c.origin(f))
+	s.mu.RUnlock()
+	if !ok {
+		return appDenied()
+	}
+	return s.requestState(ctx, c.requestKey(f, os.Getenv(scope.CredentialEnv)), f.ChildID, f.Type == "request_cancel")
+}
+func (c *connection) activeCall(ctx context.Context, f protocol.Frame, scope AppConsumer, bearer string) outcome {
+	s := c.s
+	origin := c.origin(f)
+	s.mu.RLock()
+	locked := true
+	defer func() {
+		if locked {
+			s.mu.RUnlock()
+		}
+	}()
+	service, _, problem := s.accessedServiceLocked(f.Service, bearer, true, false)
+	if problem != nil {
+		return outcome{err: problem}
+	}
+	var src Source
+	for _, member := range service.Actions {
+		if member.Name == f.Action {
+			src = member.Source
+			break
+		}
+	}
+	if src.Channel == "" || f.ExpectedSource != nil && src != *f.ExpectedSource {
+		return outcome{err: protocol.Err("BINDING_CHANGED", "request source no longer available")}
+	}
+	principal := origin.principal(bearer)
+	key := c.requestKey(f, bearer)
+	req := execRequest{Service: f.Service, Action: f.Action, ExpectedSource: &src, ExpectedRevision: f.ExpectedRevision, Arguments: f.Input, IdempotencyKey: key}
+	relay := relayScope{Origin: &origin, Host: s.state.Channels[src.Channel].ExpectedHostID, Environment: scope.CredentialEnv, Access: service.Access, Secure: true}
+	job := localJob{Request: req, Relay: &relay}
+	fail := func() outcome { return outcome{err: protocol.Err("UNAVAILABLE", "cannot persist active request")} }
+	store := s.native.store
+	tx, err := store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fail()
+	}
+	defer tx.Rollback()
+	if store.CheckOwner(ctx, tx, c.ownership) != nil {
+		return appDenied()
+	}
+	data, err := json.Marshal(job)
+	if err != nil {
+		return fail()
+	}
+	digest := storage.Digest(string(data))
+	created, err := tx.ExecContext(ctx, "INSERT INTO loom_ois_app_calls(ns,slot,digest) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", store.Namespace, key, digest)
+	if err != nil {
+		return fail()
+	}
+	n, err := created.RowsAffected()
+	if err != nil {
+		return fail()
+	}
+	if n == 0 {
+		var old string
+		if err = tx.QueryRowContext(ctx, "SELECT digest FROM loom_ois_app_calls WHERE ns=$1 AND slot=$2", store.Namespace, key).Scan(&old); err != nil {
+			return fail()
+		}
+		if old != digest {
+			return outcome{err: protocol.Err("REQUEST_CONFLICT", "active request identity reused")}
+		}
+	} else if _, err = s.queueLocal(ctx, tx, job, principal, f.ChildID); err != nil {
+		return fail()
+	}
+	if err = tx.Commit(); err != nil {
+		return outcome{err: protocol.Err("CALL_RESULT_UNKNOWN", "active request acceptance unknown")}
+	}
+	s.mu.RUnlock()
+	locked = false
+	_, result := s.awaitRelay(ctx, key, f.ChildID)
+	return result
+}
+
+func (c *connection) actionSubscription(f protocol.Frame) outcome {
+	s := c.s
+	if s.native == nil {
+		return appDenied()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	origin := c.origin(f)
+	if _, ok := s.appScopeLocked(origin); !ok {
+		return appDenied()
+	}
+	mine := func(sub ActionSubscription) bool { return sub.Origin != nil && *sub.Origin == origin }
+	if f.Type == "subscriptions" {
+		rows := []any{}
+		for _, id := range keys(s.state.Subscriptions) {
+			sub := s.state.Subscriptions[id]
+			if !mine(sub) {
+				continue
+			}
+			src, dst, _, active := s.bindEventLocked(sub)
+			rows = append(rows, map[string]any{"id": id, "source": sub.Source, "target": sub.Target, "input_mapping": sub.InputMapping, "active": active, "revision": s.subscriptionRevisionLocked(sub, src, dst)})
+		}
+		return appReply(map[string]any{"items": rows})
+	}
+	next := cloneState(s.state)
+	id := f.SubscriptionID
+	if f.Type == "unsubscribe_action" {
+		if !mine(next.Subscriptions[id]) {
+			return appDenied()
+		}
+		delete(next.Subscriptions, id)
+	} else {
+		var sub ActionSubscription
+		bytes, err := json.Marshal(f.Input)
+		if err != nil || json.Unmarshal(bytes, &sub) != nil || sub.CredentialEnv != "" || sub.Origin != nil {
+			return appDenied()
+		}
+		id, _ = f.Input["id"].(string)
+		if !validID(id) {
+			return outcome{err: protocol.Err("INVALID_REQUEST", "invalid subscription ID")}
+		}
+		if prior, exists := next.Subscriptions[id]; exists && !mine(prior) {
+			return appDenied()
+		}
+		scope, ok := s.appScopeLocked(origin, sub.Source.Service, sub.Target.Service)
+		if !ok {
+			return appDenied()
+		}
+		sub.CredentialEnv, sub.Origin = scope.CredentialEnv, &origin
+		if _, _, _, ok := s.bindEventLocked(sub); !sub.valid() || !ok {
+			return appDenied()
+		}
+		next.Subscriptions[id] = sub
+	}
+	if err := s.saveLocked(next); err != nil {
+		return outcome{err: protocol.Err("UNAVAILABLE", "cannot save subscription")}
+	}
+	s.state = next
+	return appReply(map[string]any{"subscription_id": id, "active": f.Type == "subscribe_action"})
+}

@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"github.com/wyw-ai/loom-oi/internal/oic"
 	"github.com/wyw-ai/loom-oi/internal/servicecmd"
 	"os"
+	"slices"
 )
 
 type backend struct{ host *oic.Host }
@@ -25,4 +28,16 @@ func (b *backend) Unload(code string) error         { return b.host.Unload(code)
 func (b *backend) Install(path string) (any, error) { return b.host.Install(path) }
 func (b *backend) Uninstall(code string) error      { return b.host.Uninstall(code) }
 func (b *backend) Packages() (any, error)           { return b.host.Packages() }
-func main()                                         { os.Exit(servicecmd.Main("oic", os.Args[1:], newBackend)) }
+func (b *backend) LocalManage(ctx context.Context, action string, in map[string]any) (any, error) {
+	return b.host.LocalManage(ctx, action, in)
+}
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		if slices.Contains(os.Args[1:], "--json") {
+			_ = json.NewEncoder(os.Stderr).Encode(map[string]any{"error": map[string]any{"code": "OIC_CLI_ERROR", "message": err.Error()}})
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(1)
+	}
+}

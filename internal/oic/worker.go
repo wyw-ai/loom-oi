@@ -20,6 +20,9 @@ import (
 )
 
 type worker struct {
+	identity      string
+	host          *Host
+	active        chan struct{}
 	cmd           *exec.Cmd
 	group         *procgroup.Group
 	stdin         io.WriteCloser
@@ -37,7 +40,7 @@ type worker struct {
 	onExit        func()
 }
 
-func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[string]any, logDir, appCode string, forbiddenEnv string, onExit func()) (*worker, error) {
+func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[string]any, logDir, appCode string, forbiddenEnv string, onExit func(), hosts ...*Host) (*worker, error) {
 	command := append([]string(nil), spec.command...)
 	program := command[0]
 	if strings.ContainsAny(program, "/\\") && !filepath.IsAbs(program) {
@@ -76,6 +79,11 @@ func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[s
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = childIn, childOut, childErr
 	w := &worker{cmd: cmd, group: group, stdin: stdin, pending: map[string]chan protocol.Frame{}, ready: make(chan protocol.Frame, 1), done: make(chan struct{}), onExit: onExit}
+	if len(hosts) > 0 {
+		w.identity = protocol.ID("worker_")
+		w.host = hosts[0]
+		w.active = make(chan struct{}, 64)
+	}
 	if err = group.Start(cmd); err != nil {
 		childIn.Close()
 		childOut.Close()
@@ -220,6 +228,29 @@ func (w *worker) read(r io.Reader) {
 			w.mu.Unlock()
 			if ch != nil {
 				ch <- frame
+			}
+		case "request", "register_actions", "publish", "subscribe", "unsubscribe":
+			if w.host == nil || frame.CallID == "" {
+				w.fail(errors.New("unbound worker request"))
+				w.group.Close()
+				return
+			}
+			select {
+			case w.active <- struct{}{}:
+				go func(f protocol.Frame) {
+					defer func() { <-w.active }()
+					result := w.host.handleWorkerRequest(w, f)
+					if err := w.send(result); err != nil {
+						w.fail(err)
+						w.group.Close()
+					}
+				}(frame)
+			default:
+				if err := w.send(workerError(frame.CallID, "CAPACITY_EXCEEDED", "too many worker requests")); err != nil {
+					w.fail(err)
+					w.group.Close()
+					return
+				}
 			}
 		default:
 			w.fail(fmt.Errorf("invalid worker frame type %q", frame.Type))

@@ -1,0 +1,13 @@
+version: 1
+state_dir: .ois
+server:
+  listen: "@LISTEN@"
+  public_url: "http://127.0.0.1:@PORT@"
+  data_file: data/ois-state.json
+admin: {token_env: OI_ADMIN_TOKEN}
+channels:
+  local:
+    expected_host_id: local
+    credential_env: OI_LOCAL_CHANNEL_TOKEN
+    managed_apps: [workspace-manager]
+    management_actions: [get_host, list_apps, list_instances]

@@ -19,8 +19,8 @@ func TestServiceRoutesRESTAndMCPToItsFixedMembers(t *testing.T) {
 	windows := f.connectWithApps("windows-local", windowsApps)
 	svc := Service{
 		Actions: []ServiceAction{
-			{Name: "run_a", Source: Source{"linux-151", "shell", "exec_command"}},
-			{Name: "run_b", Source: Source{"windows-local", "shell", "exec_command"}},
+			{Name: "run_a", Source: Source{Channel: "linux-151", App: "shell", Action: "exec_command"}},
+			{Name: "run_b", Source: Source{Channel: "windows-local", App: "shell", Action: "exec_command"}},
 		},
 		Access: Access{CredentialEnv: "OIS_TEST_CONSUMER"}, Publish: Publish{MCP: true},
 	}
@@ -135,13 +135,13 @@ func TestServiceMigratesPersistedBetaState(t *testing.T) {
 func TestServiceBootstrapAndScopedNames(t *testing.T) {
 	f := testFixture(t, func(cfg *Config) {
 		cfg.Services = map[string]Service{
-			"rest_only": {Actions: []ServiceAction{{Source: Source{"linux-151", "bash", "exec_command"}}}},
+			"rest_only": {Actions: []ServiceAction{{Source: Source{Channel: "linux-151", App: "bash", Action: "exec_command"}}}},
 		}
 	})
 	f.must("GET", "/mcp/rest_only", "", nil, 404)
 	ch := Channel{ExpectedHostID: "extra", CredentialEnv: "OIS_TEST_LINUX"}
 	f.must("PUT", "/api/v1/channels/extra", "secret-admin", ch, 201)
-	other := Service{Actions: []ServiceAction{{Name: "exec_command", Source: Source{"extra", "other-app", "run"}}}}
+	other := Service{Actions: []ServiceAction{{Name: "exec_command", Source: Source{Channel: "extra", App: "other-app", Action: "run"}}}}
 	f.must("PUT", "/api/v1/services/other", "secret-admin", other, 201)
 	f.must("DELETE", "/api/v1/channels/extra", "secret-admin", nil, 409)
 	f.must("PUT", "/api/v1/vmcps/other", "secret-admin", VMCP{}, 409)

@@ -38,7 +38,7 @@ type consumerGrant struct {
 
 func (g consumerGrant) permits(id string, access Access) bool {
 	old, ok := g.Services[id]
-	return ok && old == access && (access.CredentialEnv == "" || os.Getenv(access.CredentialEnv) != "")
+	return ok && old == access && (access.CredentialEnv == "" || access.CredentialEnv == pairedOnly || os.Getenv(access.CredentialEnv) != "")
 }
 
 type consumerPairing struct {
@@ -60,7 +60,11 @@ func (s *Server) registerConsumerRoutes() {
 		s.mu.RLock()
 		id := s.state.InstanceID
 		s.mu.RUnlock()
-		writeJSON(w, 200, map[string]any{"product": "loom-oi", "protocol": "loom-oi-connect.v1", "instance_id": id})
+		info := map[string]any{"product": "loom-oi", "protocol": "loom-oi-connect.v1", "instance_id": id}
+		if s.native != nil {
+			info["core"] = map[string]any{"realm": s.cfg.Core.Realm, "endpoint": s.cfg.Core.Endpoint, "protocol": "loom-v1"}
+		}
+		writeJSON(w, 200, info)
 	})
 	s.mux.HandleFunc("GET /api/v1/consumer/services", s.consumerServices)
 	s.mux.HandleFunc("POST /api/v1/consumer/pairings", s.startPairing)
@@ -68,6 +72,7 @@ func (s *Server) registerConsumerRoutes() {
 	s.mux.HandleFunc("GET /pair/{id}", s.pairingForm)
 	s.mux.HandleFunc("GET /pair/{id}/services", s.pairingScopes)
 	s.mux.HandleFunc("POST /pair/{id}/approve", s.approvePairing)
+	s.mux.HandleFunc("POST /pair/{id}/reject", s.rejectPairing)
 	s.mux.HandleFunc("GET /api/v1/consumer/grants", s.manageGrants)
 	s.mux.HandleFunc("DELETE /api/v1/consumer/grants/{grant}", s.manageGrants)
 }
@@ -138,9 +143,22 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			info["name"], info["description"], info["inputSchema"], info["source"] = m.Name, m.Description, schema, m.Source
+			if a, _ := s.catalogActionLocked(m.Source); a.Revision != "" {
+				info["action_revision"] = a.Revision
+			}
+			if s.native != nil && s.sdkPeerLocked(m.Source.Channel) == "" {
+				info["routing_key"] = "channel:" + m.Source.Channel
+			}
 			actions = append(actions, info)
 		}
 		row := map[string]any{"id": id, "actions": actions, "ready": ready}
+		if len(svc.Events) > 0 {
+			row["events"] = svc.Events
+		}
+		if pub, ok := s.state.Published[id]; ok {
+			pub.describe(row)
+			row["ready"] = ready && s.registeredLocked(pub.Channel) != nil && s.registeredLocked(pub.Channel).registered
+		}
 		if isProjectService {
 			pub.describe(row, s.state.WorkspaceHosts[id])
 		}
@@ -155,6 +173,9 @@ func (s *Server) consumerServices(w http.ResponseWriter, r *http.Request) {
 	}
 	id := s.state.InstanceID
 	reply := map[string]any{"instance_id": id, "services": services, "requires_pairing": requiresPairing}
+	if s.nativeBindingLocked(bearer) != nil && s.securePairing(r) {
+		reply["core_available"] = true
+	}
 	if workspacePairing {
 		reply["workspace_pairing"] = true
 	}
@@ -355,8 +376,8 @@ func (s *Server) approvalAuth(w http.ResponseWriter, r *http.Request) bool {
 	}
 	t := token(r)
 	ok := false
-	if s.cfg.Admin.TokenEnv != "" {
-		ok = matchesEnv(t, s.cfg.Admin.TokenEnv)
+	if s.cfg.Admin.configured() {
+		ok = s.adminAuthorized(t)
 	} else {
 		s.mu.Lock()
 		key, err := s.localPairingKey()
@@ -385,7 +406,7 @@ func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 429, "", protocol.Err("CAPACITY_EXCEEDED", "too many pending pairings"))
 		return
 	}
-	if s.cfg.Admin.TokenEnv == "" {
+	if !s.cfg.Admin.configured() {
 		if _, err := s.localPairingKey(); err != nil {
 			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot prepare local approval key"))
 			return
@@ -398,6 +419,11 @@ func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) {
 	code := base32.StdEncoding.EncodeToString(raw[:])
 	code = code[:4] + "-" + code[4:]
 	s.pairings[id] = &consumerPairing{deviceHash: secretDigest(device), userCode: code, expires: now.Add(pairingLifetime)}
+	if err := s.savePairingLocked(); err != nil {
+		delete(s.pairings, id)
+		writeError(w, 503, "", protocol.Err("UNAVAILABLE", "cannot reserve pairing"))
+		return
+	}
 	writeJSON(w, 201, map[string]any{"id": id, "user_code": code, "device_code": device, "verification_path": "/pair/" + id, "expires_in": int(pairingLifetime.Seconds())})
 }
 
@@ -510,12 +536,17 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bearer := protocol.ID(pairedPrefix)
+	if s.native != nil {
+		bearer = s.issuedToken(r.PathValue("id"), p.deviceHash)
+	}
 	next := cloneState(s.state)
 	if next.ConsumerGrants == nil {
 		next.ConsumerGrants = make(map[string]consumerGrant)
 	}
 	next.ConsumerGrants[secretDigest(bearer)] = grant
-	if err := writeState(s.cfg.Server.DataFile, next); err != nil {
+	p.issued = bearer
+	if err := s.saveLocked(next); err != nil {
+		p.issued = ""
 		writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot persist consumer authorization"))
 		return
 	}
@@ -523,7 +554,6 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request) {
 	if grant.Workspaces {
 		s.workspaceChangedLocked()
 	}
-	p.issued = bearer
 	writeJSON(w, 200, map[string]any{"grant_id": grant.ID})
 }
 
@@ -582,7 +612,7 @@ func (s *Server) manageGrants(w http.ResponseWriter, r *http.Request) {
 		}
 		next := cloneState(s.state)
 		delete(next.ConsumerGrants, digest)
-		if err := writeState(s.cfg.Server.DataFile, next); err != nil {
+		if err := s.saveLocked(next); err != nil {
 			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot revoke grant"))
 			return
 		}

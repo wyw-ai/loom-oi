@@ -50,7 +50,7 @@ func testFixture(t *testing.T, amend func(*Config)) *fixture {
 		for _, action := range []string{"exec_command", "write_stdin"} {
 			name := host + "_" + action
 			names = append(names, name)
-			cfg.Tools[name] = Tool{Description: host + " command", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"yield_time_ms": map[string]any{"type": "integer"}}}, Source: Source{ch, app, action}}
+			cfg.Tools[name] = Tool{Description: host + " command", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"yield_time_ms": map[string]any{"type": "integer"}}}, Source: Source{Channel: ch, App: app, Action: action}}
 		}
 	}
 	cfg.VMCPS["workbench"] = VMCP{Tools: names, Access: Access{CredentialEnv: "OIS_TEST_CONSUMER"}}
@@ -233,12 +233,12 @@ func TestManagementPersistenceAndReferenceRules(t *testing.T) {
 	if r := f.must("PUT", "/api/v1/tools/linux_exec_command", "secret-admin", target, 409); r.errorCode() != "BINDING_IMMUTABLE" {
 		t.Fatal(r.raw)
 	}
-	f.must("PUT", "/api/v1/tools/newtool", "secret-admin", Tool{InputSchema: map[string]any{}, Source: Source{"missing", "bash", "exec_command"}}, 400)
+	f.must("PUT", "/api/v1/tools/newtool", "secret-admin", Tool{InputSchema: map[string]any{}, Source: Source{Channel: "missing", App: "bash", Action: "exec_command"}}, 400)
 	f.must("PUT", "/api/v1/hosts/linux-151", "secret-admin", map[string]any{}, 404)
 	f.must("PUT", "/api/v1/actions/exec_command", "secret-admin", map[string]any{}, 404)
 	f.must("PUT", "/api/v1/channels/spare", "secret-admin", Channel{Description: "persist me", ExpectedHostID: "spare-host", CredentialEnv: "OIS_TEST_LINUX"}, 201)
 	f.must("PUT", "/api/v1/channels/spare", "secret-admin", Channel{Description: "updated", ExpectedHostID: "spare-host", CredentialEnv: "OIS_TEST_LINUX"}, 200)
-	f.must("PUT", "/api/v1/tools/sparetool", "secret-admin", Tool{InputSchema: map[string]any{}, Source: Source{"spare", "bash", "exec_command"}}, 201)
+	f.must("PUT", "/api/v1/tools/sparetool", "secret-admin", Tool{InputSchema: map[string]any{}, Source: Source{Channel: "spare", App: "bash", Action: "exec_command"}}, 201)
 	precise := f.s.Config().Tools["linux_exec_command"]
 	precise.InputSchema["properties"].(map[string]any)["opaque_integer"] = map[string]any{"type": "integer", "default": json.Number("9007199254740993")}
 	f.must("PUT", "/api/v1/tools/linux_exec_command", "secret-admin", precise, 200)

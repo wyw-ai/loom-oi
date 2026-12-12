@@ -116,6 +116,14 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if s.native != nil {
+			if err := s.changeMCP(r.Context(), r.Header.Get("MCP-Session-Id"), "delete", ""); err != nil {
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		s.mu.Lock()
 		delete(s.sessions, r.Header.Get("MCP-Session-Id"))
 		s.mu.Unlock()
@@ -164,14 +172,21 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id := protocol.ID("mcp_")
-		s.mu.Lock()
-		if len(s.sessions) >= 4096 {
+		if s.native != nil {
+			if err := s.openMCP(r.Context(), id, serviceID, identity); err != nil {
+				writeError(w, 503, "", protocol.Err("UNAVAILABLE", "MCP session unavailable"))
+				return
+			}
+		} else {
+			s.mu.Lock()
+			if len(s.sessions) >= 4096 {
+				s.mu.Unlock()
+				writeError(w, 503, "", protocol.Err("CAPACITY_EXCEEDED", "too many MCP sessions"))
+				return
+			}
+			s.sessions[id] = &mcpSession{service: serviceID, identity: identity, requests: make(map[string]context.CancelFunc)}
 			s.mu.Unlock()
-			writeError(w, 503, "", protocol.Err("CAPACITY_EXCEEDED", "too many MCP sessions"))
-			return
 		}
-		s.sessions[id] = &mcpSession{service: serviceID, identity: identity, requests: make(map[string]context.CancelFunc)}
-		s.mu.Unlock()
 		w.Header().Set("MCP-Session-Id", id)
 		rpcResult(w, req.ID, map[string]any{"protocolVersion": protocol.MCPVersion, "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}}, "serverInfo": map[string]any{"name": "loom-oi", "version": "beta"}})
 		return
@@ -187,6 +202,12 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	if !hasID {
 		switch req.Method {
 		case "notifications/initialized":
+			if s.native != nil {
+				if err := s.changeMCP(r.Context(), r.Header.Get("MCP-Session-Id"), "initialize", ""); err != nil {
+					w.WriteHeader(503)
+					return
+				}
+			}
 			sess.mu.Lock()
 			sess.initialized = true
 			sess.mu.Unlock()
@@ -196,6 +217,12 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			}
 			if json.Unmarshal(req.Params, &p) == nil {
 				if k, ok := requestKey(p.RequestID); ok {
+					if s.native != nil {
+						if err := s.changeMCP(r.Context(), r.Header.Get("MCP-Session-Id"), "cancel", k); err != nil {
+							w.WriteHeader(503)
+							return
+						}
+					}
 					sess.mu.Lock()
 					cancel := sess.requests[k]
 					sess.mu.Unlock()
@@ -291,8 +318,26 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		sess.requests[key] = cancel
 		sess.mu.Unlock()
 		defer func() { cancel(); sess.mu.Lock(); delete(sess.requests, key); sess.mu.Unlock() }()
-		id, result := s.invoke(ctx, serviceID, p.Name, arguments, token(r), r.TLS != nil, sess.identity, expected, nil, "")
-		if ctx.Err() == context.Canceled {
+		var finish func() (bool, error)
+		if s.native != nil {
+			var err error
+			ctx, finish, err = s.claimMCP(ctx, r.Header.Get("MCP-Session-Id"), key)
+			if err != nil {
+				rpcError(w, req.ID, -32600, "request unavailable or active")
+				return
+			}
+		}
+		id, result := s.invoke(ctx, serviceID, p.Name, arguments, token(r), r.TLS != nil, sess.identity, expected, nil, "", "")
+		cancelled := ctx.Err() == context.Canceled
+		if finish != nil {
+			revoked, err := finish()
+			if err != nil {
+				writeError(w, 503, id, protocol.Err("CALL_RESULT_UNKNOWN", "MCP completion could not be confirmed"))
+				return
+			}
+			cancelled = cancelled || revoked
+		}
+		if cancelled {
 			w.WriteHeader(204)
 			return
 		}
@@ -361,6 +406,9 @@ func (s *Server) mcpLookup(w http.ResponseWriter, r *http.Request, serviceID, id
 	s.mu.RLock()
 	sess := s.sessions[id]
 	s.mu.RUnlock()
+	if s.native != nil {
+		sess, _ = s.lookupMCP(r.Context(), id)
+	}
 	if sess == nil {
 		writeError(w, 404, "", protocol.Err("NOT_FOUND", "MCP session does not exist"))
 		return nil, false

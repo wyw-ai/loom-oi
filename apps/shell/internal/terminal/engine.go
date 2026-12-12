@@ -223,7 +223,7 @@ func (e *Engine) exec(c *call, input map[string]any, owner protocol.Context) (*s
 	if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(e.config.DefaultCwd, cwd)
 	}
-	if strings.HasPrefix(owner.AccessIdentity, "workspace:") {
+	if strings.HasPrefix(owner.AccessIdentity, "workspace:") || strings.HasPrefix(owner.AccessIdentity, "managed:") {
 		// The initial workdir belongs to the selected project. This guards
 		// directory selection; process permissions are still those of the Host.
 		base, baseErr := filepath.EvalSymlinks(e.config.DefaultCwd)

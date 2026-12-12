@@ -2,7 +2,37 @@
 
 Service 是本版 beta 的发布和访问单位。OIS 用同一份配置提供 REST 与可选 MCP 入口。可运行的 Host A 示例把三个 App 的六个 Action 发布到一个 workbench。[部署指南](../../guides/service-files.md) · [完整 OIS 接口](ois-api.md)
 
-现行[按 Host 组合的托管 Service](ra-workspaces.md#legacy)由 OIS 自动维护，普通管理接口不能修改其定义。[工作区目标](../goals/ra-workspaces.md)规定后续使用独立管理 Service，并为每个工作区发布一份聚合执行 Service。两种托管用途与普通 Service 互斥。[用途声明与调用边界](ra-workspaces.md)
+当前 OIS 包含[内置工作区发布及旧版按 Host 聚合](ra-workspaces.md#legacy)。目标支持应用声明成员后由 OIC 代申请，也支持管理实例动态申请托管发布。已有普通 Service、固定来源和旧客户端继续可用。
+
+<a id="managed-publication"></a>
+
+## 目标扩展 · 托管发布与 Metadata
+
+**待实现。** 普通 Service 由获权创造者维护。托管 Service 由获准的 App 实例申请并维护，静态声明可交由 OIC 代表该实例办理。OIS 共用同一份发布目录，记录管理主体、稳定发布标识、允许的成员来源、访问策略和绑定修订。托管权决定谁能改定义，和 Core 选取当前连接持有进程的 Ownership 分开。
+
+1. **声明。** App 可在清单中声明可选 `metadata`，实例登记和 Service 发布分别携带适用于自身的元数据。`metadata.capabilities` 是带版本的契约标识列表。提供方说明操作、参数、结果与语义，识别该版本的消费者核对实际暴露的成员。组合 Service 可以只暴露一部分成员，不能自动合并所有源包的能力声明。
+2. **申请。** OIC 按下述静态声明代申请，或转交管理实例提出的成员、对外名称和用途。OIC 核实发起实例、管理主体及可代管范围。OIS 按发布授权、固定来源、实例身份和有效登记验证申请。用户指定某个 Host 的后续新增范围时，授权绑定受信发布主体与允许的资源范围，不能靠自报标签纳入授权。
+3. **维护。** 只允许原管理主体按适用修订更新或撤回。重连重报同一版本不重复创建，重名或换主体时拒绝接管。普通管理接口不能修改托管对象。断线保留定义，撤销或失效的绑定停止派发，不能按同名或同目录自动替换。
+4. **消费。** OIS 只向获权用户返回允许公开的元数据与真实绑定。元数据不承载凭据，不替代来源、访问规则、就绪状态或管理权。OIC、OIS 核心无需内置能力名、业务字段或 Action 白名单。未知声明不妨碍使用其他获准的普通成员。必须识别某契约才能执行的操作，在声明冲突、版本未知或成员不符时暂停并说明原因。
+
+例如两个包都可声明 `loom.filesystem.v1`，实现可以不同。应用在项目 A 和 B 上启动的两个同版本实例不能互换。由 [Workspace 管理实例](ra-workspaces.md)申请管理和项目执行入口，RA 插件结合受信来源识别 `loom.workspace.manager.v1` 与 `loom.workspace.v1`。用途互斥属于这份应用契约。另见[安装与运行](packages.md)。
+
+<a id="service-declaration"></a>
+
+### 应用声明与自动发布 · 待实现
+
+普通包可在清单根部声明一份期望发布的 Service。下例是 [Browser 联验](packages.md#browser)新增的片段。
+
+```yaml
+service:
+  name: browser
+  actions: [create_session, open_tab]
+```
+
+- `name` 是申请的对外名称，`actions` 显式列出本实例的本地 Action 名。不得指定其他实例、调用身份、凭据或宿主管理权限。缺项、重名、未登记成员须报告，遗漏列表不代表开放全部。清单和消费端别名都不能充当受信的 Service ID 或实际来源。
+- OIC 先核定本机实例、成员和通道，获准后代表该实例向指定逻辑 OIS 申请。OIS 按申请与实际登记、发布许可的交集托管，按消费主体核验可见和可调范围。默认私有。只有预授权或有权者确认覆盖的主体和成员才可自动授予。安装计划可一次列明全部操作，缺项保留待办，不用匿名访问兜底。
+- 内置 `oic` 管理 App 的宿主声明可带 `auto_publish: true`，表示配对获准并完成登记后自动申请本机管理 Service。仅由受信宿主提供该选项，外部包不能自称内置或借开关取得权限。重连复用原托管记录。新增成员、换来源或超出原范围时重新核权，撤权立即阻断未获准的派发。
+- [Workspace](ra-workspaces.md) 等按项目组合多个实例的管理者仍可动态提出托管申请。[动态登记](app-events.md#dynamic-actions)不自动扩大发布范围。旧包可继续省略 `service`，由获权创造者通过现有管理接口或 [`loom-oi`](../goals/creator-workspace.md) 选择真实成员并维护普通 Service。
 
 ## 模型与执行
 
@@ -15,6 +45,10 @@ Service 是本版 beta 的发布和访问单位。OIS 用同一份配置提供 R
 
 发布者选定来源后，Agent 以成员的发布名发起调用。OIS 检查访问规则、成员归属及来源可用性，再把请求路由到对应 OIC。OIC 与 worker 沿用已有的调用、回执和取消链路。Agent 可以依次调用不同 App。现行版本只组合和发布 Action。
 
+### 目标扩展 · 运行时登记的成员
+
+应用可按[协商后的动态登记](app-events.md#dynamic-actions)提供新的 Action。以 [Code Mode](code-mode.md#publication) 为例，保存程序只产生实例内的修订，`publish_program` 请求登记可用来源。OIS 依据已有或新配置的 Service 发布关系及授权决定谁能调用。对外成员沿用原固定来源，绑定同时核对程序修订。允许使用该成员不包含管理程序或执行任意代码的权限。
+
 <a id="event-members"></a>
 
 ## 目标扩展 · Event 成员
@@ -26,7 +60,9 @@ Service 是本版 beta 的发布和访问单位。OIS 用同一份配置提供 R
 | Action | 通道、实际 App 实例、Action 名 | 发现发布名与入参契约。按消费权限调用，可作为订阅的执行目标。 |
 | Event | 通道、实际 App 实例、事件名 | 发现发布名与可见正文契约。按订阅范围取得事实，不生成可执行的 MCP Tool。 |
 
-OIS 维护成员种类和固定来源。相同包的不同实例、同机不同通道、同名但不同部署的成员不可互换。App 的本地声明只说明具备什么能力。OIC 登记真实实例，OIS 决定允许以哪个名称发布、谁可以订阅及可见字段。仅有 Action 调用权不自动获得 Event 读取权，反向也一样。原有只含 Action 的 Service 不用增加空事件列表。
+[标准接入协议](ois-access.md)让独立 OIC 和嵌入 OIC SDK 的服务使用同一来源模型。上表的通道关联获准宿主，应用实例可以在已有服务中直接登记。Action 来源继续使用 `channel / app / action`，不在成员上选择传输。通道管理在授权后依据目标登记交付。例见[消费工具并反向提供入口](ois-access.md#ra-entry)。
+
+OIS 维护成员种类和固定来源。相同包的不同实例、同机不同通道、同名但不同部署的成员不可互换。App 的本地声明只说明具备什么能力。宿主登记真实实例，OIS 决定允许以哪个名称发布、谁可以订阅及可见字段。仅有 Action 调用权不自动获得 Event 读取权，反向也一样。原有只含 Action 的 Service 不用增加空事件列表。
 
 [事件到 Action 的绑定](../architecture/host-events.md#action-binding)由 OIS 的订阅管理维护，引用两端已发布成员，可跨 Service。成员改绑、授权变化或映射失效时，旧订阅不能自动向新目标发送数据。发布关系不包含脚本、业务判断或收件人的网络地址。[App 端声明示例](app-events.md)
 

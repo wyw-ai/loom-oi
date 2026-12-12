@@ -1,0 +1,26 @@
+version: 1
+bundle: {code: workspace, name: Loom Workspace, version: "1.0.0"}
+inputs:
+  root: {type: directory, title: 工作区目录, required: true}
+  name: {type: string, title: 工作区名称, default: "${host.name}"}
+packages:
+  - path: ./apps/workspace/app.yaml
+  - path: ./apps/filesystem/app.yaml
+  - path: ./apps/shell/app.yaml
+  - path: ./apps/skills/app.yaml
+instances:
+  - id: workspace-manager
+    package: workspace
+    autostart: true
+    delegation:
+      packages: [filesystem, shell, skills]
+      directory_fields: {filesystem: root, shell: default_cwd, skills: workspace}
+      roots: ["${inputs.root}"]
+      publish: true
+    config:
+      environments: {projects: "${inputs.root}"}
+      available_apps: [filesystem, shell, skills]
+      default_workspace:
+        name: "${inputs.name}"
+        environment: projects
+        apps: [filesystem, shell, skills]

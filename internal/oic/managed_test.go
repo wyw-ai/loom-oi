@@ -102,7 +102,7 @@ func TestManagedLifecycleAndIsolation(t *testing.T) {
 	if len(apps) != 3 || a == b || apps[a].Package != "fixture" || apps[b].Package != "fixture" || len(apps[a].Actions) != 1 || apps[a].Workspace.RootID == apps[b].Workspace.RootID {
 		t.Fatal(apps)
 	}
-	if wire, _ := json.Marshal(apps); strings.Contains(string(wire), filepath.Base(filepath.Dir(dir))) {
+	if wire, _ := json.Marshal(apps); strings.Contains(string(wire), t.Name()) {
 		t.Fatal("registration disclosed execution path")
 	}
 	invoke := func(host *Host, id, root string) protocol.Frame {

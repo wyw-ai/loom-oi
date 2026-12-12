@@ -184,7 +184,7 @@ func TestManagedWorkspaceRegistrationRefreshAndExecution(t *testing.T) {
 	f.must("DELETE", "/api/v1/services/"+service, "secret-admin", nil, 409)
 	f.must("PUT", "/api/v1/services/"+service, "secret-admin", Service{Actions: []ServiceAction{}}, 409)
 	f.must("PUT", "/api/v1/vmcps/"+service, "secret-admin", VMCP{}, 409)
-	source := Source{"linux-151", "files-one", "read_file"}
+	source := Source{Channel: "linux-151", App: "files-one", Action: "read_file"}
 	request := map[string]any{"service": service, "action": complete.Members["read_file"], "arguments": map[string]any{}, "expected_source": source}
 	const exec = "/api/v1/exec"
 	f.must("POST", exec, "", request, 401)
@@ -194,7 +194,7 @@ func TestManagedWorkspaceRegistrationRefreshAndExecution(t *testing.T) {
 	request["workspace"] = other.workspaceSelection
 	f.must("POST", exec, token, request, 409)
 	request["workspace"] = complete.workspaceSelection
-	request["expected_source"] = Source{"linux-151", "files-two", "read_file"}
+	request["expected_source"] = Source{Channel: "linux-151", App: "files-two", Action: "read_file"}
 	f.must("POST", exec, token, request, 409)
 	request["expected_source"] = source
 	result := make(chan reply, 1)

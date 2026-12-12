@@ -2,9 +2,11 @@
 
 oi 让 Agent 调用不同机器上的受控能力，目前支持 HTTP API 与 MCP 接入。本版通过 MCP 验证完整使用流程，未来会加入更多消费方式。
 
-RA 的 HTTP 接入已支持按 Host 聚合。新目标由官方 `workspace` App 管理同一 Host 上的多个工作区，OIS 按工作区独立发布，支持跨项目同时选用。[目标与验收](spec/goals/ra-workspaces.md) · [接口与执行边界](spec/reference/ra-workspaces.md)
+设备管理与应用交付为已确认目标，待实现。先看[独立部署](spec/architecture/system.md#deployment)与 [Windows 从首次接入到 Browser 打开网页](spec/goals/packages.md#windows)，再查[内置 oic 与可选 Registry](spec/reference/packages.md)、[Bundle 清单](spec/reference/packages.md#bundle) 和 [CLI 现状及草案](spec/reference/cli.md)。目标由 `workspace` App 管理项目并申请[通用托管发布](spec/reference/service.md#managed-publication)，RA 插件按已授权目录识别入口。[工作区目标与验收](spec/goals/ra-workspaces.md) · [接口与执行边界](spec/reference/ra-workspaces.md)
 
-[OI 应用协作与 Core 接入目标](goal-shaping/current/host-events/design.md)已确认，待实现。可从[微信触发 Today Use 原有 Action](spec/goals/host-events.md#wechat-today-use)了解验收要求，或直接看[组件与数据流](spec/architecture/host-events.md)及[清单扩展](spec/reference/app-events.md)。
+[OI 应用协作与 Core 接入目标](goal-shaping/current/host-events/design.md)已确认，待实现。[统一接入协议与 OIC SDK](spec/reference/ois-access.md)说明独立 OIC 和 RA 如何登记、调用与提供能力。可从[微信触发 Today Use 原有 Action](spec/goals/host-events.md#wechat-today-use)了解验收要求，或直接看[组件与数据流](spec/architecture/host-events.md)及[清单扩展](spec/reference/app-events.md)。
+
+[Code Mode 目标设计](spec/reference/code-mode.md)说明怎样临时组合工具、管理代码版本，以及如何将程序发布为其他调用者可复用的 Action。[验收场景](spec/goals/host-events.md#code-mode-tests)
 
 按阅读目的选择入口：
 

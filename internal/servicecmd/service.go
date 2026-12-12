@@ -257,7 +257,7 @@ func readControl(dir, config string) (control, error) {
 }
 
 func mutates(path string) bool {
-	return path == "/load" || path == "/unload" || path == "/install" || path == "/uninstall" || path == "/stop"
+	return path == "/manage" || path == "/load" || path == "/unload" || path == "/install" || path == "/uninstall" || path == "/stop"
 }
 
 func request(c control, path string, body any) ([]byte, error) {
@@ -278,6 +278,9 @@ func request(c control, path string, body any) ([]byte, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	if path == "/manage" {
+		client.Timeout = 4 * time.Minute
+	}
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
@@ -383,6 +386,22 @@ func foreground(name, config, dir string, factory Factory) error {
 		switch r.URL.Path {
 		case "/status":
 			result = map[string]any{"running": true, "pid": c.PID, "service": name, "status": b.Status()}
+		case "/manage":
+			m, ok := b.(interface {
+				LocalManage(context.Context, string, map[string]any) (any, error)
+			})
+			if !ok || name != "oic" {
+				write(w, 404, map[string]string{"error": "unsupported local operation"})
+				return
+			}
+			var in managementRequest
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, protocol.MaxFrameBytes))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF {
+				write(w, 400, map[string]string{"error": "invalid management request"})
+				return
+			}
+			result, opErr = m.LocalManage(r.Context(), in.Action, in.Input)
 		case "/apps":
 			result, opErr = b.Apps()
 		case "/install", "/uninstall", "/packages":

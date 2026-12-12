@@ -1,0 +1,9 @@
+FROM debian:12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/oi
+COPY ois oic install.sh server.yaml.in host.yaml.in ./
+COPY workspace-bundle ./workspace-bundle
+RUN chmod 0755 oic ois install.sh workspace-bundle/apps/*/runtime/oiapp-* \
+    && chmod 0644 host.yaml.in server.yaml.in workspace-bundle/bundle.yaml workspace-bundle/apps/*/app.yaml \
+    && find workspace-bundle -type d -exec chmod 0755 {} +
+ENTRYPOINT ["/bin/sh", "/opt/oi/install.sh"]

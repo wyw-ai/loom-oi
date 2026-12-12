@@ -11,7 +11,7 @@ Push-Location $root
 try {
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
-    $env:GOWORK = 'off'
+    # OIS/OIC build with the selected Core workspace.
     foreach ($platform in @('windows', 'linux')) {
         $env:GOOS = $platform
         $out = Join-Path $OutputDirectory "$platform-amd64"
@@ -23,6 +23,7 @@ try {
         }
     }
     # The package command runs on the build host and selects the target worker.
+    $env:GOWORK = 'off'
     $env:GOOS = $null
     $env:GOARCH = $null
     Push-Location (Join-Path $root 'apps/shell')

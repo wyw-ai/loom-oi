@@ -1,8 +1,15 @@
 # loom-oi beta
 
-让 Agent 通过 oi 调用不同机器上的受控能力。当前支持 HTTP API 和 MCP 两种接入方式；本版本以 MCP 为入口验证完整使用流程，未来会加入更多消费方式。
+OIS 通过 Service 发布获准使用的能力。普通客户端可用 HTTP API 或 MCP 调用、通过 SSE 订阅获准事件。嵌入式 OIC SDK 可复用宿主的 Core，用 Redis Streams 收发命令、事件和回执。设备上的独立 OIC 仍沿 WS/WSS 与 OIS 通信。支持主动上报的 App 可以触发订阅方已经发布的 Action。
 
-beta 使用固定配置直接连接 OIS、OIC 与独立 App。
+源码构建时将 `loom-core` 与本仓库放在同一父目录。OIS 可以独立启动。新装 OIC 自带管理 App，对端获得对应管理 Action 的授权后才可操作设备。Registry 是可选安装的应用，设备也能用受信安装包接入。独立发行与接入脚本见 [standalone](scripts/standalone)，程序执行与发布见 [Code Mode](apps/code-mode/README.md)。
+
+```powershell
+python scripts/build-workspace.py --os windows --out build/standalone
+./build/standalone/install.ps1 -Workspace C:/work/loom
+```
+
+Linux 包可从输出目录执行 `./install.sh --workspace /absolute/path`，或执行 `docker compose up -d --build`。在独立 OIC 上可通过 `oic connect <url>` 连接已有 OIS。
 
 **beta 已完成部署验收。** 首版终端工具可按运行指南部署。[首版验收报告](docs/reports/beta/acceptance-report.md)与[访问模式验证](docs/reports/beta/access-verification.md)分别记录原配置和后续默认配置的结果。Filesystem 与 Browser 的 25 个 Action 和宿主图像支持已在开发分支接通。各平台实测结果见[开发验证](docs/reports/oiapp-expansion/verification.md)。
 
@@ -10,7 +17,7 @@ beta 使用固定配置直接连接 OIS、OIC 与独立 App。
 
 ## 工作区管理与自动发布
 
-在 OIC 中配置 `workspace_manager` 的环境根和可用包，按需设置首次启动的默认项目。OIC 内置的 [Workspace OIApp](apps/workspace/README.md) 管理项目定义，按项目启动独立的 App 实例。每台已启用的 Host 有一个管理 Service，每个工作区各有一个执行 Service。项目改名或重启沿用同一 ID，删除会保留项目文件。新项目和配置示例见[本机 OIC 配置](scripts/workspace/oic.yaml)。
+在独立 OIC 上安装 [Workspace Bundle](scripts/workspace/bundle.yaml)，设置项目根目录和名称。[Workspace OIApp](apps/workspace/README.md) 管理项目定义，按项目启动独立的 App 实例。旧配置仍可使用 `workspace_manager`。每台已启用的 Host 有一个管理 Service，每个工作区各有一个执行 Service。项目改名或重启沿用同一 ID，删除会保留项目文件。新项目和配置示例见[本机 OIC 配置](scripts/workspace/oic.yaml)。
 
 用 `python scripts/build-workspace.py --os linux --out build/workspace` 构建 OIS、OIC、官方 filesystem、shell 和 skills。Linux 包还包含本机 OIC 的容器入口和配置示例。Windows 使用 `--os windows` 和 PowerShell 7。
 

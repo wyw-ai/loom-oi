@@ -9,10 +9,15 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/wyw-ai/loom-core/storage"
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
 type connection struct {
+	tasks      sync.WaitGroup
+	activeMu   sync.Mutex
+	active     int
+	ownership  storage.Ownership
 	s          *Server
 	ws         *websocket.Conn
 	channel    string
@@ -69,8 +74,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	t := token(r)
 	s.mu.RLock()
 	allowed := false
-	for _, c := range s.state.Channels {
-		if matchesEnv(t, c.CredentialEnv) {
+	for id := range s.state.Channels {
+		if s.hostMatchesLocked(id, t) {
 			allowed = true
 			break
 		}
@@ -112,7 +117,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	config, exists := s.state.Channels[c.channel]
-	if s.closed || !exists || !matchesEnv(t, config.CredentialEnv) || config.ExpectedHostID != c.hostID {
+	if s.closed || !exists || s.sdkPeerLocked(c.channel) != "" || !s.hostMatchesLocked(c.channel, t) || config.ExpectedHostID != c.hostID {
 		s.mu.Unlock()
 		reject("FORBIDDEN", "channel and Host do not match the credential binding")
 		return
@@ -123,6 +128,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.live[c.channel] = c
+	s.connections.Add(1)
+	defer s.connections.Done()
 	if _, ok := s.snapshots[c.channel]; !ok {
 		s.snapshots[c.channel] = snapshot{Host: protocol.HostInfo{ID: c.hostID}, Apps: []protocol.AppInfo{}}
 	}
@@ -131,6 +138,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		c.close()
 		s.mu.Lock()
 		if s.live[c.channel] == c {
+			c.releaseOwnership()
 			delete(s.live, c.channel)
 			s.workspaceChangedLocked()
 		}
@@ -140,6 +148,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
+		c.tasks.Wait()
 	}()
 	bound := protocol.Frame{Type: "bound", Protocol: protocol.Version, HostID: c.hostID, ChannelID: c.channel}
 	if first.ResultFormats != nil {
@@ -148,7 +157,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	if err := c.send(bound); err != nil {
 		return
 	}
-	go c.heartbeat()
+	c.tasks.Add(1)
+	go func() { defer c.tasks.Done(); c.heartbeat() }()
 	for {
 		_ = ws.SetReadDeadline(time.Now().Add(duration(s.cfg.Server.HeartbeatTimeoutMS)))
 		frame, err := readFrame(ws)
@@ -166,7 +176,24 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 				reject("INVALID_REQUEST", err.Error())
 				return
 			}
-			if err := c.send(protocol.Frame{Type: "registered"}); err != nil {
+			s.mu.RLock()
+			var published []string
+			byApp := map[string]string{}
+			for id, p := range s.state.Published {
+				if p.Channel == c.channel {
+					published = append(published, id)
+					// Worker acknowledgements are keyed by the name the
+					// application declared on this Host.
+					byApp[p.localID(id)] = p.App
+				}
+			}
+			s.mu.RUnlock()
+			sort.Strings(published)
+			if err := c.send(protocol.Frame{Type: "registered", Published: published, PublishedApps: byApp}); err != nil {
+				return
+			}
+		case "request", "publish", "subscribe", "unsubscribe", "catalog", "request_status", "request_cancel", "subscriptions", "subscribe_action", "unsubscribe_action":
+			if !c.handleActive(frame) {
 				return
 			}
 		case "result", "error":
@@ -222,6 +249,12 @@ func (c *connection) register(frame protocol.Frame) error {
 		}
 		seen[app.App] = true
 		actions := make(map[string]bool)
+		for _, event := range app.Events {
+			if !validID(event.Name) || actions[event.Name] {
+				return protocol.Err("INVALID_REQUEST", "invalid or duplicate App event")
+			}
+			actions[event.Name] = true
+		}
 		for index, action := range app.Actions {
 			if !validID(action.Name) || actions[action.Name] || action.InputSchema == nil {
 				return protocol.Err("INVALID_REQUEST", "Action registration requires a unique name and local schema")
@@ -238,8 +271,21 @@ func (c *connection) register(frame protocol.Frame) error {
 	if c.s.live[c.channel] != c {
 		return protocol.Err("FORBIDDEN", "connection is no longer active")
 	}
+	if c.s.native != nil {
+		if err := c.s.refreshSharedLocked(c.s.native.ctx); err != nil {
+			return err
+		}
+	}
+	if !c.registered {
+		if err := c.acquireOwnership(); err != nil {
+			return err
+		}
+	}
 	if frame.Host == nil {
 		host = c.s.snapshots[c.channel].Host
+	}
+	if err := c.s.publishAppsLocked(c.channel, host, apps, c.ownership); err != nil {
+		return err
 	}
 	c.s.snapshots[c.channel] = snapshot{Host: host, Apps: apps}
 	c.registered = true
@@ -255,6 +301,10 @@ func (c *connection) heartbeat() {
 		case <-c.done:
 			return
 		case <-ticker.C:
+			if !c.renewOwnership() {
+				c.close()
+				return
+			}
 			if err := c.send(protocol.Frame{Type: "ping"}); err != nil {
 				c.close()
 				return

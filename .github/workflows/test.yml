@@ -1,5 +1,10 @@
 name: beta
 on: [push, pull_request]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: loom-oi
 env:
   GOWORK: 'off'
 jobs:
@@ -10,10 +15,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: loom-oi
+          persist-credentials: false
+      # Private Core repositories need a fine-grained token with read-only
+      # Contents access to loom-core. Never leave that token in Git config.
+      - uses: actions/checkout@v4
+        with:
+          repository: wyw-ai/loom-core
+          path: loom-core
+          token: ${{ secrets.LOOM_CORE_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.3'
           cache: true
+          cache-dependency-path: |
+            loom-oi/go.sum
+            loom-core/go.sum
       - run: go test -count=1 -timeout=180s ./...
       - run: go vet ./...
       - name: Verify independent creator packages with OIS and OIC
@@ -57,15 +76,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: loom-oi
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.app == 'shell'
+        with:
+          repository: wyw-ai/loom-core
+          path: loom-core
+          token: ${{ secrets.LOOM_CORE_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.3'
           cache: true
-          cache-dependency-path: apps/${{ matrix.app }}/go.sum
+          cache-dependency-path: loom-oi/apps/${{ matrix.app }}/go.sum
       - name: Copy standalone App source outside the repository
         shell: pwsh
         run: |
-          $source = Join-Path $env:GITHUB_WORKSPACE 'apps/${{ matrix.app }}'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'loom-oi/apps/${{ matrix.app }}'
           $isolated = Join-Path $env:RUNNER_TEMP 'loom-oi-app-${{ matrix.app }}'
           New-Item -ItemType Directory -Force $isolated | Out-Null
           Get-ChildItem -LiteralPath $source -Force |
@@ -103,12 +132,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: loom-oi
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wyw-ai/loom-core
+          path: loom-core
+          token: ${{ secrets.LOOM_CORE_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.3'
           cache-dependency-path: |
-            go.sum
-            apps/filesystem/go.sum
+            loom-oi/go.sum
+            loom-core/go.sum
+            loom-oi/apps/filesystem/go.sum
       - name: Build and test the standalone Filesystem package
         shell: pwsh
         run: |
@@ -142,14 +181,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: loom-oi
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wyw-ai/loom-core
+          path: loom-core
+          token: ${{ secrets.LOOM_CORE_READ_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.3'
+          cache-dependency-path: |
+            loom-oi/go.sum
+            loom-core/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: '24.13.0'
           cache: npm
-          cache-dependency-path: apps/browser/package-lock.json
+          cache-dependency-path: loom-oi/apps/browser/package-lock.json
       - name: Copy standalone Browser source
         shell: pwsh
         run: Copy-Item -LiteralPath apps/browser -Destination (Join-Path $env:RUNNER_TEMP browser) -Recurse

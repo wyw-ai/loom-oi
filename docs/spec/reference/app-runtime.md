@@ -8,7 +8,18 @@
 
 OIC 根据声明加载并调用 App。Shell 是可在主工程之外构建的独立 Go 模块，自行管理 Bash / PowerShell 进程和会话。
 
-下文的加载和恢复以现行 `app.code` 为单位。[工作区多实例目标](ra-workspaces.md)将分开包和实例的身份，由 OIC 为同一包的各个工作区实例独立配置和托管。旧单实例清单继续可用。
+下文说明按 `app.code` 加载和恢复的单实例路径。已有内置工作区另有托管实例。目标由独立 OIC 内置 [`oic` 管理 App](packages.md#oic-management)，与本机 CLI 共用宿主实现，无需专门的 stdio worker。普通应用可在获准范围使用受限实例接口，例如[工作区](ra-workspaces.md)管理自身项目成员。旧清单继续可用，不要求补装 Bundle、增加元数据或修改握手。
+
+### 可选的扩展信息（目标草案）
+
+```yaml
+metadata:
+  capabilities: [loom.filesystem.v1]
+```
+
+这是拟加入应用清单的可选片段。标识表示提供方愿意遵循的接口版本。清单、实例和实际发布的 Service 各自声明适用范围。识别契约的应用负责核实实际成员及语义，平台只传递获准的扩展信息。参见[托管发布与 Metadata](service.md#managed-publication)。
+
+**声明发布范围（待实现）。** 新版清单可另加根字段 [`service.name` 和 `service.actions`](service.md#service-declaration)，由 OIC 在实例就绪、实际登记和授权核验后代申请。普通包无需实现发布处理函数，也不能通过清单取得内置管理身份。旧版 v1 加载器会拒绝未知字段，保留旧包原样即可沿用创造者发布。
 
 ## 1. App 包与 YAML
 

@@ -1,0 +1,9 @@
+version: 1
+state_dir: .oic
+host: {id: local, name: local}
+channel: {id: local}
+ois:
+  url: "@ENDPOINT@"
+  credential_file: channel.key
+management:
+  actions: [get_host, list_apps, list_instances]

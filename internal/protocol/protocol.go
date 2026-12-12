@@ -22,10 +22,21 @@ type Error struct {
 func (e *Error) Error() string        { return e.Code + ": " + e.Message }
 func Err(code, message string) *Error { return &Error{Code: code, Message: message} }
 
+// ToolDescriptor is discoverable metadata for a delegated invocation. It is
+// never a credential or a replacement for checking the live parent grant.
+type ToolDescriptor struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	InputSchema map[string]any `json:"input_schema"`
+}
+
 type Context struct {
-	AccessIdentity string `json:"access_identity"`
-	VMCPID         string `json:"vmcp_id"`
-	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	Tools           *[]ToolDescriptor `json:"tools,omitempty"`
+	BindingRevision string            `json:"binding_revision,omitempty"`
+	ActionRevision  string            `json:"action_revision,omitempty"`
+	AccessIdentity  string            `json:"access_identity"`
+	VMCPID          string            `json:"vmcp_id"`
+	IdempotencyKey  string            `json:"idempotency_key,omitempty"`
 }
 
 type HostInfo struct {
@@ -36,6 +47,7 @@ type HostInfo struct {
 }
 
 type ActionInfo struct {
+	Revision     string         `json:"revision,omitempty" yaml:"revision,omitempty"`
 	Name         string         `json:"name"`
 	Description  string         `json:"description,omitempty"`
 	InputSchema  map[string]any `json:"input_schema"`
@@ -57,35 +69,84 @@ type WorkspaceRole struct {
 	LegacyProject string `json:"legacy_project,omitempty"`
 }
 
+type ServiceDeclaration struct {
+	Name        string   `json:"name" yaml:"name"`
+	Actions     []string `json:"actions" yaml:"actions"`
+	AutoPublish bool     `json:"auto_publish" yaml:"auto_publish"`
+}
+
 type AppInfo struct {
-	App       string         `json:"app"`
-	Package   string         `json:"package,omitempty"`
-	Ready     bool           `json:"ready"`
-	Actions   []ActionInfo   `json:"actions"`
-	Workspace *WorkspaceRole `json:"workspace,omitempty"`
+	Publications []Publication       `json:"publications,omitempty"`
+	Metadata     map[string]any      `json:"metadata,omitempty"`
+	Service      *ServiceDeclaration `json:"service,omitempty"`
+	Events       []EventInfo         `json:"events,omitempty"`
+	App          string              `json:"app"`
+	Package      string              `json:"package,omitempty"`
+	Ready        bool                `json:"ready"`
+	Actions      []ActionInfo        `json:"actions"`
+	Workspace    *WorkspaceRole      `json:"workspace,omitempty"`
+}
+
+type Source struct {
+	Channel string `json:"channel" yaml:"channel"`
+	App     string `json:"app" yaml:"app"`
+	Action  string `json:"action" yaml:"action"`
+}
+type Publication struct {
+	ID       string            `json:"id"`
+	Name     string            `json:"name"`
+	Revision string            `json:"revision"`
+	Metadata map[string]any    `json:"metadata,omitempty"`
+	Members  []PublishedMember `json:"members"`
+}
+type PublishedMember struct {
+	Name   string `json:"name"`
+	App    string `json:"app"`
+	Action string `json:"action"`
+}
+
+type EventInfo struct {
+	Name        string         `json:"name" yaml:"name"`
+	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
+	Schema      map[string]any `json:"schema,omitempty" yaml:"schema,omitempty"`
 }
 
 // Frame is an envelope, not a schema for application results. Application
 // payloads remain opaque to the two generic hosts.
 type Frame struct {
-	Type          string          `json:"type,omitempty"`
-	Protocol      int             `json:"protocol,omitempty"`
-	CallID        string          `json:"call_id,omitempty"`
-	HostID        string          `json:"host_id,omitempty"`
-	ChannelID     string          `json:"channel_id,omitempty"`
-	Host          *HostInfo       `json:"host,omitempty"`
-	Apps          []AppInfo       `json:"apps,omitempty"`
-	App           string          `json:"app,omitempty"`
-	Action        string          `json:"action,omitempty"`
-	Handler       string          `json:"handler,omitempty"`
-	Handlers      []string        `json:"handlers,omitempty"`
-	Input         map[string]any  `json:"input,omitempty"`
-	Config        map[string]any  `json:"config,omitempty"`
-	Context       Context         `json:"context,omitempty"`
-	Result        json.RawMessage `json:"result,omitempty"`
-	ResultFormat  string          `json:"result_format,omitempty"`
-	ResultFormats []string        `json:"result_formats,omitempty"`
-	Error         *Error          `json:"error,omitempty"`
+	Connection       string            `json:"connection,omitempty"`
+	WorkerID         string            `json:"worker_id,omitempty"`
+	SubscriptionID   string            `json:"subscription_id,omitempty"`
+	ExpectedRevision string            `json:"expected_revision,omitempty"`
+	PublishedApps    map[string]string `json:"published_apps,omitempty"`
+	Published        []string          `json:"published,omitempty"`
+	ChildID          string            `json:"child_id,omitempty"`
+	ParentCallID     string            `json:"parent_call_id,omitempty"`
+	Target           string            `json:"target,omitempty"`
+	Service          string            `json:"service,omitempty"`
+	Actions          []ActionInfo      `json:"actions,omitempty"`
+	ExpectedSource   *Source           `json:"expected_source,omitempty"`
+	Event            string            `json:"event,omitempty"`
+	EventID          string            `json:"event_id,omitempty"`
+	Payload          map[string]any    `json:"payload,omitempty"`
+	Type             string            `json:"type,omitempty"`
+	Protocol         int               `json:"protocol,omitempty"`
+	CallID           string            `json:"call_id,omitempty"`
+	HostID           string            `json:"host_id,omitempty"`
+	ChannelID        string            `json:"channel_id,omitempty"`
+	Host             *HostInfo         `json:"host,omitempty"`
+	Apps             []AppInfo         `json:"apps,omitempty"`
+	App              string            `json:"app,omitempty"`
+	Action           string            `json:"action,omitempty"`
+	Handler          string            `json:"handler,omitempty"`
+	Handlers         []string          `json:"handlers,omitempty"`
+	Input            map[string]any    `json:"input,omitempty"`
+	Config           map[string]any    `json:"config,omitempty"`
+	Context          Context           `json:"context,omitempty"`
+	Result           json.RawMessage   `json:"result,omitempty"`
+	ResultFormat     string            `json:"result_format,omitempty"`
+	ResultFormats    []string          `json:"result_formats,omitempty"`
+	Error            *Error            `json:"error,omitempty"`
 }
 
 func ID(prefix string) string {

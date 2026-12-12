@@ -26,11 +26,10 @@ type Config struct {
 	Channel struct {
 		ID string `yaml:"id" json:"id"`
 	} `yaml:"channel" json:"channel"`
-	OIS struct {
-		URL           string `yaml:"url" json:"url"`
-		CredentialEnv string `yaml:"credential_env" json:"credential_env,omitempty"`
-		CAFile        string `yaml:"ca_file" json:"ca_file,omitempty"`
-	} `yaml:"ois" json:"ois"`
+	OIS              ConnectionConfig                `yaml:"ois" json:"ois"`
+	Connections      map[string]ConnectionConfig     `yaml:"connections,omitempty" json:"connections,omitempty"`
+	Management       ManagementConfig                `yaml:"management,omitempty" json:"management,omitempty"`
+	LocalOnly        bool                            `yaml:"local_only,omitempty" json:"local_only,omitempty"`
 	StateDir         string                          `yaml:"state_dir" json:"state_dir"`
 	AppConfig        map[string]map[string]any       `yaml:"app_config" json:"app_config,omitempty"`
 	WorkspaceRoles   map[string]WorkspaceDeclaration `yaml:"workspace_roles" json:"workspace_roles,omitempty"`
@@ -40,11 +39,17 @@ type Config struct {
 type AppDefinition struct {
 	Version int `yaml:"version" json:"version"`
 	App     struct {
-		Code string `yaml:"code" json:"code"`
+		Code     string `yaml:"code" json:"code"`
+		Version  string `yaml:"version,omitempty" json:"version,omitempty"`
+		Platform string `yaml:"platform,omitempty" json:"platform,omitempty"`
+		Arch     string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	} `yaml:"app" json:"app"`
-	Runtime   map[string]any              `yaml:"runtime" json:"runtime,omitempty"`
-	Actions   map[string]ActionDefinition `yaml:"actions" json:"actions"`
-	Workspace *WorkspacePackage           `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	Service   *protocol.ServiceDeclaration `yaml:"service,omitempty" json:"service,omitempty"`
+	Metadata  map[string]any               `yaml:"metadata,omitempty" json:"metadata,omitempty"`
+	Runtime   map[string]any               `yaml:"runtime" json:"runtime,omitempty"`
+	Actions   map[string]ActionDefinition  `yaml:"actions" json:"actions"`
+	Events    map[string]EventDefinition   `yaml:"events,omitempty" json:"events,omitempty"`
+	Workspace *WorkspacePackage            `yaml:"workspace,omitempty" json:"workspace,omitempty"`
 }
 
 // WorkspacePackage opts an installed App into Host-managed instances.
@@ -54,6 +59,11 @@ type WorkspacePackage struct {
 	Role      string   `yaml:"role" json:"role,omitempty"`
 	Version   string   `yaml:"version" json:"version,omitempty"`
 	Actions   []string `yaml:"actions" json:"actions"`
+}
+
+type EventDefinition struct {
+	Description string         `yaml:"description,omitempty" json:"description,omitempty"`
+	Schema      map[string]any `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
 }
 
 type ActionDefinition struct {
@@ -90,16 +100,22 @@ func readConfig(path string) (Config, string, error) {
 	if err = yaml.Unmarshal(b, &c); err != nil {
 		return c, "", err
 	}
-	if c.Version != 1 || c.Host.ID == "" || c.Channel.ID == "" || c.OIS.URL == "" {
+	if c.Version != 1 || c.Host.ID == "" || (!c.LocalOnly && (c.Channel.ID == "" || c.OIS.URL == "")) {
 		return c, "", fmt.Errorf("version 1, host.id, channel.id and ois.url are required")
 	}
 	if err := validateWorkspaceRoles(c.WorkspaceRoles); err != nil {
 		return c, "", err
 	}
-	if _, _, err := connectionEndpoint(c.OIS.URL, c.OIS.CAFile); err != nil {
+	if _, _, err := connectionEndpoint(c.OIS.URL, c.OIS.CAFile); !c.LocalOnly && err != nil {
 		return c, "", err
 	}
 	base := filepath.Dir(abs)
+	if c.OIS.CredentialFile != "" {
+		if c.OIS.CredentialEnv != "" {
+			return c, "", fmt.Errorf("choose a credential file or environment reference, not both")
+		}
+		c.OIS.CredentialFile = resolvePath(base, c.OIS.CredentialFile)
+	}
 	if c.StateDir == "" {
 		c.StateDir = ".oic"
 	}
@@ -119,6 +135,9 @@ func readConfig(path string) (Config, string, error) {
 	}
 	if c.OIS.CAFile != "" {
 		c.OIS.CAFile = resolvePath(base, c.OIS.CAFile)
+	}
+	if err := c.validateProfiles(base); err != nil {
+		return c, "", err
 	}
 	return c, abs, nil
 }
@@ -149,8 +168,19 @@ func readApp(path string, localConfig map[string]map[string]any) (*appSpec, erro
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("App YAML must contain exactly one document")
 	}
-	if d.Version != 1 || strings.TrimSpace(d.App.Code) == "" || len(d.Actions) == 0 {
-		return nil, fmt.Errorf("version 1, app.code and at least one Action are required")
+	if strings.TrimSpace(d.App.Code) == "" || (d.Version != 1 && d.Version != 2) || d.Version == 1 && (len(d.Actions) == 0 || len(d.Events) > 0) {
+		return nil, fmt.Errorf("App requires app.code and either a v1 Action or a v2 worker")
+	}
+	for name, event := range d.Events {
+		if !projectID.MatchString(name) || (event.Schema != nil && validateSchema(event.Schema, true) != nil) {
+			return nil, fmt.Errorf("invalid event declaration %q", name)
+		}
+	}
+	if d.App.Code == "oic" {
+		return nil, fmt.Errorf("oic is reserved for the host management App")
+	}
+	if err := validatePublication(d.Service, d.Actions); err != nil {
+		return nil, err
 	}
 	s := &appSpec{definition: d, path: abs, dir: filepath.Dir(abs), runtimes: map[string]runtimeSpec{}, actionRuntime: map[string]string{}}
 	for name, a := range d.Actions {
@@ -198,6 +228,15 @@ func readApp(path string, localConfig map[string]map[string]any) (*appSpec, erro
 		rt.formats[format] = true
 		s.runtimes[key] = rt
 		s.actionRuntime[name] = key
+	}
+	if d.Version == 2 && (len(d.Actions) == 0 || d.Runtime["command"] != nil) {
+		if _, ok := s.runtimes["root"]; !ok {
+			command, err := commandArray(d.Runtime["command"])
+			if err != nil {
+				return nil, fmt.Errorf("v2 root runtime: %w", err)
+			}
+			s.runtimes["root"] = runtimeSpec{command: command, key: "root", formats: map[string]bool{protocol.FormatJSON: true}}
+		}
 	}
 	s.definition = d
 	// Identity is based on parsed definitions, location and local configuration,

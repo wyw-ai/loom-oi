@@ -1,0 +1,151 @@
+# OIApp 分发、Bundle 与包管理
+
+**目标契约，待实现。** 本页定义职责、安装效果与失败边界。Action 名、参数和 YAML 为接口草案，现行二进制支持范围见 [CLI](cli.md)。[架构与时序](../architecture/system.md#distribution) · [联验](../goals/packages.md)
+
+## 一套宿主管理能力，两个入口
+
+| 模块 | 职责 |
+| --- | --- |
+| 独立 OIC | 持有本机配置、安装记录、包内容、实例、启动意图和实际运行状态。统一执行来源解析、预览、校验、安装、初始化、升级、卸载与实例管理 |
+| 本机 CLI | 依本机权限调用宿主实现，可离线从完整本地包安装或修复。无需先连接 OIS 或发布管理 Service |
+| 内置 `oic` 管理 App | 将同一实现按管理 Action 登记给获准的 OIS，无须安装额外包或启动独立 worker。关停远程入口不影响本机管理 |
+| OIS | 按受信通道、真实来源和授权托管 Service，按成员核验访问并投递。不解析安装清单、不下载或执行安装包 |
+| 可选 Registry OIApp | 由普通 OIC 托管，经 Service 发布官方或私有源的包与 Bundle 索引，记录发布者、版本、平台和产物引用 |
+| [File Store](oiapps/file-store.md) | 可供发布者保存产物，向 Registry 提供可核对的引用、长度和摘要 |
+
+**远程入口。** [设备配对](cli.md#target)时展示该机申请开放的管理成员、调用主体及限制。已有预授权覆盖或有权者确认后，OIC 以宿主内置身份登记并自动申请该机私有管理 Service。OIS 仅发布并授权核准的范围。只批准设备上线时不开放远程管理，可事后补授。其他应用不能凭同名清单取得内置身份。嵌入 [OIC SDK](ois-access.md) 不会自动暴露所在机器的管理能力。
+
+**首次安装。** [手动脚本和自动 Compose](../architecture/system.md#deployment)都能在没有 Registry、远程管理入口或 Agent 时调用本机管理能力。启动脚本属于发行部署工具，包和 Bundle 不执行安装脚本。重启复用已确认的安装和初始化记录。
+
+<a id="distribution"></a>
+
+## 包从哪里来
+
+1. **本地路径。** 提供 `app.yaml` 与完整运行文件，或包含 `bundle.yaml` 和所引用子包的交付目录。安装记录要能定位持久可用的包内容。开发时直接从源码加载仍用 `oic load`。
+2. **发布地址。** 可从受信的 HTTP(S) 地址取清单和产物，或在本地检出 Git 仓库后按路径安装。Git 分支名、重定向后的地址和同名文件都不能代替确认过的内容版本。
+3. **可选 Registry。** 初始可无任何源，后续再按需添加。按源、类型、名称和版本解析，配置默认源后可用短名。App 和 Bundle 重名、同名源或版本不唯一时，返回带来源和类型的候选，要求明确选择。保留官方源和私有源各自的身份与访问配置，不因一个源失败转向另一个同名包。
+
+通过 Registry 分发时，发布者先把平台产物交给 File Store，核对回执后，向 Registry 提交清单与产物引用。Registry 校验发布范围、版本、平台和引用，Bundle 发布时固定可复现的清单及其子包来源。同一发布者、源、类型、名称、版本和平台下，重交相同内容返回原记录，不能用不同字节覆盖已发布版本。废弃标志供选择和升级时提示，不改变已安装实例。
+
+跨环境推荐将发行源作为独立的只读连接。目标 Host 按已核验的源 OIS 身份、Registry Service 和凭据引用通过 HTTPS 查包，无需把本机管理入口注册到源 OIS、让业务 OIS 共享 Redis 或给消费者安装权。隔离网可选本地镜像或离线交付。源不可用只影响依赖它的查询和下载，不中断已装实例。
+
+安装时由**目标 Host** 取得匹配的产物并核实长度和摘要。复用现行 File Store 时，上传和取件须满足同一存储域、Service 与消费身份的访问约束。仅有 `file_ref` 不足以跨身份下载。面向其他身份分发时，由发布方提供受控读取入口或限定产物和期限的下载凭证。缺少合法取件路径时，预览标明阻塞，不能把发布者凭据转交给 Agent。包体不进入模型消息或 Core 事件正文。
+
+<a id="bundle"></a>
+
+## Bundle 只描述如何安装和初始化
+
+一个 App 可独立安装，出现在多份 Bundle 中。Bundle 没有 worker、Action、Event 或运行时身份，不向 OIS 注册。安装与升级由目标 OIC 读取清单。
+
+| 谁使用 | 从哪里取，在哪里保存 |
+| --- | --- |
+| 组合的作者 | 把 `bundle.yaml` 与版本一起保存在源码仓库或发行目录。可以随包离线交付，也可以把该版本发布到 Registry |
+| 本机用户、部署工具或获准的 Agent | 从目标 Host 的本地交付目录、指定地址或应用源取得清单。Agent 指定的本地路径归目标 Host 解释 |
+| 目标 Host | 在项目目录之外持久保存来源、清单版本和摘要、已解析的包版本、初始化实例标识及操作结果。正式安装后持有可用的包内容，不要求原始交付目录一直存在 |
+| 运行中的应用 | 持久保存项目定义及后续变更。运行时不从 Bundle 回读业务状态 |
+
+示例交付目录包含 `bundle.yaml` 和 `apps/{workspace,filesystem,shell,skills}/` 下各自的清单与运行文件。发布版按目标平台提供所需产物。以下为官方工作区组合的示意格式。
+
+```yaml
+version: 1
+bundle:
+  code: workspace
+  name: Loom Workspace
+  version: "1.0.0"
+inputs:
+  root:
+    type: directory
+    title: 工作区目录
+    required: true
+  name:
+    type: string
+    title: 工作区名称
+    default: "${host.name}"
+packages:
+  - path: ./apps/workspace/app.yaml
+  - path: ./apps/filesystem/app.yaml
+  - path: ./apps/shell/app.yaml
+  - path: ./apps/skills/app.yaml
+instances:
+  - id: workspace-manager
+    package: workspace
+    autostart: true
+    config:
+      environments:
+        projects: "${inputs.root}"
+      available_apps: [filesystem, shell, skills]
+      default_workspace:
+        name: "${inputs.name}"
+        environment: projects
+        apps: [filesystem, shell, skills]
+```
+
+```powershell
+oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-windows
+```
+
+- 安装器读取通用字段，按清单位置解析包路径，收集并校验输入，展示实例、配置及申请范围。变量仅引用声明输入和获准的宿主信息。禁止执行自定义安装脚本。交互时只追问缺失的必要参数和确认事项。非交互模式缺参数或缺权限就返回可处理的错误。
+- 上例准备四个包，只直接初始化一个 `workspace-manager`。`config` 的业务字段原样交付给 `workspace`。工作区管理 App 根据首次配置保存默认项目，向 OIC 申请三个实例，选择获准成员并申请[托管发布](service.md#managed-publication)。官方组合之外也能单独安装 `workspace`，在没有项目时提供管理入口。
+- 第二个项目通过管理 Service 的 `create_workspace` 创建。即使删除原始交付目录或停用远程包管理入口，已正式安装的包仍能运行。停用或删除项目也不会因重启、重装或升级自动复活。详见[项目与实例](ra-workspaces.md)。
+
+<a id="actions"></a>
+
+## Registry OIApp 的 Action
+
+下表中 `?` 表示可省略。源和发布者身份由授权上下文核实。列表支持按需分页，搜索只返回摘要。
+
+| Action | 参数 | 结果和作用 |
+| --- | --- | --- |
+| `search_packages` | `keyword, platform?, arch?, capability?` | 搜索包，列出来源、名称、版本和兼容范围。能力声明仅用于发现 |
+| `get_package` | `name, version?` | 查看发布者、清单、输入、能力和所需权限 |
+| `list_versions` | `name` | 列出版本、平台与废弃状态 |
+| `resolve_package` | `name, version?, platform, arch` | 确定具体版本、产物引用、大小、摘要和可用取件方式 |
+| `publish_package` | `manifest, artifact_ref` | 登记核验过的版本和平台产物，返回可追溯的发布记录 |
+| `deprecate_package` | `name, version` | 标记指定版本废弃，保留历史身份 |
+| `search_bundles` | `keyword` | 搜索可用安装组合 |
+| `get_bundle` | `name, version?` | 获取清单、输入、包列表和初始化声明 |
+| `publish_bundle` | `manifest` | 发布一版可解析的组合清单 |
+
+<a id="oic-management"></a>
+
+## 内置 `oic` 管理 App 的 Action
+
+管理 Service 固定目标 Host。实际开放的 Action 取已登记成员、目标机策略、发布和调用授权的交集。不同 OIS 的配对分别核准，同一台机器的安装记录只有一份。输入不能切换 Host、代填审批人或提取凭据。配置、来源、安装和实例管理可分别授权。
+
+| Action | 参数 | 结果和作用 |
+| --- | --- | --- |
+| `get_host` | 无 | 核对目标 Host、平台、架构和管理能力 |
+| `get_config` | `section?` | 读取可见的脱敏配置与修订 |
+| `update_config` | `patch, expected_revision` | 仅按可写字段和修订更新，说明是否需重启。不能借此放宽授权、改信任源或绕过实例归属 |
+| `list_apps` | 无 | 列出已安装的包、版本和状态，区别于运行中的实例 |
+| `inspect_app` | `name` | 查看安装来源、契约、配置要求、共享引用与故障 |
+| `plan_install` | `source, version?, inputs?, instance?, service?` | 解析单包或 Bundle，预览变更、必要输入和权限差额，返回可核对的计划，未提交不启动实例 |
+| `install_app` | `plan_id` | 复核原计划，在获准范围内安装、初始化并申请发布，返回分项状态和稳定引用 |
+| `upgrade_app` | `name, version?` | 列明受影响的实例并按核准版本升级 |
+| `uninstall_app` | `name` | 核对共享引用，仅卸载不再使用的内容 |
+| `list_instances` | `package?` | 查看获准实例、管理主体、修订、就绪和登记状态 |
+| `create_instance` | `package, name, config` | 从已安装包创建独立实例，返回稳定身份 |
+| `update_instance` | `instance_id, patch, expected_revision` | 校验归属及配置修订，报告变更和重启要求 |
+| `start_instance` | `instance_id` | 启动已有实例，核对实际就绪、登记和发布状态 |
+| `stop_instance` | `instance_id` | 停止实例，保留定义并报告登记失效 |
+| `remove_instance` | `instance_id` | 核对引用、释放实例并撤回登记，保留业务文件 |
+| `list_registries` | 无 | 列出可见源、默认项和可用状态，空列表有效 |
+| `add_registry` | `name, endpoint, credential_ref?` | 按源管理授权核实并配置源，凭据由宿主解析 |
+| `remove_registry` | `name` | 解除源配置，保留已安装包及历史来源 |
+| `search_packages` | `keyword, registry?` | 在已配置的源搜索 App 与 Bundle。未配源时提示可选来源，本地或可信 URL 安装无须此步 |
+
+## 谁确认，怎样重试
+
+- **预览和提交。** 计划绑定目标 Host、可信来源、解析后的版本与摘要、输入、实例和授权范围。CLI 和远程入口都核对原计划。已有授权覆盖全部变更时可以直接提交，发生变化时返回差异，不能拿旧的确认执行新内容。请求关联和批准凭据由受信上下文携带。
+- **安装和发布。** 只要求安装包时不自动启动。要求装好即用时，把创建或复用实例、启动、[私有托管发布](service.md#managed-publication)和指定主体可调用的成员纳入同一计划。`install_app(plan_id)` 按批准计划在宿主内按需执行 `create_instance`、`start_instance` 并代申请发布，调用方不必重复发起这些步骤。授权足够就自动办理，否则有权者可一次确认列出的差额。各方仍按实际身份和范围逐项核验，不能借安装权读取任意路径、改信任源、接管其他管理者的实例或给自己授权。
+- **状态核对。** 安装、启动、登记、发布和调用授权分别记录结果。发布或授权待批时返回已完成项、待办和原因。补齐后从原记录继续，不重复安装或启动。实际登记、来源或所需范围偏离计划时暂停对应步骤，返回差异。
+- **恢复和升级。** 按逻辑请求核对原进度，记录已确认的包与初始化实例。相同内容重复提交复用已完成项。同键异参拒绝，执行结果未知先查原记录。新版本先验证，再替换可用内容。升级不覆盖用户改过的业务配置。部分失败只清理本次新建且确认未被使用的内容。
+- **移除。** 先说明仍在引用的实例和其他 Bundle。共享包保留，不能连带移除项目数据、用户创建的实例或其他发布者的 Service。停用某个源不等同于停止从该源安装的应用。
+
+<a id="browser"></a>
+
+## 联验 · Agent 在 Windows 安装 Browser
+
+1. `canfuu-windows` 初始没有外部应用、工作区或 Registry。RA 已有获准的 Code Mode 执行器和该机的内置 `oic` 管理 Service。RA 在已选工具中用 `search_tools` 查找管理成员，经获准的 `code_exec` 调用 `get_host`、`list_apps`、`list_instances`，核对平台、安装和实例状态。直接用受信 HTTPS 来源和已确认的产物摘要调用 `plan_install`。验收使用带 Chromium 的 Windows [Browser 发行包](oiapps/browser.md)，在[现有清单](../../../apps/browser/app.yaml)基础上增加[可选 Service 声明](service.md#service-declaration)。目标机为 `app_config.browser.state_dir` 提供获准、已创建且服务账户可读写的专用绝对目录。
+2. 计划包括安装、启动一个 Browser 实例、申请私有 Service 和仅向指定调用身份开放 `create_session`、`open_tab`。RA 在同次确认中列出当前 Agent 和 Session 的接入范围与别名 `browser`。预授权覆盖或有权者一次合并确认后执行 `install_app(plan_id)`。OIC 核实就绪并代申请，OIS 核准发布与访问，RA 更新该 Agent 的获准范围并只选入发起 Session，保留默认选择及其他 Session。无需手建 Service，不放开其他 Browser 成员。
+3. RA 调用内置 `refresh_tools()` 后，在同一 Run 的下一次 ModelCall 用 `search_tools` 查到 `browser_create_session`、`browser_open_tab`。经 Code Mode 调用前者取得临时浏览器的 `session_id`，交给后者并传 `url=https://github.com/`。核对实际目标 Host、实例、标签、最终 URL 和导航结果。浏览器会话与 RA Session 各自独立。未授权、刷新失败或结果未知均不能报告已打开。[Windows 联验](../goals/packages.md#windows)

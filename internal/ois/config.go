@@ -40,31 +40,41 @@ type HTTPSConfig struct {
 }
 
 type AdminConfig struct {
-	TokenEnv string `yaml:"token_env" json:"token_env"`
+	TokenEnv  string `yaml:"token_env" json:"token_env"`
+	TokenFile string `yaml:"token_file,omitempty" json:"token_file,omitempty"`
 }
 
 type Config struct {
-	Version    int                `yaml:"version" json:"version"`
-	StateDir   string             `yaml:"state_dir" json:"state_dir"`
-	Server     ServerConfig       `yaml:"server" json:"server"`
-	Admin      AdminConfig        `yaml:"admin" json:"admin"`
-	Channels   map[string]Channel `yaml:"channels" json:"channels"`
-	Tools      map[string]Tool    `yaml:"tools" json:"tools"`
-	VMCPS      map[string]VMCP    `yaml:"vmcps" json:"vmcps"`
-	Services   map[string]Service `yaml:"services,omitempty" json:"services,omitempty"`
-	Workspaces WorkspaceConfig    `yaml:"workspaces,omitempty" json:"workspaces,omitempty"`
+	Subscriptions map[string]ActionSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
+	Core          *CoreConfig                   `yaml:"core,omitempty" json:"core,omitempty"`
+	Version       int                           `yaml:"version" json:"version"`
+	StateDir      string                        `yaml:"state_dir" json:"state_dir"`
+	Server        ServerConfig                  `yaml:"server" json:"server"`
+	Admin         AdminConfig                   `yaml:"admin" json:"admin"`
+	Channels      map[string]Channel            `yaml:"channels" json:"channels"`
+	Tools         map[string]Tool               `yaml:"tools" json:"tools"`
+	VMCPS         map[string]VMCP               `yaml:"vmcps" json:"vmcps"`
+	Services      map[string]Service            `yaml:"services,omitempty" json:"services,omitempty"`
+	Workspaces    WorkspaceConfig               `yaml:"workspaces,omitempty" json:"workspaces,omitempty"`
 }
 
 type Channel struct {
-	Description    string `yaml:"description" json:"description"`
-	ExpectedHostID string `yaml:"expected_host_id" json:"expected_host_id"`
-	CredentialEnv  string `yaml:"credential_env" json:"credential_env"`
+	ManagedApps             []string               `json:"managed_apps,omitempty" yaml:"managed_apps,omitempty"`
+	DelegateActions         []string               `yaml:"delegate_actions,omitempty" json:"delegate_actions,omitempty"`
+	AppConsumers            map[string]AppConsumer `yaml:"app_consumers,omitempty" json:"app_consumers,omitempty"`
+	ManagementActions       []string               `yaml:"management_actions,omitempty" json:"management_actions,omitempty"`
+	PublishServices         []string               `yaml:"publish_services,omitempty" json:"publish_services,omitempty"`
+	ManagementCredentialEnv string                 `yaml:"management_credential_env,omitempty" json:"management_credential_env,omitempty"`
+	PublishCredentialEnv    string                 `yaml:"publish_credential_env,omitempty" json:"publish_credential_env,omitempty"`
+	Description             string                 `yaml:"description" json:"description"`
+	ExpectedHostID          string                 `yaml:"expected_host_id" json:"expected_host_id"`
+	CredentialEnv           string                 `yaml:"credential_env" json:"credential_env"`
 }
 
-type Source struct {
-	Channel string `yaml:"channel" json:"channel"`
-	App     string `yaml:"app" json:"app"`
-	Action  string `yaml:"action" json:"action"`
+type Source = protocol.Source
+type AppConsumer struct {
+	CredentialEnv string   `yaml:"credential_env" json:"credential_env"`
+	Services      []string `yaml:"services" json:"services"`
 }
 
 type Tool struct {
@@ -84,6 +94,13 @@ type VMCP struct {
 }
 
 type persisted struct {
+	HostPairings          map[string]*hostPairing           `json:"pending_devices,omitempty"`
+	ConsumerPairings      map[string]sharedConsumerPairing  `json:"pending_consumers,omitempty"`
+	AppSubscriptions      map[string]appSubscription        `json:"app_subscriptions,omitempty"`
+	Subscriptions         map[string]ActionSubscription     `json:"subscriptions,omitempty"`
+	Registrations         map[string]registration           `json:"registrations,omitempty"`
+	HostTokens            map[string]string                 `json:"host_token_hashes,omitempty"`
+	Published             map[string]hostPublication        `json:"host_publications,omitempty"`
 	Version               int                               `json:"version"`
 	InstanceID            string                            `json:"instance_id"`
 	ConsumerGrants        map[string]consumerGrant          `json:"consumer_grants,omitempty"`
@@ -191,7 +208,7 @@ func loadConfig(path string) (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	paths := []*string{&cfg.Server.DataFile, &cfg.Server.TLSCert, &cfg.Server.TLSKey}
+	paths := []*string{&cfg.Server.DataFile, &cfg.Server.TLSCert, &cfg.Server.TLSKey, &cfg.Admin.TokenFile}
 	if cfg.Server.HTTPS != nil {
 		paths = append(paths, &cfg.Server.HTTPS.CertFile, &cfg.Server.HTTPS.KeyFile)
 	}
@@ -200,7 +217,27 @@ func loadConfig(path string) (Config, error) {
 			*field = filepath.Join(base, *field)
 		}
 	}
+	if cfg.Admin.TokenFile != "" {
+		if cfg.Admin.TokenEnv != "" || cfg.Admin.token() == "" {
+			return cfg, fmt.Errorf("admin.token_file must be readable and exclusive with token_env")
+		}
+	}
 	return cfg, nil
+}
+
+// ReadConfig reads deployment metadata without creating state or starting workers.
+func ReadConfig(path string) (Config, error) { return loadConfig(path) }
+
+func (cfg AdminConfig) configured() bool { return cfg.TokenFile != "" || cfg.TokenEnv != "" }
+func (cfg AdminConfig) token() string {
+	if cfg.TokenFile != "" {
+		value, err := os.ReadFile(cfg.TokenFile)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(value))
+	}
+	return os.Getenv(cfg.TokenEnv)
 }
 
 func configurePublicURL(value *string, scheme, listen string) error {
@@ -269,6 +306,11 @@ func validateState(st persisted, server ServerConfig) error {
 			return err
 		}
 	}
+	for id, sub := range st.Subscriptions {
+		if !validID(id) || !sub.valid() {
+			return fmt.Errorf("invalid event subscription %q", id)
+		}
+	}
 	for id, host := range st.WorkspaceHosts {
 		svc, exists := st.Services[id]
 		if _, legacy := st.VMCPS[id]; !exists || legacy || !validID(host) || svc.Publish.MCP || svc.Access.CredentialEnv == "" {
@@ -299,6 +341,18 @@ func validateState(st persisted, server ServerConfig) error {
 }
 
 func normalizeState(st *persisted) {
+	if st.AppSubscriptions == nil {
+		st.AppSubscriptions = map[string]appSubscription{}
+	}
+	if st.Subscriptions == nil {
+		st.Subscriptions = map[string]ActionSubscription{}
+	}
+	if st.HostTokens == nil {
+		st.HostTokens = map[string]string{}
+	}
+	if st.Published == nil {
+		st.Published = map[string]hostPublication{}
+	}
 	if st.Channels == nil {
 		st.Channels = make(map[string]Channel)
 	}
@@ -322,7 +376,7 @@ func loadState(cfg Config) (persisted, error) {
 			return st, fmt.Errorf("read persistent OIS state: %w", err)
 		}
 	} else if bootstrap {
-		st = persisted{Version: 1, Channels: cfg.Channels, Tools: cfg.Tools, VMCPS: cfg.VMCPS, Services: cfg.Services}
+		st = persisted{Version: 1, Channels: cfg.Channels, Tools: cfg.Tools, VMCPS: cfg.VMCPS, Services: cfg.Services, Subscriptions: cfg.Subscriptions}
 	} else {
 		return st, err
 	}

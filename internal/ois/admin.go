@@ -1,23 +1,43 @@
 package ois
 
 import (
+	"crypto/subtle"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
+func (s *Server) adminAuthorized(t string) bool {
+	if !s.cfg.Admin.configured() {
+		return true
+	}
+	return t != "" && subtle.ConstantTimeCompare([]byte(s.cfg.Admin.token()), []byte(t)) == 1
+}
 func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
-	if !matchesEnv(token(r), s.cfg.Admin.TokenEnv) {
+	if !s.adminAuthorized(token(r)) {
 		writeError(w, 401, "", protocol.Err("UNAUTHENTICATED", "management credentials are required"))
 		return
 	}
 	p := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/"), "/")
 	if r.Method == http.MethodGet {
+		if p[0] == "requests" || p[0] == "events" && len(p) > 1 {
+			if s.approvalAuth(w, r) {
+				s.trace(w, r, p)
+			}
+			return
+		}
+		if p[0] == "instances" || p[0] == "pairings" {
+			if s.approvalAuth(w, r) {
+				s.deploymentView(w, r, p)
+			}
+			return
+		}
 		s.adminGet(w, r, p)
 		return
 	}
-	if len(p) != 2 || !validID(p[1]) || (p[0] != "channels" && p[0] != "tools" && p[0] != "vmcps" && p[0] != "services") {
+	if len(p) != 2 || !validID(p[1]) || (p[0] != "channels" && p[0] != "tools" && p[0] != "vmcps" && p[0] != "services" && p[0] != "subscriptions") {
 		writeError(w, 404, "", protocol.Err("NOT_FOUND", "management resource does not exist"))
 		return
 	}
@@ -29,9 +49,12 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	var tool Tool
 	var vm VMCP
 	var svc Service
+	var subscription ActionSubscription
 	if r.Method == http.MethodPut {
 		var dst any
 		switch p[0] {
+		case "subscriptions":
+			dst = &subscription
 		case "channels":
 			dst = &ch
 		case "tools":
@@ -53,13 +76,53 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	fail := func(code, msg string) { e := protocol.Err(code, msg); writeError(w, errorStatus(e), "", e) }
 	var response any
+	if (p[0] == "services" || p[0] == "vmcps") && next.Published[id].Channel != "" {
+		fail("RESOURCE_IN_USE", "managed service belongs to a registered application")
+		return
+	}
 	if (p[0] == "services" || p[0] == "vmcps") && next.WorkspaceHosts[id] != "" {
 		fail("RESOURCE_IN_USE", "workspace services are managed by Host registration")
 		return
 	}
 	switch p[0] {
+	case "subscriptions":
+		_, exists := next.Subscriptions[id]
+		if r.Method == http.MethodDelete {
+			if !exists {
+				fail("NOT_FOUND", "subscription not found")
+				return
+			}
+			delete(next.Subscriptions, id)
+		} else {
+			if s.native == nil || !subscription.valid() || subscription.Origin != nil {
+				fail("INVALID_REQUEST", "invalid subscription or Core is disabled")
+				return
+			}
+			if _, _, _, ok := s.bindEventLocked(subscription); !ok {
+				fail("FORBIDDEN", "source or target is unavailable to this identity")
+				return
+			}
+			next.Subscriptions[id] = subscription
+			if !exists {
+				status = 201
+			}
+			response = subscription
+		}
 	case "channels":
 		old, exists := next.Channels[id]
+		if exists && s.registeredLocked(id) != nil && !reflect.DeepEqual(old, ch) && r.Method == http.MethodPut && (len(ch.ManagementActions) > 0 || len(old.ManagementActions) > 0 || len(old.PublishServices) > 0 || len(ch.PublishServices) > 0 || len(ch.ManagedApps) > 0 || len(old.ManagedApps) > 0) {
+			fail("CHANNEL_CONNECTED", "stop the connected OIC before changing publication grants")
+			return
+		}
+		if exists && (r.Method == http.MethodDelete || old.ExpectedHostID != ch.ExpectedHostID || old.CredentialEnv != ch.CredentialEnv) {
+			delete(next.HostTokens, id)
+			delete(next.Registrations, id)
+		}
+		for sid, pub := range next.Published {
+			if pub.Channel == id && (r.Method == http.MethodDelete || !reflect.DeepEqual(ch, old)) {
+				withdraw(&next, sid)
+			}
+		}
 		if r.Method == http.MethodDelete {
 			if !exists {
 				fail("NOT_FOUND", "channel does not exist")
@@ -82,13 +145,13 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if s.live[id] != nil {
+			if s.registeredLocked(id) != nil {
 				fail("CHANNEL_CONNECTED", "stop the connected OIC before deleting its channel")
 				return
 			}
 			delete(next.Channels, id)
 		} else {
-			if exists && s.live[id] != nil && (old.CredentialEnv != ch.CredentialEnv || old.ExpectedHostID != ch.ExpectedHostID) {
+			if exists && s.registeredLocked(id) != nil && (old.CredentialEnv != ch.CredentialEnv || old.ExpectedHostID != ch.ExpectedHostID) {
 				fail("CHANNEL_CONNECTED", "identity cannot change while the channel is connected")
 				return
 			}
@@ -199,7 +262,11 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		fail("INVALID_REQUEST", err.Error())
 		return
 	}
-	if err := writeState(s.cfg.Server.DataFile, next); err != nil {
+	if r.URL.Query().Get("dry_run") == "true" {
+		writeJSON(w, 200, map[string]any{"dry_run": true, "id": id, "resource": p[0], "method": r.Method})
+		return
+	}
+	if err := s.saveLocked(next); err != nil {
 		fail("INTERNAL_ERROR", "cannot persist configuration")
 		return
 	}
@@ -207,6 +274,16 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 		old := s.state.Channels[id]
 		if r.Method == http.MethodDelete || old.ExpectedHostID != ch.ExpectedHostID || old.CredentialEnv != ch.CredentialEnv {
 			delete(s.snapshots, id)
+			// Without an embedded catalog the short-lived pairing records
+			// live only in memory. Invalidate their previous poll credentials
+			// on revocation just as the shared catalog does.
+			if s.native == nil && s.state.HostTokens[id] != "" {
+				for key, pairing := range s.hostPairings {
+					if pairing.HostID == id {
+						delete(s.hostPairings, key)
+					}
+				}
+			}
 		}
 	}
 	s.state = next
@@ -238,16 +315,16 @@ func (s *Server) adminGet(w http.ResponseWriter, r *http.Request, p []string) {
 		}
 		hostOnline := make(map[string]bool)
 		for ch, snap := range s.snapshots {
-			live := s.live[ch] != nil
+			live := s.registeredLocked(ch) != nil
 			hostOnline[snap.Host.ID] = hostOnline[snap.Host.ID] || live
 			for _, app := range snap.Apps {
 				registeredApps++
-				if live && s.live[ch].registered && app.Ready {
+				if live && s.registeredLocked(ch).registered && app.Ready {
 					availableApps++
 				}
 				for _, action := range app.Actions {
 					registeredActions++
-					if s.availableLocked(Source{ch, app.App, action.Name}) {
+					if s.availableLocked(Source{Channel: ch, App: app.App, Action: action.Name}) {
 						availableActions++
 					}
 				}
@@ -261,7 +338,7 @@ func (s *Server) adminGet(w http.ResponseWriter, r *http.Request, p []string) {
 		}
 		writeJSON(w, 200, map[string]any{
 			"status": "running", "hosts": map[string]int{"registered": len(hostOnline), "online": onlineHosts},
-			"channels": map[string]int{"configured": len(s.state.Channels), "online": len(s.live)},
+			"channels": map[string]int{"configured": len(s.state.Channels), "online": len(s.directoryLocked())},
 			"tools":    map[string]int{"configured": len(s.state.Tools), "available": available},
 			"apps":     map[string]int{"registered": registeredApps, "available": availableApps},
 			"actions":  map[string]int{"registered": registeredActions, "available": availableActions},
@@ -271,6 +348,37 @@ func (s *Server) adminGet(w http.ResponseWriter, r *http.Request, p []string) {
 		return
 	}
 	switch p[0] {
+	case "events":
+		for _, channel := range keys(s.snapshots) {
+			for _, app := range s.snapshots[channel].Apps {
+				for _, event := range app.Events {
+					items = append(items, map[string]any{"channel": channel, "app": app.App, "event": event, "ready": app.Ready && s.registeredLocked(channel) != nil})
+				}
+			}
+		}
+	case "apps":
+		if len(p) != 1 {
+			notFound()
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": s.appViewsLocked(r.URL.Query().Get("host_id"), r.URL.Query().Get("channel"))})
+		return
+	case "subscriptions":
+		if len(p) == 2 {
+			if sub, ok := s.state.Subscriptions[p[1]]; ok {
+				writeJSON(w, 200, sub)
+				return
+			}
+			notFound()
+			return
+		}
+		if len(p) != 1 {
+			notFound()
+			return
+		}
+		for _, id := range keys(s.state.Subscriptions) {
+			items = append(items, map[string]any{"id": id, "subscription": s.state.Subscriptions[id]})
+		}
 	case "channels":
 		if len(p) == 1 {
 			for _, id := range keys(s.state.Channels) {
@@ -287,7 +395,7 @@ func (s *Server) adminGet(w http.ResponseWriter, r *http.Request, p []string) {
 			return
 		}
 		if len(p) == 3 && p[2] == "apps" {
-			writeJSON(w, 200, map[string]any{"channel": p[1], "online": s.live[p[1]] != nil, "items": s.appViewsLocked("", p[1])})
+			writeJSON(w, 200, map[string]any{"channel": p[1], "online": s.registeredLocked(p[1]) != nil, "items": s.appViewsLocked("", p[1])})
 			return
 		}
 		if (len(p) == 5 || len(p) == 6) && p[2] == "apps" && p[4] == "actions" {
@@ -400,7 +508,7 @@ func (s *Server) adminGet(w http.ResponseWriter, r *http.Request, p []string) {
 
 func (s *Server) channelViewLocked(id string) any {
 	c := s.state.Channels[id]
-	return map[string]any{"id": id, "description": c.Description, "expected_host_id": c.ExpectedHostID, "credential_env": c.CredentialEnv, "online": s.live[id] != nil}
+	return map[string]any{"id": id, "description": c.Description, "expected_host_id": c.ExpectedHostID, "credential_env": c.CredentialEnv, "online": s.registeredLocked(id) != nil}
 }
 
 func (s *Server) hostViewsLocked() map[string]map[string]any {
@@ -412,7 +520,7 @@ func (s *Server) hostViewsLocked() map[string]map[string]any {
 			v = map[string]any{"id": snap.Host.ID, "name": snap.Host.Name, "os": snap.Host.OS, "arch": snap.Host.Arch, "online": false, "channels": []any{}}
 			result[snap.Host.ID] = v
 		}
-		online := s.live[ch] != nil
+		online := s.registeredLocked(ch) != nil
 		v["online"] = v["online"].(bool) || online
 		v["channels"] = append(v["channels"].([]any), map[string]any{"id": ch, "online": online})
 	}
@@ -427,7 +535,7 @@ func (s *Server) appViewsLocked(host, channel string) []map[string]any {
 			continue
 		}
 		for _, app := range snap.Apps {
-			live := s.live[ch] != nil && s.live[ch].registered
+			live := s.registeredLocked(ch) != nil && s.registeredLocked(ch).registered
 			view := map[string]any{"host_id": snap.Host.ID, "channel": ch, "app": app.App, "ready": app.Ready, "available": live && app.Ready, "stale": !live, "actions": app.Actions}
 			includeInstance(view, app)
 			result = append(result, view)
@@ -448,7 +556,7 @@ func (s *Server) actionViewsLocked(host, channel, appCode string) []map[string]a
 				continue
 			}
 			for _, a := range app.Actions {
-				live := s.live[ch] != nil && s.live[ch].registered
+				live := s.registeredLocked(ch) != nil && s.registeredLocked(ch).registered
 				view := map[string]any{"host_id": snap.Host.ID, "channel": ch, "app": app.App, "action": a.Name, "description": a.Description, "input_schema": a.InputSchema, "ready": app.Ready && a.Ready, "available": live && app.Ready && a.Ready, "stale": !live}
 				includeInstance(view, app)
 				if a.ResultFormat != "" {

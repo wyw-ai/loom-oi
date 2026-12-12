@@ -22,6 +22,10 @@ type snapshot struct {
 }
 
 type Server struct {
+	connections       sync.WaitGroup
+	revision          int64
+	remote            map[string]*connection
+	native            *nativeRuntime
 	cfg               Config
 	mu                sync.RWMutex
 	state             persisted
@@ -30,6 +34,7 @@ type Server struct {
 	pending           map[string]*pendingCall
 	sessions          map[string]*mcpSession
 	pairings          map[string]*consumerPairing
+	hostPairings      map[string]*hostPairing
 	catalogKey        [32]byte
 	workspaces        map[string][]workspaceProfile
 	workspaceManagers map[string]bool
@@ -51,9 +56,14 @@ func New(configPath string) (*Server, error) {
 	s := &Server{cfg: cfg, state: st, live: make(map[string]*connection), snapshots: make(map[string]snapshot), pending: make(map[string]*pendingCall), sessions: make(map[string]*mcpSession)}
 	s.mux = http.NewServeMux()
 	s.registerConsumerRoutes()
+	s.registerHostPairingRoutes()
+	if err := s.startNative(); err != nil {
+		return nil, err
+	}
 	s.mux.HandleFunc("/healthz", s.health)
 	s.mux.HandleFunc("/api/v1/oic/connect", s.connect)
 	s.mux.HandleFunc("/api/v1/exec", s.restExec)
+	s.mux.HandleFunc("GET /api/v1/consumer/events", s.eventStream)
 	s.mux.HandleFunc("/api/v1/", s.admin)
 	s.mux.HandleFunc("/mcp/", s.mcp)
 	return s, nil
@@ -75,6 +85,15 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "origin is not permitted"))
 			return
 		}
+		if s.native != nil {
+			s.mu.Lock()
+			err := s.refreshSharedLocked(r.Context())
+			s.mu.Unlock()
+			if err != nil {
+				writeError(w, 503, "", protocol.Err("UNAVAILABLE", "shared state not available"))
+				return
+			}
+		}
 		s.mu.RLock()
 		closed := s.closed
 		expected := r.Header.Get("Loom-Expected-Instance")
@@ -86,7 +105,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		if strings.HasPrefix(token(r), pairedPrefix) {
 			path := r.URL.Path
-			if path != "/api/v1/consumer/services" && path != "/api/v1/exec" && !strings.HasPrefix(path, "/mcp/") {
+			if path != "/api/v1/consumer/services" && path != "/api/v1/consumer/core" && path != "/api/v1/consumer/events" && path != "/api/v1/exec" && !strings.HasPrefix(path, "/mcp/") {
 				writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "credential is restricted to Service consumption"))
 				return
 			}
@@ -122,6 +141,10 @@ func (s *Server) Close() error {
 	s.mu.Unlock()
 	for _, c := range conns {
 		c.close()
+	}
+	s.connections.Wait()
+	if s.native != nil {
+		s.native.stop()
 	}
 	return nil
 }
@@ -270,7 +293,7 @@ func (s *Server) availableLocked(src Source) bool {
 }
 
 func (s *Server) readyActionLocked(src Source) (protocol.ActionInfo, bool) {
-	c := s.live[src.Channel]
+	c := s.registeredLocked(src.Channel)
 	if c == nil || !c.registered {
 		return protocol.ActionInfo{}, false
 	}

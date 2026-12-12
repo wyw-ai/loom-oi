@@ -102,4 +102,4 @@ func (b *backend) Apps() (any, error) {
 }
 func (b *backend) Load(string) (any, error) { return nil, errors.New("only OIC loads applications") }
 func (b *backend) Unload(string) error      { return errors.New("only OIC unloads applications") }
-func main()                                 { os.Exit(servicecmd.Main("ois", os.Args[1:], newBackend)) }
+func main()                                 { os.Exit(runCLI(os.Args[1:])) }

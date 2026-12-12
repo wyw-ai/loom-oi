@@ -144,10 +144,10 @@ func (s *Server) projectServicesLocked(profiles map[string][]workspaceProfile) (
 	}
 
 	channels := map[string][]string{}
-	for _, ch := range keys(s.live) {
-		conn := s.live[ch]
+	for _, ch := range keys(s.directoryLocked()) {
+		conn := s.registeredLocked(ch)
 		binding := s.state.Channels[ch]
-		if !conn.registered || binding.CredentialEnv == "" || binding.ExpectedHostID != conn.hostID {
+		if !conn.registered || (binding.CredentialEnv == "" && s.state.HostTokens[ch] == "") || binding.ExpectedHostID != conn.hostID {
 			continue
 		}
 		for _, app := range s.snapshots[ch].Apps {
@@ -176,7 +176,7 @@ func (s *Server) projectServicesLocked(profiles map[string][]workspaceProfile) (
 				}
 				for _, action := range app.Actions {
 					if action.Ready && managementAction(action.Name) {
-						management = append(management, ServiceAction{Name: action.Name, Source: Source{ch, app.App, action.Name}})
+						management = append(management, ServiceAction{Name: action.Name, Source: Source{Channel: ch, App: app.App, Action: action.Name}})
 					}
 				}
 			case "member":
@@ -219,7 +219,7 @@ func (s *Server) projectServicesLocked(profiles map[string][]workspaceProfile) (
 						issue(host, "WORKSPACE_ACTION_CONFLICT")
 						continue
 					}
-					unique[action.Name] = Source{ch, app.App, action.Name}
+					unique[action.Name] = Source{Channel: ch, App: app.App, Action: action.Name}
 				}
 			}
 			if invalid {

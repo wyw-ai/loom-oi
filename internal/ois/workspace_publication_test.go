@@ -89,7 +89,7 @@ func TestManagerGrantIsOptInAndScopedToOneHost(t *testing.T) {
 	}
 	req := map[string]any{"service": mid, "action": "list_workspaces", "arguments": map[string]any{}, "idempotency_key": "request-1"}
 	f.must("POST", "/api/v1/exec", bearer, req, 400)
-	req["expected_source"] = Source{host, manager.App, "list_workspaces"}
+	req["expected_source"] = Source{Channel: host, App: manager.App, Action: "list_workspaces"}
 	frame := executeProjectCall(t, f, ch, bearer, req)
 	if !strings.HasPrefix(frame.Context.AccessIdentity, "workspace-manager:paired:") || frame.Context.IdempotencyKey != "request-1" {
 		t.Fatal(frame)
@@ -145,9 +145,9 @@ func TestProjectPublicationAndFixedInstanceDispatch(t *testing.T) {
 	f.must("DELETE", "/api/v1/services/"+aid, "secret-admin", nil, 409)
 	f.must("DELETE", "/api/v1/services/"+managerID(host), "secret-admin", nil, 409)
 	selection := workspaceSelection{Ref: "ws_a", Revision: rows[aid]["revision"].(string)}
-	req := map[string]any{"service": aid, "action": "read", "arguments": map[string]any{}, "workspace": selection, "expected_source": Source{host, b.App, "read"}}
+	req := map[string]any{"service": aid, "action": "read", "arguments": map[string]any{}, "workspace": selection, "expected_source": Source{Channel: host, App: b.App, Action: "read"}}
 	f.must("POST", "/api/v1/exec", "exec-secret", req, 409)
-	req["expected_source"] = Source{host, a.App, "read"}
+	req["expected_source"] = Source{Channel: host, App: a.App, Action: "read"}
 	f.must("POST", "/api/v1/exec", "management-secret", req, 401)
 	frame := executeProjectCall(t, f, ch, "exec-secret", req)
 	if frame.App != a.App || !strings.HasPrefix(frame.Context.AccessIdentity, "workspace:"+a.Workspace.RootID+":consumer:") {

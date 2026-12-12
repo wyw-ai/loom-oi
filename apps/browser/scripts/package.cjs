@@ -65,6 +65,9 @@ async function build() {
   let manifest = await fs.readFile(path.join(root, 'app.yaml'), 'utf8');
   if (platform === 'windows')
     manifest = manifest.replace('command: [./runtime/node,', 'command: [./runtime/node.exe,');
+  // Keep the original v1 package consumable by older, strict OIC versions.
+  if (process.argv.includes('--managed'))
+    manifest += '\nservice:\n  name: browser\n  actions: [create_session, open_tab]\n';
   await fs.writeFile(path.join(pkg, 'app.yaml'), manifest);
   await fs.copyFile(path.join(root, 'README.md'), path.join(pkg, 'README.md'));
   await fs.copyFile(path.join(root, 'package-lock.json'), path.join(pkg, 'package-lock.json'));

@@ -1,0 +1,105 @@
+package ois
+
+import (
+	"crypto/hmac"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/wyw-ai/loom-core/storage"
+	"github.com/wyw-ai/loom-oi/internal/protocol"
+)
+
+func (s *Server) originLocked(src EventSource) string {
+	return storage.Digest(src.Channel, s.state.Channels[src.Channel].ExpectedHostID, src.App, src.Event)
+}
+
+// Cursors are scoped to this deployment, credential, publication and source.
+// A fresh subscription starts at the current head instead of exposing history.
+func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, code, msg string) { writeError(w, status, "", protocol.Err(code, msg)) }
+	if s.native == nil {
+		fail(503, "UNAVAILABLE", "events require Core")
+		return
+	}
+	service, event := r.URL.Query().Get("service"), r.URL.Query().Get("event")
+	if !validID(service) || !validID(event) {
+		fail(400, "INVALID_REQUEST", "service and event are required")
+		return
+	}
+	bearer := token(r)
+	s.mu.RLock()
+	src, ok := s.eventSourceLocked(service, event, bearer, r.TLS != nil)
+	origin := s.originLocked(src)
+	s.mu.RUnlock()
+	if !ok {
+		fail(403, "FORBIDDEN", "event is not available")
+		return
+	}
+	binding := storage.Digest("events", origin, service, event, bearer)
+	store := s.native.store
+	ctx := r.Context()
+	var seq int64
+	if last := r.Header.Get("Last-Event-ID"); last != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(last)
+		if err != nil || len(raw) != 40 || !hmac.Equal(s.catalogMAC(binding, raw[:8]), raw[8:]) {
+			fail(400, "INVALID_CURSOR", "invalid event cursor")
+			return
+		}
+		seq = int64(binary.BigEndian.Uint64(raw[:8]))
+	} else if err := store.DB.QueryRowContext(ctx, "SELECT seq FROM loom_ois_event_head WHERE ns=$1", store.Namespace).Scan(&seq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		fail(503, "UNAVAILABLE", "event position unavailable")
+		return
+	}
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	if _, err := fmt.Fprint(w, ": subscribed\n\n"); err != nil || controller.Flush() != nil {
+		return
+	}
+	ping := time.Now()
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		err := s.refreshSharedLocked(ctx)
+		current, authorized := s.eventSourceLocked(service, event, bearer, r.TLS != nil)
+		valid := err == nil && authorized && s.originLocked(current) == origin && !s.closed
+		s.mu.Unlock()
+		if !valid {
+			return
+		}
+		var next int64
+		var id, data string
+		err = store.DB.QueryRowContext(ctx, "SELECT seq,event_id,payload FROM loom_ois_events WHERE ns=$1 AND source=$2 AND seq>$3 ORDER BY seq LIMIT 1", store.Namespace, origin, seq).Scan(&next, &id, &data)
+		if errors.Is(err, sql.ErrNoRows) {
+			if time.Since(ping) > 15*time.Second {
+				_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				if _, err = fmt.Fprint(w, ": keepalive\n\n"); err != nil || controller.Flush() != nil {
+					return
+				}
+				ping = time.Now()
+			}
+			pause(ctx, 250*time.Millisecond)
+			continue
+		}
+		if err != nil {
+			return
+		}
+		body, err := json.Marshal(map[string]any{"event_id": id, "service": service, "event": event, "payload": json.RawMessage(data)})
+		if err != nil {
+			return
+		}
+		pos := binary.BigEndian.AppendUint64(nil, uint64(next))
+		cursor := base64.RawURLEncoding.EncodeToString(append(pos, s.catalogMAC(binding, pos)...))
+		_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		if _, err = fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", cursor, event, body); err != nil || controller.Flush() != nil {
+			return
+		}
+		seq = next
+		ping = time.Now()
+	}
+}

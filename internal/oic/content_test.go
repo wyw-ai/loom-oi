@@ -49,12 +49,12 @@ func TestMixedFormatWorkerRegistrationAndDispatch(t *testing.T) {
 	}
 	for _, id := range []string{"image", "new"} {
 		frame.CallID = id
-		result := h.invoke(ctx, frame, nil, nil)
+		result := h.invoke(ctx, frame, nil)
 		if result.Error == nil || result.Error.Code != "RESULT_FORMAT_UNSUPPORTED" {
 			t.Fatal("a JSON-only peer received an image or cached image", result)
 		}
 	}
-	resultMap(t, h.invoke(ctx, fixtureFrame("text", "echo"), nil, nil))
+	resultMap(t, h.invoke(ctx, fixtureFrame("text", "echo"), nil))
 	if result := h.Invoke(ctx, fixtureFrame("image", "preview")); result.ResultFormat != protocol.FormatContent {
 		t.Fatal("completed response did not retain format")
 	}

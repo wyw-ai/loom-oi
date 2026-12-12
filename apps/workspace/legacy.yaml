@@ -1,0 +1,56 @@
+version: 1
+app: {code: workspace}
+runtime: {builtin: workspace}
+actions:
+  list_workspaces:
+    description: List workspace definitions and the actual state of their hosted instances.
+    input_schema:
+      type: object
+      properties:
+        cursor: {type: string}
+        limit: {type: integer, minimum: 1, maximum: 100}
+      additionalProperties: false
+  get_workspace:
+    description: Inspect one workspace and its registered actions, instances and errors.
+    input_schema: &id
+      type: object
+      properties: {workspace_id: {type: string}}
+      required: [workspace_id]
+      additionalProperties: false
+  list_available_apps:
+    description: List allowed Host environments and installed packages available for projects.
+    input_schema:
+      type: object
+      properties: {environment: {type: string}}
+      additionalProperties: false
+  create_workspace:
+    description: Create and start a project with the selected installed packages under an allowed environment.
+    input_schema:
+      type: object
+      properties: &settings
+        name: {type: string}
+        alias: {type: string, pattern: '^[a-zA-Z0-9_-]{1,40}$'}
+        environment: {type: string}
+        directory: {type: string, description: Project directory relative to the environment root.}
+        apps: {type: array, items: {type: string}, uniqueItems: true}
+      required: [name, environment, apps]
+      additionalProperties: false
+  update_workspace:
+    description: Change a workspace at the specified configuration revision. Pass the complete desired apps list to change membership.
+    input_schema:
+      type: object
+      properties:
+        workspace_id: {type: string}
+        revision: {type: string}
+        changes: {type: object, properties: *settings, additionalProperties: false}
+      required: [workspace_id, revision, changes]
+      additionalProperties: false
+  start_workspace:
+    description: Start or retry failed instances in this workspace.
+    input_schema: *id
+  stop_workspace:
+    description: Stop this workspace and its instances, preserving configuration and files.
+    input_schema: *id
+  delete_workspace:
+    description: Withdraw the workspace and release its instances. Never delete project files.
+    input_schema: *id

@@ -1,7 +1,8 @@
-"""Build OIS, OIC, the embedded workspace manager and project packages."""
+"""Build OIS, OIC, the optional Registry and the Workspace application bundle."""
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 
@@ -15,15 +16,32 @@ def build(target, arch, out):
     cross = dict(env, GOOS=target, GOARCH=arch)
     ext = ".exe" if target == "windows" else ""
 
+    # OIS/OIC share an optional Go workspace with loom-core. Nested App
+    # modules remain self-contained even when not included in that workspace.
+    root_env = dict(cross)
+    if os.environ.get("GOWORK"):
+        root_env["GOWORK"] = os.environ["GOWORK"]
+    else:
+        root_env.pop("GOWORK")
+
     def binary(cwd, name, pkg):
         subprocess.run(["go", "build", "-trimpath", "-o", str(out / (name + ext)), pkg],
-                       cwd=cwd, env=cross, check=True)
+                       cwd=cwd, env=root_env if cwd == ROOT else cross, check=True)
 
     for name in ("ois", "oic"):
         binary(ROOT, name, "./cmd/" + name)
     manager = out / "apps/workspace"
     manager.mkdir(parents=True, exist_ok=True)
-    (manager / "app.yaml").write_bytes((ROOT / "apps/workspace/app.yaml").read_bytes())
+    binary(ROOT, "apps/workspace/runtime/oiapp-workspace", "./apps/workspace/cmd/worker")
+    manifest = (ROOT / "apps/workspace/app.yaml").read_text(encoding="utf-8")
+    (manager / "app.yaml").write_text(
+        manifest.replace("./runtime/oiapp-workspace]", "./runtime/oiapp-workspace" + ext + "]"),
+        encoding="utf-8")
+    binary(ROOT, "apps/registry/runtime/oiapp-registry", "./apps/registry/cmd/worker")
+    registry = (ROOT / "apps/registry/app.yaml").read_text(encoding="utf-8")
+    (out / "apps/registry/app.yaml").write_text(
+        registry.replace("./runtime/oiapp-registry]", "./runtime/oiapp-registry" + ext + "]"),
+        encoding="utf-8")
     for name in ("filesystem", "shell"):
         subprocess.run(["go", "run", "./cmd/package", "-os", target, "-arch", arch,
                         "-out", str(out / "apps" / name)], cwd=ROOT / "apps" / name,
@@ -34,6 +52,15 @@ def build(target, arch, out):
     (out / "apps/skills/app.yaml").write_text(
         manifest.replace("./runtime/oiapp-skills]", "./runtime/oiapp-skills" + ext + "]"),
         encoding="utf-8")
+    bundle = out / "workspace-bundle"
+    bundle.mkdir(exist_ok=True)
+    for name in ("workspace", "filesystem", "shell", "skills"):
+        shutil.copytree(out / "apps" / name, bundle / "apps" / name, dirs_exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/workspace/bundle.yaml", bundle / "bundle.yaml")
+    for file in (ROOT / "scripts/standalone").iterdir():
+        if file.is_file():
+            (out / file.name).write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
+    (out / "install.sh").chmod(0o755)
     if target == "linux":
         for name in ("Dockerfile", "start.sh", "oic.yaml"):
             source = ROOT / "scripts/workspace" / name

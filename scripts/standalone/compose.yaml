@@ -1,0 +1,69 @@
+name: loom-oi
+x-oi: &oi
+  image: loom-oi-standalone:local
+  build:
+    context: .
+    dockerfile: Dockerfile.standalone
+  restart: unless-stopped
+  user: "1000:1000"
+  init: true
+services:
+  prepare:
+    <<: *oi
+    command: ["prepare"]
+    restart: "no"
+    user: "0:0"
+    environment:
+      OI_PORT: "${OI_PORT:-25100}"
+      OI_STATE: /data
+    volumes:
+      - server:/data/ois
+      - host:/data/oic
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    networks: [events]
+    volumes: [events:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  ois:
+    <<: *oi
+    command: ["serve-ois"]
+    environment:
+      OI_STATE: /data
+      OI_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    volumes: [server:/data/ois]
+    ports: ["127.0.0.1:${OI_PORT:-25100}:25100"]
+    networks: [default, events]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/oi/ois --config /data/ois/ois.yaml status | grep -q '\"running\":true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  oic:
+    <<: *oi
+    command: ["serve-oic"]
+    environment:
+      OI_STATE: /data
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+      ois: {condition: service_healthy}
+    volumes: [host:/data/oic]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/oi/oic --config /data/oic/oic.yaml status | grep -q '\"connected\":true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+networks:
+  events: {internal: true}
+volumes:
+  events:
+  server:
+  host:

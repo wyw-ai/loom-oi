@@ -8,8 +8,13 @@ oi 的目标是让 Agent 调用不同机器上的受控能力。目前提供 HTT
 
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
+| 从空设备开始部署、管理和使用 | [独立部署与脚本、Compose 初始化](architecture/system.md#deployment) · [Windows 首次接入到 Browser 打开网页](goals/packages.md#windows) · [应用交付时序](architecture/system.md#distribution) | 独立 OI、可选组合部署和跨仓验收。待实现 |
+| 配置设备和安装应用 | [内置 oic 与可选 Registry](reference/packages.md) · [Bundle](reference/packages.md#bundle) · [目标 CLI](reference/cli.md#target) | 本地与远程共用安装逻辑。待实现 |
+| 让应用自己组合并维护 Service | [托管发布和 Metadata](reference/service.md#managed-publication) · [通用能力边界](principles/design.md) | 管理主体与可信来源、可选的能力契约、旧应用兼容。待实现 |
+| 临时组合工具或发布可复用程序 | [Code Mode 契约与时序](reference/code-mode.md) · [验收](goals/host-events.md#code-mode-tests) | 官方 OIApp 的受限执行、版本管理、实例登记和 Service 发布。待实现 |
+| 让已有服务和设备通过同一协议接入 OIS | [标准接入与 OIC SDK](reference/ois-access.md) · [宿主内部结构](architecture/host-events.md#access) · [双向验收](goals/host-events.md#sdk-tests) | 独立 OIC 托管 worker，RA 等服务在进程内登记能力。WS/WSS 与 Core 共用固定来源和授权规则。待实现 |
 | OI 接入 Core 与应用协作 | [目标共识](../goal-shaping/current/host-events/design.md) · [验收](goals/host-events.md) · [目标架构与交互](architecture/host-events.md) | RA 原生接入、通道归属、独立订阅与 App 主动调用。[微信触发 Today Use 原有 Action](goals/host-events.md#wechat-today-use)为主验收。待实现 |
-| 管理 Host 工作区并接入 RA | [本轮设计](../goal-shaping/current/creator-workspace/design.md) · [目标与 Mac 双项目验收](goals/ra-workspaces.md) · [工作区契约](reference/ra-workspaces.md) | 现行按 Host 聚合。目标为独立管理 Service、每工作区一份执行 Service、包与多实例、项目及用户 Skills、多选与授权，待实现及联验 |
+| 管理 Host 工作区并接入 RA | [本轮设计](../goal-shaping/current/creator-workspace/design.md) · [Windows 工作区安装](goals/packages.md#windows-workspace) · [工作区与 Mac 双项目验收](goals/ra-workspaces.md) · [工作区契约](reference/ra-workspaces.md) | 从内置工作区与旧版聚合方式迁移到应用自主管理、托管发布和插件识别。待实现及联验 |
 | 实现创造者的管理工具与 Skill 读取 | [封板接口、配置与验收](goals/creator-workspace.md) · [设计快照](../goal-shaping/archive/creator-workspace/2026-11-24-service-skills/design.md) | `loom-oi` 盘点 Host 能力并管理 Service，`skills` 读取目标机现有目录。两款 App 已通过本地 OIS/OIC 集成测试 |
 | 核对首版终端能力 | [beta 目标与范围](goals/beta.md) | 首版终端流程、两端交付、Done 和证据 |
 | 开发 Filesystem 与 Browser | [扩展目标与完成判据](goals/oiapp-expansion.md) · [两个 App 的接口契约](reference/oiapps/README.md) | 25 个 Action、Schema、App 清单、部署示例与验收判据 |
@@ -25,11 +30,12 @@ oi 的目标是让 Agent 调用不同机器上的受控能力。目前提供 HTT
 
 | 文档 | 覆盖范围 |
 | --- | --- |
-| [CLI](reference/cli.md) | OIS、OIC、终端 worker 的实际命令、参数、默认和生命周期操作 |
+| [现行 CLI](reference/cli.md#current) · [目标 CLI 草案](reference/cli.md#target) | 区分当前可执行的命令与待实现的接入、包管理、服务消费和故障诊断操作 |
+| [包管理契约](reference/packages.md#actions) · [Bundle 示例](reference/packages.md#bundle) | 内置 [`oic` 管理入口](reference/packages.md#oic-management)、可选 Registry、分发来源、安装输入与恢复规则 |
 | [OIS API](reference/ois-api.md) | 已有管理、REST、MCP 与 OIC 接入接口，以及扩展版图像结果的 HTTP/MCP 映射 |
 | [OIS/OIC 配置](reference/configuration.md) | 启动配置、持久定义、HTTP/HTTPS、各范围 Token 与路径规则 |
 | [App YAML 与 runtime](reference/app-runtime.md) | Action Schema、参数适配、runtime 和 worker 生命周期，以及扩展版 `content.v1` 的协商、预算与兼容规则 |
-| [OIApp v2 事件扩展](reference/app-events.md) | 目标清单、纯事件 worker、SDK 示意与兼容协商。对照 [Service 事件成员](reference/service.md#event-members)和[事件到 Action 的绑定](architecture/host-events.md#action-binding) |
+| [OIApp v2 事件扩展](reference/app-events.md) | 目标清单、纯事件 worker、应用端 SDK 示意与兼容协商。对照 [Service 事件成员](reference/service.md#event-members)和[事件到 Action 的绑定](architecture/host-events.md#action-binding) |
 | [终端 Action](reference/terminal-actions.md) | Bash/PowerShell 的参数、结果、会话、TTY、输出预算、取消与回收 |
 | [Filesystem 与 Browser](reference/oiapps/README.md) | 开发用输入输出、25 个 Action 的 YAML、主机配置、会话、失败回执和图像边界 |
 | [目录与工程约定](reference/repository.md) | 主工程与独立 App 模块、构建交付、文档、运行产物及验证入口 |

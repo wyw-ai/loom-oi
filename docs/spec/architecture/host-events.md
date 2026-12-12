@@ -1,6 +1,6 @@
 # OI 接入 Loom Core 的目标架构
 
-**已确认，待实现。** OIS 通过 Service 发布能力并核定使用范围。Core 负责消息传递、路由和恢复。OIC 托管本机实例，OIApp 决定何时发布事实、如何消费或调用其他能力。普通客户端、RA 和 App 可以独立使用 OI。
+**已确认，待实现。** OIS 定义统一接入协议，通过 Service 发布能力并核定使用范围。独立 OIC 和已有服务可以用同一个 OIC SDK 接入。Core 负责消息传递、路由和恢复。何时发布事实、怎样消费或调用其他能力由应用决定。
 
 [目标与验收](../goals/host-events.md) · [Service 发布边界](../reference/service.md#event-members) · [OIApp v2 清单与运行契约](../reference/app-events.md)
 
@@ -12,30 +12,68 @@
 
 ![改造前，Agent 经 HTTP 或 MCP 调用 OIS，OIS 将请求发往固定 Host，结果沿原调用返回](assets/host-events-before.svg)
 
-**目标设计。** OIS 在进程内使用 Core，多个实例可以共同组成一个逻辑端点。通道管理登记自己持有的连接，消费发往该资源的下行命令和投递。上行由通道管理核实来源后进入同一套事件机制。OIC 与 OIApp 无需直接连接 Redis。无需独立的 Core 服务，也不要求另装一个事件 Service。
+**目标设计。** 左上和左下展示同一 RA 消费工具、提供入口两个方向。RA 内嵌 OIC SDK，复用进程中的 Core 直连 OIS 的 Redis。右侧的独立 OIC 通过 SDK 复用 WS/WSS，设备和 worker 无需连接 Redis。OIS 的多个实例可共同组成一个逻辑端点，无需单独部署 Core 或另装事件 Service。
 
 ![接入 Core 后的 Agent、OIS 与 Host。微信发布事实，Today Use 通过已有 Action 消费，规则 App 独立订阅](assets/host-events-after.svg)
 
-本规范采用 [Loom Core](https://github.com/wyw-ai/loom-core) 的统一事件协议与路由契约（`docs/spec/protocol.md` 和 `docs/spec/routing.md`）。消息语义、订阅进度、归属代次和重投规则由 Core 定义。通道、App、Service、工作区及执行身份由 OI 解释。两侧各自部署，跨部署信封携带获准的正文或可读取的引用，不能只传对端私库中的事件 ID。
+本规范采用 [Loom Core](https://github.com/wyw-ai/loom-core) 的统一事件协议与路由契约（`docs/spec/protocol.md` 和 `docs/spec/routing.md`）。消息语义、订阅进度、归属代次和重投规则由 Core 定义。通道、实例、Service 和执行身份由 OI 解释。项目与能力契约由提供方和使用方解释。两侧各自部署，跨部署信封携带获准的正文或可读取的引用，不能只传对端私库中的事件 ID。
+
+<a id="access"></a>
+
+## OIS 与两种宿主怎样连接
+
+同一套接入语义覆盖登记、发布、双向调用、事件与订阅。下图展开宿主内部的边界，双向线表示两侧都能发起请求和交回结果。
+
+```mermaid
+flowchart TB
+    subgraph Embedded["已有服务 · 以 RA 为例"]
+        RA["业务处理函数与工具调用"] <--> SDK1["内嵌 OIC SDK"]
+        SDK1 <--> RC["宿主已有 Core"]
+    end
+    subgraph Device["设备 · 独立 OIC"]
+        App["本机 App worker"] <-->|JSON Lines| Local["清单、实例与进程管理"]
+        Local <--> SDK2["OIC SDK"]
+    end
+    RC <-->|命令、事实、回执| Redis[("目标 OIS 的 Redis Streams")]
+    subgraph Server["OIS"]
+        Core["内嵌 Core"] <--> Access["标准接入与通道管理"]
+        WS["WS 连接持有者"] <--> Access
+        Access <--> Registry["登记与 Service 发布"]
+        Access <--> Tasks["调用与订阅管理"]
+        Registry -->|固定来源与授权| Tasks
+    end
+    Redis <--> Core
+    SDK2 <-->|WS / WSS| WS
+```
+
+SDK 只实现宿主接入职责。独立 OIC 在其上托管本机 worker，RA 则把处理函数绑定到自己的投递机制。第三方服务也可直接实现协议。详见[标准接入、生命周期和路由](../reference/ois-access.md)。
 
 ## 模块与状态
 
 | 模块 | 负责的决定和记录 |
 | --- | --- |
-| 协议接入 | HTTP API 和 MCP 保持原有发现、调用、结果及错误格式。SSE 向外部客户端推送获准内容。Core 原生端点直接收发消息。OIC 接入继续使用 WS/WSS。 |
-| 资源与目录 | 维护逻辑 OIS 身份、授权、通道与预期 Host、有效登记、App 实例、工作区和 Service。目录展示获准的 Action 与 Event 成员，保留固定来源和适用修订。 |
+| 协议接入 | HTTP API 和 MCP 保持原有发现、调用、结果及错误格式。SSE 向外部客户端推送获准内容。宿主使用标准接入协议，WS/WSS 与 Core 传输共用登记、授权和调用语义。 |
+| 资源与目录 | 维护逻辑 OIS 身份、授权、通道与预期 Host、有效登记、App 实例及 Service 的管理主体和发布绑定。目录展示获准的元数据、Action 与 Event 成员，保留固定来源和适用修订。 |
 | 调用管理 | 核实调用主体和目标成员，冻结调用身份、来源、结果格式、执行尝试、期限与回程。关联受理、派发、取消、核对与终态。 |
 | 事件与订阅管理 | OIS 解释发布和消费权限、成员选择、正文可见范围及投递目标。内嵌 Core 提供事实分发、定向命令、回执关联、独立进度和恢复。 |
-| 通道管理 | 维护本进程实际 WS 连接，登记和续期资源归属，交接时隔离旧代次。只向固定通道上的目标实例发送已核准的内容。核验上行登记、事实、请求和执行结果。 |
+| 通道管理 | 维护逻辑通道与获准宿主的绑定，核验登记、事实、请求和执行结果。向固定目标交付。使用独占连接时，登记、续期并在交接时隔离旧代次。 |
 | 持久化 | 同一逻辑部署共享权威配置、授权、有效登记、绑定修订、订阅、请求、去重及待发记录。允许重建本地缓存。各进程仅在本机持有实际连接和等待对象。 |
 
-Core 在宿主事务内登记事实和待发记录。接收方先把收件、处理结果或可恢复待办持久提交，再确认传输。允许进程内直接调用校验函数，无需逐层发送 Redis 消息。高频媒体走独立通路，事实可携带时间范围与获准读取的引用。数据库产品、Redis 键布局、具体 SDK 签名和帧名留给实现设计。
+<a id="storage"></a>
+
+### 存储与本地事务
+
+遵循 [Core 存储契约](https://github.com/wyw-ai/loom-core/blob/main/docs/spec/storage.md)。Core 独立使用时默认采用 SQLite。OIS 嵌入 Core 时注入宿主的 SQL 连接池和事务适配器。OIS 管理自己的业务表和迁移，Core 自行管理内部表和迁移。
+
+- **部署边界。** 首版单机可用 SQLite，多实例使用 PostgreSQL。同一逻辑 OIS 的实例共用权威数据库和 Core 的 `namespace`，共享上表所列的业务状态及 Core 的收件、待发、订阅进度与资源归属。实例各有运行身份，物理 WS 连接只留在持有进程，接管时隔离旧代次。不同 `namespace` 的 Core 状态隔离。RA 与 OIS 即便共用数据库也各用自己的命名空间、业务状态和授权。
+- **提交边界。** OIS 开启本地事务，将事务交给 Core 参与，再统一提交或回滚。例如 OIS 保存执行结果时，Core 在同一事务内登记待发回执。接收时，收件记录与业务处理结果或可恢复待办一起提交，之后才确认传输。RA 在本地独立提交，跨部署不共用事务。
+- **传输边界。** Redis Streams 负责传输与调度。提交后再对外发送，物理 WS 写入与应用执行都在数据库事务外。进程内允许直接调用校验函数，无需逐层发送 Redis 消息。高频媒体走独立通路，事实可携带时间范围与获准读取的引用。Redis 键布局、具体 SDK 签名和帧名留给实现设计。
 
 ## 接入与运行
 
-1. **启动与配对。** OIS 加载同一部署的发布配置和授权，注册 Core 处理器。配对确定通信域、逻辑端点与受限身份。HTTP 保留发现和配对能力。RA 内嵌 Core 直连所选 OIS 的 Redis Streams，原生命令、回执和反向入口调用不经 HTTP POST 加 SSE 中转。未接入 Core 的客户端保留原有入口。
-2. **设备上线。** OIC 与 worker、OIC 与 OIS 两段分别协商扩展能力。OIS 核验通道和 Host，收到有效登记后才将能力置为可用。登记包含实际 App 实例、Action、可发布的 Event 及适用的工作区归属。未协商新能力时只走双方支持的旧协议。
-3. **发现与授权。** OIS 按登记和发布规则维护 Service 与工作区目录。一次配对、连接成功或知道资源键均不自动获得读事件、调用 Action 或管理工作区的权限。原生路径需满足对应的身份与传输保护要求，不得伪造 HTTP 鉴权上下文。
+1. **启动与配对。** OIS 加载同一部署的发布配置和授权，注册 Core 处理器。配对确定通信域、逻辑端点与受限身份。HTTP 保留发现和配对能力。RA 通过 OIC SDK 复用本进程 Core，直连所选 OIS 的 Redis Streams，原生命令、回执和反向入口调用不经 HTTP POST 加 SSE 中转。未接入 Core 的客户端保留原有入口。
+2. **宿主上线。** SDK 与 OIS 协商接入能力。独立 OIC 还与 worker 单独协商，嵌入式宿主直接注册处理函数。OIS 核验通道和宿主身份，收到有效登记后才将能力置为可用。登记包含实际 App 实例、Action、可发布的 Event、执行范围及适用的管理主体。未协商新能力时只走双方支持的旧协议。
+3. **发现与授权。** OIS 依据登记与[托管发布规则](../reference/service.md#managed-publication)维护一份 Service 目录。RA 的工作区视图从中派生。一次配对、连接成功或知道资源键均不自动获得读事件、调用 Action、安装应用或管理工作区的权限。原生路径需满足对应的身份与传输保护要求，不得伪造 HTTP 鉴权上下文。
 4. **收发。** `event` 表示已发生的事实，可匹配零到多个订阅。`command` 要求一个逻辑目标接手一次请求。`receipt` 只按原调用的可信反向路径返回。事实可以产生新的命令，二者分别保留身份和因果关系。普通订阅不能取得私有回执。
 
 <a id="ownership"></a>
@@ -45,10 +83,11 @@ Core 在宿主事务内登记事实和待发记录。接收方先把收件、处
 **固定来源回答要用哪项能力，Subscription 回答哪个逻辑处理器要接手，Ownership 回答哪个实例现在能动用这项资源。** 三者都不能代替授权。
 
 - Action 的固定来源是 `(channel, app, action)`。事件来源按通道、实际发布实例与事件名核实。App 接收者由订阅目标决定。允许同一 Host 绑定多个 Channel，不能按主机名或 App 名猜测通道。
-- OIS 对外提供稳定资源键。以 `(office, ois-office, channel:windows)` 为例，前两项是通信域与逻辑端点，第三项由 OIS 解释。Core 只按键处理临时归属。OIS 持久 `instance_id` 标识部署，各进程另有独立运行身份。RA 适配器从获准的工具绑定取得键并带上预期来源和适用的工作区修订，模型无需选择进程或代次。
-- 两个 OIS 实例可以注册相同订阅。普通消费组能分摊收件。定向下发还要求持有匹配资源的有效代次。缺键、错绑或无法确认归属时禁止派发。不得让所有 Host 先收全量消息再丢弃，也不需要给每条连接手工配置路由。
-- 通道可用后取得归属，断线释放，崩溃后到期回收。接管须使用更高代次。续租、释放、登记更新、投递确认与执行准入都核验当前实例和代次。若旧连接可能继续发送，须在最终接收处隔离旧代次，或先保证旧连接失效。
-- OIS-A 回答目录查询时应看到 B 或 C 的有效登记。工作区管理、自动发布、撤权与改绑也依据部署级状态。同一绑定从 B 切到 C 不改变工作区身份、工具来源或订阅位置。若实际实例、工作区或能力契约被替换，按原绑定和修订复核，不能静默换目标。
+- 有独占资源的定向调用由 OIS 对外提供稳定资源键。以 `(office, ois-office, channel:windows)` 为例，前两项是通信域与逻辑端点，第三项由 OIS 解释。Core 只按键处理临时归属。OIS 持久 `instance_id` 标识部署，各进程另有独立运行身份。RA 适配器从获准的工具绑定取得键并带上预期来源和适用的工作区修订，模型无需选择进程或代次。
+- 两个 OIS 实例可以注册相同订阅。普通消费组能分摊收件。发往独占连接的定向下发还要求持有匹配资源的有效代次。缺键、错绑或无法确认归属时禁止派发。不得让所有 Host 先收全量消息再丢弃，也不需要给每条连接手工配置路由。
+- WS 连接可用后取得通道归属，断线释放，崩溃后到期回收。接管须使用更高代次。续租、释放、登记更新、投递确认与执行准入都核验当前实例和代次。若旧连接可能继续发送，须在最终接收处隔离旧代次，或先保证旧连接失效。
+- 向已登记的 Core 逻辑端点交付时，OIS 仍核对通道和成员。若同一端点的合格副本共享处理状态且没有独占资源，可在同一订阅内竞争收件。详见[路由条件](../reference/ois-access.md#routing)。
+- OIS-A 回答目录查询时应看到 B 或 C 的有效登记。托管发布、撤权与改绑依据部署级状态。项目定义留在 Host 的管理 App。同一绑定从 B 切到 C 不改变工作区身份、工具来源或订阅位置。若实际实例、执行范围或成员契约被替换，按原绑定和修订复核，不能静默换目标。
 
 [现行 Server](../../../internal/ois/server.go) 的连接、登记和等待记录在进程内，[工作区发布](../../../internal/ois/workspace_publication.go)也读取本地连接。多实例实现须补足共享状态、持久收件与接管。HTTP 分页游标、配对中的请求和 MCP 会话也须能由正确实例接续，不能把临时进程身份当作逻辑部署身份。
 
@@ -107,15 +146,47 @@ sequenceDiagram
 
 ## App 主动订阅与主动调用
 
-支持扩展协议的 App 可以在运行中经 OIC 建立、修改、取消订阅。OIC 从真实 worker 关联本机实例与工作区。OIS 核权后绑定接收者，返回有效范围、修订与覆盖起点。收到事实时，接收方可以是原生 App、绑定到 Action 的处理器或获权的外部客户端，各自独立确认。订阅变更按来源位置交接，断线从已确认进度恢复，不可补读的范围明示缺口。取消一份订阅不影响其他接收者。
+支持扩展协议的 App 可以在运行中经 OIC 建立、修改、取消订阅。OIC 从真实 worker 关联本机实例与执行范围。OIS 核权后绑定接收者，返回有效范围、修订与覆盖起点。收到事实时，接收方可以是原生 App、绑定到 Action 的处理器或获权的外部客户端，各自独立确认。订阅变更按来源位置交接，断线从已确认进度恢复，不可补读的范围明示缺口。取消一份订阅不影响其他接收者。
 
-规则引擎作为 Host 上的普通 OIApp 独立接收微信事实，执行自己的 watch。命中后可经 OIC 请求已授权的逻辑入口，OIS 向 RA 发出关联原事实的 `call_agent` 命令。RA 决定如何建立 Delivery、选择 Agent 和 Session。收件确认与 Run 结束分别由各自契约定义。OI 无需理解规则条件或会话语义。
+### 规则应用调用已发布的 Agent 入口
+
+规则引擎作为普通 OIApp 独立订阅微信事实，执行自己的 watch。命中后使用已发布的 `one.call_agent`。对 OIS 而言，这是一次普通 Service 调用。下图与[同一宿主的双向绑定示例](../reference/ois-access.md#ra-entry)使用相同来源。
+
+```mermaid
+sequenceDiagram
+    participant W as 规则 OIApp
+    participant B as 独立 OIC
+    participant S as OIS
+    participant X as OIS Redis
+    participant A as RA 内的 Core 与 OIC SDK
+    participant R as RA 入口
+    R->>A: 注册 remote-agent 的 call_agent
+    A->>X: 登记能力与修订
+    X->>S: 核实 ra-main 绑定的端点 ra-a
+    S->>S: 按发布规则关联 one.call_agent
+    S-->>X: 返回登记结果
+    X-->>A: 确认有效登记
+    W->>B: 规则命中，调用 one.call_agent
+    B->>S: WS 上报调用及可信来源
+    S->>S: 核权并保存原调用与目标绑定
+    S->>X: 向 ra-a 发出命令
+    X->>A: 合格副本接手
+    A->>R: 交给已登记的处理函数
+    R->>R: 核权、去重并持久保存 Delivery
+    R-->>A: 已可靠收件
+    A-->>X: 原请求的回执
+    X-->>S: 关联原调用
+    S-->>B: WS 回执
+    B-->>W: 入口已收件
+```
+
+OIS 持久保存发起方、请求映射和因果引用。RA 核对可信来源、稳定意图和目标，独立选择 Agent 与 Session。回执表示该入口已可靠收件。Run 完成和结果交付另有约定，OIS 无需理解规则条件或会话语义。
 
 ### App 调用另一台主机上的 OCR
 
 假设 Host A 的规则 OIApp 收到一张图，需要 Host B 上的 OCR。图中表示职责之间的数据流，内部步骤可以在同一进程完成。
 
-从规则作者看，一次调用可以写作 `await oi.call("vision", "recognize", {image_ref})`。这里的 `recognize` 是 Service 发布给消费者的成员名。SDK 将请求交给本机 OIC，无需让规则作者自行建立 WS 连接、订阅回执或配对 ID。
+从规则作者看，一次调用可以写作 `await oi.call("vision", "recognize", {image_ref})`。这里的 `recognize` 是 Service 发布给消费者的成员名。应用端 SDK 将请求交给本机 OIC，无需让规则作者自行建立 WS 连接、订阅回执或配对 ID。
 
 ```mermaid
 sequenceDiagram
@@ -149,11 +220,15 @@ sequenceDiagram
 | 参与方 | 决定或保存什么 |
 | --- | --- |
 | 发起 App | 根据业务需要选择公开 Service 成员。部署时可以绑定 Service 标识，业务代码无需知道对端 IP、Host、通道或私有 handler |
-| 来源 OIC | 从实际 worker 连接识别本机实例及所属工作区（如有），把请求交给 OIS，并保存本机请求与发起实例的关联。App 自报的身份不能覆盖宿主识别结果 |
-| OIS | 将来源关联到获准的消费身份，校验 Service 和工作区边界（如有），按成员的固定 `channel / app / action` 决定目的地。为每次调用分配独立 `call_id`，记录可信发起方及预期执行连接 |
+| 来源 OIC | 从实际 worker 连接识别本机实例及执行范围，把请求交给 OIS，并保存本机请求与发起实例的关联。App 自报的身份不能覆盖宿主识别结果 |
+| OIS | 将来源关联到获准的消费身份，校验 Service、实例及访问范围，按成员的固定 `channel / app / action` 决定目的地。为每次调用分配独立 `call_id`，记录可信发起方及预期执行连接 |
 | 目标 OIC 与 App | OIC 按已发布绑定选择本机 worker，交付参数。目标 App 完成业务动作并沿原调用返回结果 |
 
 若 OCR 也在 Host A，仍经过同一套 OIS 校验和定向派发。OIC 不做本地跨 App 搜索或绕过 Service 执行。若 A 是在处理另一条 Action 时发起调用，子调用有自己的 ID，父调用 ID 只用于关联追踪。它不会授予父调用方、Host 或管理员的权限。事件触发的调用也不要求有父调用。
+
+### 组合调用与程序发布
+
+官方 [`code-mode` OIApp](../reference/code-mode.md) 在 Host 侧执行代码。临时组合由原调用者限定工具范围，子请求经 OIC 送入 OIS，按[受限委托](../reference/ois-access.md#delegation)在本域派发或交回原宿主。程序需要长期复用时，应用管理版本和依赖，OIC 负责登记可执行的修订，OIS 仍按普通 Service 成员发布。[发布时序图](../reference/code-mode.md#publication)展示从保存到另一位调用者取得结果的全过程。
 
 ## 故障与兼容边界
 

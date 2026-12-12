@@ -100,7 +100,7 @@ func TestConsumerPairingDiscoveryApprovalAndExecution(t *testing.T) {
 	f.must("POST", "/api/v1/exec", bearer, req, 403)
 	req["service"] = "workbench"
 	req["action"] = "linux_exec_command"
-	req["expected_source"] = Source{"other", "shell", "exec_command"}
+	req["expected_source"] = Source{Channel: "other", App: "shell", Action: "exec_command"}
 	if r := f.must("POST", "/api/v1/exec", bearer, req, 409); r.data["call_id"] != nil {
 		t.Fatal(r.raw)
 	}
@@ -144,7 +144,7 @@ func TestConsumerPairingDiscoveryApprovalAndExecution(t *testing.T) {
 func TestConsumerPairingExpiryLocalApprovalAndCatalogReadiness(t *testing.T) {
 	f := testFixture(t, func(c *Config) {
 		c.Admin.TokenEnv = ""
-		c.Services = map[string]Service{"offline": {Actions: []ServiceAction{{Name: "read", Source: Source{"windows-local", "unknown", "read"}}}}}
+		c.Services = map[string]Service{"offline": {Actions: []ServiceAction{{Name: "read", Source: Source{Channel: "windows-local", App: "unknown", Action: "read"}}}}}
 	})
 	r := f.must("GET", "/api/v1/consumer/services", "", nil, 200)
 	if !strings.Contains(r.raw, `"ready":false`) || !strings.Contains(r.raw, `"actions":[]`) {

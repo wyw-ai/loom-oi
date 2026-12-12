@@ -1,0 +1,62 @@
+version: 1
+app: {code: registry, version: "1.0.0"}
+runtime: {command: [./runtime/oiapp-registry]}
+service:
+  name: registry
+  actions: [search_packages, get_package, list_versions, resolve_package, search_bundles, get_bundle]
+actions:
+  search_packages:
+    description: Find immutable releases matching the requested platform. Returns summaries only.
+    input_schema: &filter
+      type: object
+      required: [keyword]
+      properties:
+        keyword: {type: string}
+        platform: {type: string}
+        arch: {type: string}
+        capability: {type: string}
+        limit: {type: integer}
+        cursor: {type: string}
+  search_bundles:
+    description: Search installable bundle summaries.
+    input_schema: *filter
+  get_package:
+    description: Fetch one package manifest and checked artifact reference.
+    input_schema: &selector
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        publisher: {type: string}
+        platform: {type: string}
+        arch: {type: string}
+        kind: {type: string}
+  get_bundle:
+    description: Fetch one bundle manifest and pinned package versions.
+    input_schema: *selector
+  list_versions:
+    description: List compatible published releases by name.
+    input_schema: *selector
+  resolve_package:
+    description: Resolve a unique platform-specific package or bundle.
+    input_schema:
+      <<: *selector
+      required: [name, platform, arch]
+  publish_package:
+    description: Record an immutable release after validating publisher, trusted artifact URL and File Store receipt.
+    input_schema:
+      type: object
+      properties: {manifest: {type: object}, artifact_ref: {type: object}}
+      required: [manifest, artifact_ref]
+  publish_bundle:
+    description: Publish an immutable bundle with fixed package digests.
+    input_schema:
+      type: object
+      properties: {manifest: {type: object}, artifact_ref: {type: object}}
+      required: [manifest]
+  deprecate_package:
+    description: Deprecate a release belonging to the authenticated publisher.
+    input_schema:
+      <<: *selector
+      required: [name, version]

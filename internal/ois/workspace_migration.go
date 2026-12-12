@@ -67,7 +67,7 @@ func (s *Server) associateLegacyLocked(state *persisted, host string, pub *works
 			for _, action := range workspaceActions[pkg.role] {
 				found := false
 				for _, member := range state.Services[id].Actions {
-					if member.Source == (Source{pub.Channel, pkg.code, action}) && member.Name == action+"__"+role.LegacyRootID[:12] {
+					if member.Source == (Source{Channel: pub.Channel, App: pkg.code, Action: action}) && member.Name == action+"__"+role.LegacyRootID[:12] {
 						found = true
 						break
 					}
