@@ -22,6 +22,18 @@ Host 承载 App，App 组织 Action。Host 和 Action 登记视图来自 OIC。S
 
 “Node”不作为 Host 的别名。未来若引入逻辑节点或负载池，需要单独定义；当前没有该实体。
 
+### 接入 Core 后的概念（目标）
+
+| 概念 | 在 OI 中的含义 |
+| --- | --- |
+| Event 与 Event 成员 | App 声明能够上报的事实类型。OIS 将获准的来源按发布名纳入 Service，消费者按可见范围订阅。[发布边界](../reference/service.md#event-members) |
+| Subscription | 持续有效的逻辑消费关系，包含来源范围、消费身份、修订和处理位置。目的地可为支持事件的 App、受权外部接收者或已有 Action。 |
+| Action 绑定 | 一种订阅投递方式。OIS 用获准的事实正文生成正常调用，旧 worker 仍只接收原有协议。 |
+| Ownership | 某个运行中的 OIS 进程暂时持有一项资源的关系。Channel 是 OI 定义的资源，Core 按域、逻辑端点和稳定资源键管理归属及代次。 |
+| 事实、命令、回执 | 一项已发生的变化、一次要求目标处理的请求、推进该请求的结果或进度。来源事实 ID、命令请求 ID 和设备调用 ID 各自独立。 |
+
+同一个 App 可以提供 Action、发布 Event，或者只主动订阅和调用。接入方式见[目标架构](../architecture/host-events.md)和[清单扩展](../reference/app-events.md)。
+
 ### 工作区目标中的身份
 
 [工作区管理与执行契约](../reference/ra-workspaces.md)扩展以上模型。一个 Host 上的管理 App 持有多个工作区定义。一个工作区以稳定 ID 标识，选择执行环境与 App 包。包可复用，每个项目中的实际实例独立登记。管理 Service 面向这些定义，执行 Service 每个工作区一份，发布该项目可用的实例成员。工作区名称、工具别名与磁盘路径均不承担身份识别。

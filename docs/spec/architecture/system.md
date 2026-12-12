@@ -21,6 +21,8 @@ flowchart LR
 
 Service 及其固定来源的成员由 OIS 管理。OIC 主动向 OIS 建立 WS/WSS 长连接，并通过 JSON Lines 与 App 的 worker 通信。业务结果沿原链返回。[Service 发布与调用](../reference/service.md)
 
+接入 Core 后，OIS 把调用处理与持有实际连接的进程分开。原客户端保留 HTTP 和 MCP，外部订阅者可接入 SSE。RA 原生路径直连所选 OIS 的 Redis。OIC 复用 WS/WSS 传递应用上报、订阅、主动调用及回执。已有 worker 仍可只处理 Action。[目标架构图与交互](host-events.md) · [事件触发已有 Action](host-events.md#action-binding) · [兼容性验收](../goals/host-events.md)
+
 | 模块 | 承担的状态与责任 | 实现位置 |
 | --- | --- | --- |
 | OIS | 持久通道、Service 与兼容配置，在线连接和登记快照、单次调用关联、消费访问检查 | `cmd/ois`、`internal/ois` |
@@ -36,7 +38,7 @@ Service 及其固定来源的成员由 OIS 管理。OIC 主动向 OIS 建立 WS/
 
 ### 工作区管理与执行（已确认目标）
 
-现行按 Host 组合的流程见[兼容说明](../reference/ra-workspaces.md#legacy)。下图描述目标机制。RA 通过同一份消费目录发现入口，管理和执行均复用 OIS 的 HTTP 调用。管理操作先保存期望状态，执行请求按当前获授权的实际绑定派发。
+现行按 Host 组合的流程见[兼容说明](../reference/ra-workspaces.md#legacy)。下图描述目标机制。RA 通过同一份消费目录发现入口。现行管理和执行使用 HTTP，接入 Core 后，RA 由原生命令和回执完成同一操作。管理操作先保存期望状态，执行请求按当前获授权的实际绑定派发。
 
 ```mermaid
 sequenceDiagram
@@ -83,7 +85,7 @@ HTTP 与 MCP 均通过 Service 中的固定成员调用 OIC 上的本地 worker�
 
 ## 一次命令与持续执行
 
-OIS 校验 Service 的访问规则与成员关系，取得当次固定来源并生成 `call_id`，通过在线通道发送 `invoke`。OIC 按本地定义适配输入并转给 worker，可信身份随 context 传递。
+现行 OIS 校验 Service 的访问规则与成员关系，取得当次固定来源并生成 `call_id`，通过在线通道发送 `invoke`。OIC 按本地定义适配输入并转给 worker，可信身份随 context 传递。
 
 worker 执行 `exec_command`，在本次等待窗口结束时返回输出。命令已结束时返回退出码；仍在执行时返回 `session_id`。消费者继续调用同组 `write_stdin`，每轮是新的调用，但操作同一个命令执行。空 `chars` 用于读取后续输出，非空输入需要原执行具有交互终端。
 

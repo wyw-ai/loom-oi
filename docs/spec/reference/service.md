@@ -13,7 +13,22 @@ Service 是本版 beta 的发布和访问单位。OIS 用同一份配置提供 R
 | Service | 一份可持久化的发布配置，包含成员、访问规则和协议发布选项。同一来源可被不同 Service 复用。 |
 | Service 成员 | 以 Service 内唯一的发布名引用固定的 `(channel, app, action)`。同名来源可分别命名。MCP 将成员呈现为 Tool。 |
 
-发布者选定来源后，Agent 以成员的发布名发起调用。OIS 检查访问规则、成员归属及来源可用性，再把请求路由到对应 OIC。OIC 与 worker 沿用已有的调用、回执和取消链路。Agent 可以依次调用不同 App。Service 的职责止于组合和发布 Action。
+发布者选定来源后，Agent 以成员的发布名发起调用。OIS 检查访问规则、成员归属及来源可用性，再把请求路由到对应 OIC。OIC 与 worker 沿用已有的调用、回执和取消链路。Agent 可以依次调用不同 App。现行版本只组合和发布 Action。
+
+<a id="event-members"></a>
+
+## 目标扩展 · Event 成员
+
+接入 Core 后，Service 仍是发布和访问单位。以下扩展待实现，后文的现行 API 示例不包含这些字段。
+
+| 成员 | 固定来源 | 授权目录与使用方式 |
+| --- | --- | --- |
+| Action | 通道、实际 App 实例、Action 名 | 发现发布名与入参契约。按消费权限调用，可作为订阅的执行目标。 |
+| Event | 通道、实际 App 实例、事件名 | 发现发布名与可见正文契约。按订阅范围取得事实，不生成可执行的 MCP Tool。 |
+
+OIS 维护成员种类和固定来源。相同包的不同实例、同机不同通道、同名但不同部署的成员不可互换。App 的本地声明只说明具备什么能力。OIC 登记真实实例，OIS 决定允许以哪个名称发布、谁可以订阅及可见字段。仅有 Action 调用权不自动获得 Event 读取权，反向也一样。原有只含 Action 的 Service 不用增加空事件列表。
+
+[事件到 Action 的绑定](../architecture/host-events.md#action-binding)由 OIS 的订阅管理维护，引用两端已发布成员，可跨 Service。成员改绑、授权变化或映射失效时，旧订阅不能自动向新目标发送数据。发布关系不包含脚本、业务判断或收件人的网络地址。[App 端声明示例](app-events.md)
 
 ## API
 

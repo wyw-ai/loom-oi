@@ -2,6 +2,8 @@
 
 本文描述 beta 当前实现的 OIS HTTP、MCP 和 OIC 接入接口。新部署使用 Service 管理固定来源、访问规则和 MCP 发布。旧 Tool、vMCP 管理路由继续服务于兼容配置。[Service 契约与迁移](service.md) · [配置参考](configuration.md) · [App 运行协议](app-runtime.md)
 
+[Core 原生通信及外部事件订阅](../architecture/host-events.md)属于待实现目标。外部 SSE 与 MCP 端点分开，原有 MCP 对 GET 的限制继续适用。RA 自身的 Run 流由 RA 提供。
+
 客户端通过实例发现、消费目录和配对接口接入 OIS。现行按 Host 组合的[工作区协议](ra-workspaces.md#legacy)和待实现的[独立管理与逐工作区发布](ra-workspaces.md)共用这些 HTTP 入口。
 
 第 7 节规定 `content.v1` 在 REST 和 MCP 中的成功回执，支持 Filesystem 等 App 返回原生图像。

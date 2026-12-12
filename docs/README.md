@@ -4,6 +4,8 @@ oi 让 Agent 调用不同机器上的受控能力，目前支持 HTTP API 与 MC
 
 RA 的 HTTP 接入已支持按 Host 聚合。新目标由官方 `workspace` App 管理同一 Host 上的多个工作区，OIS 按工作区独立发布，支持跨项目同时选用。[目标与验收](spec/goals/ra-workspaces.md) · [接口与执行边界](spec/reference/ra-workspaces.md)
 
+[OI 应用协作与 Core 接入目标](goal-shaping/current/host-events/design.md)已确认，待实现。可从[微信触发 Today Use 原有 Action](spec/goals/host-events.md#wechat-today-use)了解验收要求，或直接看[组件与数据流](spec/architecture/host-events.md)及[清单扩展](spec/reference/app-events.md)。
+
 按阅读目的选择入口：
 
 | 目录 | 用途 | 从这里开始 |

@@ -2,6 +2,8 @@
 
 **当前实现见[现有协议与迁移](#legacy)。以下章节规定已确认、尚待实现的工作区机制。** OI 负责工作区定义、实例、实际环境和发布。Remote Agent（RA）消费同一份 HTTP 目录，维护 Agent 和 Session 的选择。[目标与 MAC-WS-01](../goals/ra-workspaces.md#mac-ws-01) · [连接与配对协议](ois-api.md#消费者连接和配对)
 
+[接入 Core 的目标路径](../architecture/host-events.md#ownership)保留 HTTP 发现和配对。RA 原生调用与回执经目标 OIS 的 Redis 传递，管理和执行成员均须遵守相同的绑定、授权和结果核验规则。不能同时用 HTTP 再执行一遍。
+
 ## 哪些记录由谁维护
 
 | 对象 | 维护者 | 身份与职责 |
@@ -16,7 +18,7 @@
 
 ## 工作区管理入口
 
-OIC 在 Host 获准接入时登记管理 App，OIS 独立发布管理 Service。RA 用 `GET /api/v1/consumer/services` 找到有权访问的管理入口，再通过 `POST /api/v1/exec` 调用其管理 Action。无需 RA 直接访问 OIC、查询管理后台或先创建项目 Service。新 Host 的管理目录可以为空。最后一个工作区被停止或删除时，管理入口仍保留。
+OIC 在 Host 获准接入时登记管理 App，OIS 独立发布管理 Service。RA 用 `GET /api/v1/consumer/services` 找到有权访问的管理入口，再调用其管理 Action。HTTP 客户端使用 `POST /api/v1/exec`，接入 Core 的 RA 发送定向命令。无需 RA 直接访问 OIC、查询管理后台或先创建项目 Service。新 Host 的管理目录可以为空。最后一个工作区被停止或删除时，管理入口仍保留。
 
 下表约定管理 Action 名、输入语义与可核对的结果。它们属于同一个管理 Service。输入中的环境仅能引用该 Host 准许的目录或执行环境及其允许设置的选项。
 
@@ -78,7 +80,7 @@ OIS 根据已核验的托管关系在 `metadata.capabilities` 中发布用途声
 2. **在获授范围内选择。** Agent 默认允许选择全部已接入且获授权的工作区（含以后新增），也可限制为指定集合或禁用。普通 Service 默认手动选择。管理权限另授，Agent 默认关闭管理能力，显式获授后还需在该 Session 启用。Agent 可在允许范围内设置多个默认工作区和多个默认普通 Service。Session 创建时未指定的集合继承当时默认值，显式空集表示不选。此后可在 Agent 获授范围内分别增减，修改时未提交的集合保持原值。默认值变化和新增项目不追改已有 Session。无需主工作区。已选项离线时保留选择并标记不可用，新 Session 不得借默认值选入失效项。
 3. **先按来源核对，再命名。** 比较同一 OIS、Host、App 实例、Action、实际执行范围以及等价的有效权限。全部一致才去重，同时经普通 Service 与已选工作区提供时保留工作区入口。不同范围、不同权限或无法证明等价的来源分别保留，不扩大权限。工作区工具使用 `{workspace_alias}_{action}`，普通工具使用 `{service}_{action}`，`service` 默认取 Service ID，可指定稳定别名。`action` 取实际发布名，去重时仍核对底层来源。别名独立于显示名，冲突必须由用户明确解决，不能自动改名、合并异源工具或切换既有目标。
 4. **按 Run 装配。** 基础工具默认支持 direct 和 Code Mode，可调为仅 Code Mode。工作区扩展成员和普通 Service 默认通过 `search_tools` 查找后在 Code Mode 调用。两种方式共用同一工具身份、来源与授权。Run 启动固定当次选择、成员、来源和绑定修订。改选、增授权和新增 App 从下一 Run 生效。授权整个工作区时自动包含新增的获授成员，按成员授权时不扩大范围。变更不重写已开始的 Run，撤权立即阻断后续派发。
-5. **逐次核验。** RA 用受信快照构造 `POST /api/v1/exec` 的目标、预期来源和工作区绑定，模型只填业务参数。OIS 复核实例身份、当次权限、Service 成员、Host、工作区、预期来源和绑定修订，OIC 复核实际实例与执行范围。失配时拒绝调用，不能换项目、换默认 OIS 或改用另一个 Service。用 `call_id`、原来源和工作区绑定关联 RA ToolCall 与回执。结果未知时仅在执行方明确支持查询或幂等重交时恢复，其他情况保留未知状态。
+5. **逐次核验。** RA 用受信快照构造调用的目标、预期来源和工作区绑定，模型只填业务参数。OIS 复核实例身份、当次权限、Service 成员、Host、工作区、预期来源和绑定修订，OIC 复核实际实例与执行范围。失配时拒绝调用，不能换项目、换默认 OIS 或改用另一个 Service。用 `call_id`、原来源和工作区绑定关联 RA ToolCall 与回执。结果未知时仅在执行方明确支持查询或幂等重交时恢复，其他情况保留未知状态。
 6. **句柄不能跨范围复用。** `exec_command` 返回的进程句柄属于原实例、工作区和执行身份。`write_stdin` 复核归属，进程退出或 worker 重启后报告原句柄已结束或失效。终端句柄、RA Session ID 和工作区 ID 相互独立。
 
 ## 通过 Workspace 读取 Skills

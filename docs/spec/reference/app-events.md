@@ -1,0 +1,84 @@
+# OIApp v2 事件扩展
+
+**目标设计，待实现与验收。** 当前 OIC 按 [v1 清单和 worker 协议](app-runtime.md)加载应用。下文的 v2 清单用于设计和联调，不能直接交给只支持 v1 的 OIC。
+
+## 什么时候需要改 App
+
+| 需要的行为 | 应用作者和部署者各做什么 |
+| --- | --- |
+| 继续提供已有 Action | 直接保留 v1 包。升级 OIS 或 OIC 不要求改清单、代码、SDK 或握手。 |
+| 一条事件到了就调用已有 Action | 部署者将获准的订阅绑定到已发布的 Service 成员，必要时配置输入映射。只要参数兼容，Today Use 的 v1 worker 照常接收 `invoke`、返回结果，无需认识事件。[绑定规则](../architecture/host-events.md#action-binding) |
+| 应用自己产生事实 | 在 v2 的 `events` 中描述可发布的事件，worker 在事实发生时发布。微信无需知道 Today Use、规则引擎或其他接收方的地址。 |
+| 应用要自己决定订阅、取消或调用 | v2 worker 在运行中向 OIC 发出请求。规则引擎可随 watch 调整订阅，按需调用 OCR。同一事实可以独立触发 Today Use 的普通 Action。 |
+
+## 最小发布者
+
+下例只监听微信。OIC 加载时直接启动根 `runtime`，即使没有任何 Action，也不必等第一次工具调用。
+
+```yaml
+version: 2
+app:
+  code: wechat
+runtime:
+  command: ["./wechat-worker"]
+events:
+  message_received:
+    description: 收到一条微信消息
+    payload_schema:
+      type: object
+      required: [sender, content]
+      properties:
+        sender: {type: string}
+        content: {type: string}
+```
+
+该事件的一份业务正文如下。
+
+```json
+{"sender":"小林","content":"今晚八点开服"}
+```
+
+- `events` 是可选的发布目录，键为 App 内的事件名，可用 `description` 说明含义。OIC 按实际实例登记来源。OIS 可把它按原名或别名发布到 Service。示例的本地事件名为 `message_received`，授权目录中的 `wechat.message_received` 表示 Service `wechat` 的事件成员 `message_received`。只消费事件或主动调用其他 Service 的 App 可以省略这个目录。运行时订阅的类型不必声明为自己发布的事件。
+- `events.<事件名>.payload_schema` 描述该类型的业务正文。声明时，发送方按约定提供字段，接入端校验结构，字段不符时向发布者返回错误。来源实例、事件标识和交付信息由协议承载。正文中的 `sender` 是微信业务字段，不能替代 OIC 和 OIS 核验的发布身份。
+- v2 可同时提供 `actions` 和 `events`。没有 Action 的 App 必须有可启动的根 `runtime.command`，允许省略 `actions`，无需虚构一个空 Action。混合 App 可复用根 worker，已有 Action 的 runtime 覆盖仍按原规则执行。OIC 将动态订阅及在途请求关联到实际发起的实例和 worker，避免向同包所有进程广播。
+
+## 本机协议与 SDK
+
+App 继续使用 stdio JSON Lines 与 OIC 通信。SDK 可负责读写帧、关联请求、分派事件及接收回执，其他语言也可直接实现协议。应用无需接入 Redis、维护 OIS 连接或持有通道凭据。
+
+下面两段为独立应用的示意代码。函数签名、帧名和筛选表达式尚未定版。
+
+```js
+// 微信 worker。事件类型和正文与清单对应。
+await oi.publish("message_received", {
+  sender: "小林", content: "今晚八点开服"
+})
+```
+
+```js
+// 规则 worker。wechat 是目录中已获授权的来源 Service。
+const sub = await oi.subscribe("wechat", "message_received", onMessage)
+// 当规则不再需要这份订阅时才执行
+const stop = () => oi.unsubscribe(sub.id)
+
+// 另一次处理已经取得获准交给 OCR 的图片引用
+const text = await oi.call("vision", "recognize", {image_ref})
+```
+
+SDK 可以为原有的 Action 注册提供 `action` 辅助方法。`publish`、`subscribe`、`unsubscribe`、`call` 是新增的可选操作。订阅目标、调用对象和连接地址均无需作为新字段写入应用包。
+
+动态订阅由 OIS 核对来源、范围和接收方，生效后经目标 OIC 交给发起订阅的 worker。取消一份订阅只影响该订阅。发布受理、订阅生效、消费完成各自有独立含义。停止一条 watch 时，规则引擎仍应保留其他 watch 正在使用的共享订阅。
+
+主动调用指明 Service、已发布成员名和参数。OIC 核实发起实例，OIS 按该实例获准的消费身份校验绑定。调用回执只完成原请求，发起者无需订阅结果。调用 OCR 的权限与读取指定原件的权限分别校验。等待期间 SDK 或 worker 继续处理其他输入、回执和取消。[调用往返与失败语义](../architecture/host-events.md)
+
+## 协商与恢复
+
+1. **先识别清单。** v1 继续使用原来的 `start`、`ready` 和 handler 校验。即便旧 worker 严格拒绝未知字段，升级后的 OIC 也必须能加载它。v1 worker 不接收新事件帧。清单版本只决定怎样解析应用定义，不能代替运行时能力协商。
+2. **两段分别确认。** 对选择扩展的 worker，OIC 与 worker 在启动时确认支持的操作。OIC 与 OIS 在 WS/WSS 绑定时独立确认通道能力。只有两段都支持、实例已登记且授权通过的操作才能使用。未协商的能力向请求方明确报告不可用，不能向旧对端试发新帧。既有 Action 仍按原能力工作。
+3. **区分就绪和覆盖。** 本机 worker 就绪、OIS 确认实例登记、具体订阅生效是三个可分别核对的状态。断线重连后先恢复绑定和登记，再按逻辑订阅身份接续已确认的消费位置。来源无法补回时报告缺口。新进程不能凭复用实例名接收旧进程的私有调用回执。
+
+## 兼容性验收
+
+- 用严格解析旧握手的 v1 App 在升级的 OIC 上执行原调用。把微信事件绑定到它已有的 Action，再确认它实际收到的仍是原有的调用格式。
+- 加载上面的零 Action 包。微信主动发布一次，规则 App 收到事件，Today Use 收到普通调用。取消动态订阅再发布，Today Use 仍正常执行。
+- 分别让 worker 或 OIS 缺少扩展能力。验证旧调用可用，未协商的操作明确失败且旧连接不收到无法识别的帧。再恢复连接，核对订阅覆盖位置与缺口。

@@ -8,6 +8,7 @@ oi 的目标是让 Agent 调用不同机器上的受控能力。目前提供 HTT
 
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
+| OI 接入 Core 与应用协作 | [目标共识](../goal-shaping/current/host-events/design.md) · [验收](goals/host-events.md) · [目标架构与交互](architecture/host-events.md) | RA 原生接入、通道归属、独立订阅与 App 主动调用。[微信触发 Today Use 原有 Action](goals/host-events.md#wechat-today-use)为主验收。待实现 |
 | 管理 Host 工作区并接入 RA | [本轮设计](../goal-shaping/current/creator-workspace/design.md) · [目标与 Mac 双项目验收](goals/ra-workspaces.md) · [工作区契约](reference/ra-workspaces.md) | 现行按 Host 聚合。目标为独立管理 Service、每工作区一份执行 Service、包与多实例、项目及用户 Skills、多选与授权，待实现及联验 |
 | 实现创造者的管理工具与 Skill 读取 | [封板接口、配置与验收](goals/creator-workspace.md) · [设计快照](../goal-shaping/archive/creator-workspace/2026-11-24-service-skills/design.md) | `loom-oi` 盘点 Host 能力并管理 Service，`skills` 读取目标机现有目录。两款 App 已通过本地 OIS/OIC 集成测试 |
 | 核对首版终端能力 | [beta 目标与范围](goals/beta.md) | 首版终端流程、两端交付、Done 和证据 |
@@ -28,6 +29,7 @@ oi 的目标是让 Agent 调用不同机器上的受控能力。目前提供 HTT
 | [OIS API](reference/ois-api.md) | 已有管理、REST、MCP 与 OIC 接入接口，以及扩展版图像结果的 HTTP/MCP 映射 |
 | [OIS/OIC 配置](reference/configuration.md) | 启动配置、持久定义、HTTP/HTTPS、各范围 Token 与路径规则 |
 | [App YAML 与 runtime](reference/app-runtime.md) | Action Schema、参数适配、runtime 和 worker 生命周期，以及扩展版 `content.v1` 的协商、预算与兼容规则 |
+| [OIApp v2 事件扩展](reference/app-events.md) | 目标清单、纯事件 worker、SDK 示意与兼容协商。对照 [Service 事件成员](reference/service.md#event-members)和[事件到 Action 的绑定](architecture/host-events.md#action-binding) |
 | [终端 Action](reference/terminal-actions.md) | Bash/PowerShell 的参数、结果、会话、TTY、输出预算、取消与回收 |
 | [Filesystem 与 Browser](reference/oiapps/README.md) | 开发用输入输出、25 个 Action 的 YAML、主机配置、会话、失败回执和图像边界 |
 | [目录与工程约定](reference/repository.md) | 主工程与独立 App 模块、构建交付、文档、运行产物及验证入口 |

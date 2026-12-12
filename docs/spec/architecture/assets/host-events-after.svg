@@ -1,0 +1,604 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3540 1992" role="img" aria-labelledby="diagramTitle diagramDesc" lang="zh-CN">
+<title id="diagramTitle">目标架构 · 内嵌 Core 的 OIS 与主机应用</title>
+<desc id="diagramDesc">Remote Agent 内嵌 Core，直连目标 OIS 的 Redis Streams。外部客户端仍可用 HTTP、MCP 或 SSE。OIS 按授权和固定绑定处理命令，由持有目标通道的实例通过 WS 或 WSS 交给 OIC。微信应用经 OIC 发布事件。OIS 根据订阅分别调用 Today Use 已有 Action、向原生订阅的规则应用投递事件。规则命中后沿 OIC 上报 call_agent，RA 接收获准的命令。</desc>
+<defs><style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif;text-rendering:geometricPrecision}.mono{font-family:Consolas,"Microsoft YaHei",monospace}.flow{fill:none;stroke-width:4.6;stroke-linecap:round}.flow.r{stroke-dasharray:13 9}</style>
+<marker id="arrow-c" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#165CC7"/></marker>
+<marker id="arrow-r" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#B0550A"/></marker>
+<marker id="arrow-m" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#7640AD"/></marker>
+<marker id="arrow-e" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#007B64"/></marker>
+<marker id="arrow-x" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#B92B69"/></marker>
+</defs>
+<rect x="0" y="0" width="3540" height="1992" rx="0" fill="white" stroke="none" stroke-width="2.5" />
+<text x="46" y="60" font-size="24.5" font-weight="700" text-anchor="start" fill="#245887" letter-spacing="2.5">LOOM OI     /     C4 MODEL    ·    LEVEL 3      /      02   目标架构</text>
+<text x="46" y="146" font-size="60" font-weight="750" text-anchor="start" fill="#102D4D" >事件路由与主机应用协作</text>
+<text x="760" y="140" font-size="32" font-weight="550" text-anchor="start" fill="#58708A" >改造后 · 目标设计</text>
+<path class="flow c" d="M2050 110h65" stroke="#165CC7" marker-end="url(#arrow-c)"/>
+<text x="2134" y="119" font-size="26" font-weight="620" text-anchor="start" fill="#102D4D" >调用命令</text>
+<path class="flow r" d="M2332 110h65" stroke="#B0550A" marker-end="url(#arrow-r)"/>
+<text x="2416" y="119" font-size="26" font-weight="620" text-anchor="start" fill="#102D4D" >执行回执</text>
+<path class="flow m" d="M2614 110h65" stroke="#7640AD" marker-end="url(#arrow-m)"/>
+<text x="2698" y="119" font-size="26" font-weight="620" text-anchor="start" fill="#102D4D" >登记与订阅</text>
+<path class="flow e" d="M2896 110h65" stroke="#007B64" marker-end="url(#arrow-e)"/>
+<text x="2980" y="119" font-size="26" font-weight="620" text-anchor="start" fill="#102D4D" >应用事件</text>
+<path class="flow x" d="M3178 110h65" stroke="#B92B69" marker-end="url(#arrow-x)"/>
+<text x="3262" y="119" font-size="26" font-weight="620" text-anchor="start" fill="#102D4D" >规则产出</text>
+<g id="agent" class="container">
+<rect x="46" y="201" width="446" height="1612" rx="25" fill="#F5F8FC" stroke="#8299B6" stroke-width="2.7" stroke-dasharray="13 9"/>
+<g transform="translate(76 238)"><path d="M0 8 L22 -3 L44 8 L22 19 Z M0 8 V34 L22 46 L44 34 V8 M22 19V46" fill="none" stroke="#8299B6" stroke-width="3" stroke-linejoin="round"/></g>
+<text x="140" y="272" font-size="42" font-weight="730" text-anchor="start" fill="#102D4D" >Agent</text>
+<text x="464" y="269" font-size="20" font-weight="500" text-anchor="end" fill="#58708A" class="mono">[Container]</text>
+<path d="M74 308H464" stroke="#C5D6E6" stroke-width="2"/>
+</g>
+<g id="ois" class="container">
+<rect x="716" y="201" width="1734" height="1612" rx="25" fill="#F2F7FC" stroke="#4A7CAE" stroke-width="2.7" stroke-dasharray="13 9"/>
+<g transform="translate(746 238)"><path d="M0 8 L22 -3 L44 8 L22 19 Z M0 8 V34 L22 46 L44 34 V8 M22 19V46" fill="none" stroke="#4A7CAE" stroke-width="3" stroke-linejoin="round"/></g>
+<text x="810" y="272" font-size="42" font-weight="730" text-anchor="start" fill="#102D4D" >OIS</text>
+<text x="972" y="270" font-size="26" font-weight="540" text-anchor="start" fill="#415B77" >服务端   ·   同一逻辑部署可有多个进程，内部校验可随派发在进程内完成</text>
+<text x="2422" y="269" font-size="20" font-weight="500" text-anchor="end" fill="#58708A" class="mono">[Container]</text>
+<path d="M744 308H2422" stroke="#C5D6E6" stroke-width="2"/>
+</g>
+<g id="host" class="container">
+<rect x="2655" y="201" width="839" height="1612" rx="25" fill="#F5FAF9" stroke="#609B93" stroke-width="2.7" stroke-dasharray="13 9"/>
+<g transform="translate(2685 238)"><path d="M0 8 L22 -3 L44 8 L22 19 Z M0 8 V34 L22 46 L44 34 V8 M22 19V46" fill="none" stroke="#609B93" stroke-width="3" stroke-linejoin="round"/></g>
+<text x="2749" y="272" font-size="42" font-weight="730" text-anchor="start" fill="#102D4D" >Host</text>
+<text x="2911" y="270" font-size="26" font-weight="540" text-anchor="start" fill="#415B77" >主机端   ·   OIC 与本机应用</text>
+<text x="3466" y="269" font-size="20" font-weight="500" text-anchor="end" fill="#58708A" class="mono">[Container]</text>
+<path d="M2683 308H3466" stroke="#C5D6E6" stroke-width="2"/>
+</g>
+<text x="269" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >客户端</text>
+<text x="900" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >接入适配</text>
+<text x="1340" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >调用与订阅</text>
+<text x="1835" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >分发与归属</text>
+<text x="2289" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >主机连接</text>
+<text x="2811" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >OIC 进程</text>
+<text x="3279" y="359" font-size="26" font-weight="650" text-anchor="middle" fill="#415B77" >OIApp 进程</text>
+<text x="2552" y="360" font-size="25" font-weight="650" text-anchor="middle" fill="#245887" >WS / WSS</text>
+<text x="3016" y="360" font-size="24" font-weight="650" text-anchor="middle" fill="#245887" >本机协议</text>
+<!-- A single Remote Agent is shown at both ends of the client column. -->
+<g id="ra-toolcall" class="component">
+<rect x="78" y="392" width="382" height="214" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="269" y="432" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >Remote Agent  ·  内嵌 Core</text>
+<text x="269" y="483" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >工具调用</text>
+<text x="269" y="536" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >从工具绑定取得路由键</text>
+<text x="269" y="576" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >按请求关联 ToolCall</text>
+</g>
+<g id="http-client" class="component">
+<rect x="78" y="634" width="382" height="158" rx="18" fill="#FFFFFF" stroke="#91AEC9" stroke-width="2.5" />
+<text x="269" y="697" font-size="32" font-weight="700" text-anchor="middle" fill="#102D4D" >HTTP 客户端</text>
+<text x="269" y="750" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >查询目录或调用成员</text>
+</g>
+<g id="mcp-client" class="component">
+<rect x="78" y="820" width="382" height="158" rx="18" fill="#FFFFFF" stroke="#91AEC9" stroke-width="2.5" />
+<text x="269" y="883" font-size="32" font-weight="700" text-anchor="middle" fill="#102D4D" >MCP 客户端</text>
+<text x="269" y="936" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >发现和调用工具</text>
+</g>
+<g id="sse-client" class="component">
+<rect x="78" y="1040" width="382" height="344" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="269" y="1094" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >外部订阅方</text>
+<text x="269" y="1145" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >事件客户端</text>
+<text x="269" y="1210" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >通过 HTTP 建立订阅</text>
+<text x="269" y="1252" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >通过 SSE 接收通知</text>
+<path d="M108 1288H430" stroke="#C5D6E6" stroke-width="2"/>
+<text x="269" y="1340" font-size="25" font-weight="620" text-anchor="middle" fill="#007B64" >只接收获准的内容</text>
+</g>
+<g id="ra-inbound" class="component">
+<rect x="78" y="1442" width="382" height="334" rx="18" fill="#FFF9FC" stroke="#D799B7" stroke-width="2.5" />
+<text x="269" y="1498" font-size="22" font-weight="670" text-anchor="middle" fill="#B92B69" >同一 RA  ·  内嵌 Core</text>
+<text x="269" y="1549" font-size="33" font-weight="710" text-anchor="middle" fill="#102D4D" >接收入口命令</text>
+<text x="269" y="1617" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >核对来源和授权</text>
+<text x="269" y="1662" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >按自身规则选择会话</text>
+<text x="269" y="1707" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >决定是否启动 Run</text>
+</g>
+<g id="native-in" class="component">
+<rect x="750" y="392" width="300" height="214" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="900" y="432" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >OIS  ·  内嵌 Core</text>
+<text x="900" y="483" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >命令接入</text>
+<text x="900" y="536" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >核实来源和目标</text>
+<text x="900" y="576" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >接收命令并回执</text>
+</g>
+<g id="http-adapter" class="component">
+<rect x="750" y="634" width="300" height="158" rx="18" fill="#FFFFFF" stroke="#91AEC9" stroke-width="2.5" />
+<text x="900" y="697" font-size="32" font-weight="700" text-anchor="middle" fill="#102D4D" >HTTP API</text>
+<text x="900" y="750" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >目录与执行接口</text>
+</g>
+<g id="mcp-adapter" class="component">
+<rect x="750" y="820" width="300" height="158" rx="18" fill="#FFFFFF" stroke="#91AEC9" stroke-width="2.5" />
+<text x="900" y="883" font-size="32" font-weight="700" text-anchor="middle" fill="#102D4D" >MCP API</text>
+<text x="900" y="936" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >保留工具调用协议</text>
+</g>
+<g id="sse-adapter" class="component">
+<rect x="750" y="1040" width="300" height="344" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="900" y="1094" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >外部接入</text>
+<text x="900" y="1145" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >SSE 事件流</text>
+<text x="900" y="1210" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >校验订阅请求</text>
+<text x="900" y="1252" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >保持客户端连接</text>
+<path d="M778 1288H1022" stroke="#C5D6E6" stroke-width="2"/>
+<text x="900" y="1340" font-size="25" font-weight="620" text-anchor="middle" fill="#007B64" >推送获准事件</text>
+</g>
+<g id="native-out" class="component">
+<rect x="750" y="1442" width="300" height="334" rx="18" fill="#FFF9FC" stroke="#D799B7" stroke-width="2.5" />
+<text x="900" y="1498" font-size="22" font-weight="670" text-anchor="middle" fill="#B92B69" >OIS  ·  内嵌 Core</text>
+<text x="900" y="1549" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >入口调用</text>
+<text x="900" y="1617" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >按已授权的绑定</text>
+<text x="900" y="1662" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >投递到目标 RA</text>
+<text x="900" y="1707" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >保留来源关联</text>
+</g>
+<!-- OIS decides the service binding and the authorized event recipients. -->
+<g id="ois-call" class="component">
+<rect x="1170" y="392" width="340" height="586" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="1340" y="439" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >OIS  ·  共用校验</text>
+<text x="1340" y="490" font-size="31" font-weight="710" text-anchor="middle" fill="#102D4D" >Service 调用</text>
+<text x="1340" y="559" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >核验消费身份与权限</text>
+<text x="1340" y="599" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >核对成员和预期来源</text>
+<path d="M1195 641H1485" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1340" y="698" font-size="29" font-weight="680" text-anchor="middle" fill="#165CC7" >固定执行目标</text>
+<text x="1340" y="746" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >通道、应用和 Action</text>
+<text x="1340" y="786" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >核对工作区与修订</text>
+<path d="M1195 826H1485" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1340" y="875" font-size="29" font-weight="680" text-anchor="middle" fill="#B0550A" >原调用回执</text>
+<text x="1340" y="930" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >关联请求与 call_id</text>
+</g>
+<g id="ois-subscriptions" class="component">
+<rect x="1170" y="1019" width="340" height="757" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="1340" y="1060" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >OIS  ·  订阅处理</text>
+<text x="1340" y="1111" font-size="32" font-weight="710" text-anchor="middle" fill="#102D4D" >核验与匹配</text>
+<text x="1340" y="1160" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >按类型、范围分别投递</text>
+<path d="M1195 1195H1485" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1340" y="1250" font-size="29" font-weight="680" text-anchor="middle" fill="#165CC7" >绑定已有 Action</text>
+<text x="1340" y="1301" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >核权并映射参数</text>
+<text x="1340" y="1341" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >按绑定生成独立命令</text>
+<path d="M1195 1382H1485" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1340" y="1438" font-size="29" font-weight="680" text-anchor="middle" fill="#007B64" >原生应用订阅</text>
+<text x="1340" y="1487" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >登记规则应用的订阅</text>
+<text x="1340" y="1527" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >匹配后定向发送事实</text>
+<path d="M1195 1570H1485" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1340" y="1626" font-size="29" font-weight="680" text-anchor="middle" fill="#B92B69" >规则产出</text>
+<text x="1340" y="1675" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >核验来源与可达范围</text>
+<text x="1340" y="1715" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >按授权转送新命令</text>
+</g>
+<g id="core" class="component">
+<rect x="1650" y="392" width="370" height="1384" rx="18" fill="#FCFAFF" stroke="#BCA1DA" stroke-width="2.5" />
+<text x="1835" y="439" font-size="22" font-weight="670" text-anchor="middle" fill="#7640AD" >OIS  ·  内嵌 Core</text>
+<text x="1835" y="490" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >事件调度</text>
+<text x="1835" y="555" font-size="30" font-weight="700" text-anchor="middle" fill="#7640AD" >Subscription</text>
+<text x="1835" y="604" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >按消息类型和范围</text>
+<text x="1835" y="644" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >选择逻辑处理器</text>
+<path d="M1681 685H1989" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1835" y="741" font-size="30" font-weight="700" text-anchor="middle" fill="#7640AD" >Ownership</text>
+<text x="1835" y="791" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >按资源键找到持有者</text>
+<text x="1835" y="833" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >核对实例、代次与租约</text>
+<path d="M1681 877H1989" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1835" y="936" font-size="29" font-weight="680" text-anchor="middle" fill="#007B64" >登记与上报</text>
+<text x="1835" y="987" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >接入可信的连接变化</text>
+<text x="1835" y="1029" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >和应用上报的事实</text>
+<path d="M1681 1071H1989" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1835" y="1131" font-size="29" font-weight="680" text-anchor="middle" fill="#007B64" >独立投递</text>
+<text x="1835" y="1180" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >订阅分开确认与恢复</text>
+<text x="1835" y="1222" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >按目标资源定向交付</text>
+<path d="M1681 1263H1989" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1835" y="1323" font-size="29" font-weight="680" text-anchor="middle" fill="#B0550A" >请求与回执</text>
+<text x="1835" y="1372" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >命令按原请求去重</text>
+<text x="1835" y="1414" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >回执按原路径返回</text>
+<path d="M1681 1458H1989" stroke="#C5D6E6" stroke-width="2"/>
+<text x="1835" y="1518" font-size="29" font-weight="680" text-anchor="middle" fill="#7640AD" >资源交接</text>
+<text x="1835" y="1567" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >重连后重新取得归属</text>
+<text x="1835" y="1612" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >旧代停止派发</text>
+<text x="1835" y="1657" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >结果未知时核对原执行</text>
+<text x="1835" y="1702" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >不能自动重做</text>
+</g>
+<g id="channel-manager" class="component">
+<rect x="2160" y="392" width="258" height="1384" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="2289" y="439" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >OIS  ·  保留</text>
+<text x="2289" y="490" font-size="32" font-weight="710" text-anchor="middle" fill="#102D4D" >通道管理</text>
+<text x="2289" y="554" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >只消费发往</text>
+<text x="2289" y="593" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >本实例持有的</text>
+<text x="2289" y="632" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >目标通道的投递</text>
+<path d="M2182 673H2396" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2289" y="729" font-size="28" font-weight="680" text-anchor="middle" fill="#7640AD" >OIC 接入</text>
+<text x="2289" y="779" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >认证通道与主机</text>
+<text x="2289" y="819" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >核验能力登记</text>
+<text x="2289" y="859" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >申请或续期归属</text>
+<path d="M2182 900H2396" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2289" y="956" font-size="28" font-weight="680" text-anchor="middle" fill="#007B64" >上行发布</text>
+<text x="2289" y="1006" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >核验帧与来源</text>
+<text x="2289" y="1046" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >发布事实、登记</text>
+<text x="2289" y="1086" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >请求和执行回执</text>
+<path d="M2182 1128H2396" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2289" y="1186" font-size="28" font-weight="680" text-anchor="middle" fill="#165CC7" >下行派发</text>
+<text x="2289" y="1238" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >复核绑定与代次</text>
+<text x="2289" y="1278" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >只写入目标通道</text>
+<text x="2289" y="1318" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >对应的连接</text>
+<path d="M2182 1362H2396" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2289" y="1422" font-size="28" font-weight="680" text-anchor="middle" fill="#7640AD" >连接维护</text>
+<text x="2289" y="1471" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >按通道保留连接</text>
+<text x="2289" y="1511" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >上下行复用</text>
+<text x="2289" y="1551" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >同一条 WS / WSS</text>
+<path d="M2182 1590H2396" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2289" y="1644" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >断线停止派发</text>
+<text x="2289" y="1684" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >释放当前归属</text>
+<text x="2289" y="1724" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >更新在线状态</text>
+</g>
+<!-- Host A publishes facts. Host B receives two independently authorized deliveries. -->
+<g id="oic-a" class="component">
+<rect x="2685" y="392" width="252" height="763" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="2811" y="439" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >Host A</text>
+<text x="2811" y="490" font-size="35" font-weight="710" text-anchor="middle" fill="#102D4D" >OIC</text>
+<text x="2811" y="554" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >派发到本机实例</text>
+<text x="2811" y="594" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >关联执行回执</text>
+<path d="M2708 637H2914" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2811" y="693" font-size="28" font-weight="680" text-anchor="middle" fill="#7640AD" >主机登记</text>
+<text x="2811" y="741" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >登记应用和能力</text>
+<text x="2811" y="781" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >保持连接</text>
+<path d="M2708 824H2914" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2811" y="882" font-size="28" font-weight="680" text-anchor="middle" fill="#007B64" >事件上报</text>
+<text x="2811" y="934" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >从本机连接</text>
+<text x="2811" y="976" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >识别来源实例</text>
+<text x="2811" y="1018" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >经原通道上报</text>
+<text x="2811" y="1060" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >无需指定订阅方</text>
+</g>
+<g id="filesystem" class="component">
+<rect x="3095" y="392" width="367" height="273" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="3278" y="439" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >Host A  ·  已有 Action</text>
+<text x="3278" y="490" font-size="33" font-weight="710" text-anchor="middle" fill="#102D4D" >Filesystem OIApp</text>
+<text x="3278" y="554" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >执行文件读取</text>
+<text x="3278" y="597" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >返回结果或错误</text>
+</g>
+<g id="wechat" class="component">
+<rect x="3095" y="837" width="367" height="318" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="3278" y="893" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >Host A  ·  v2 事件来源</text>
+<text x="3278" y="944" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >微信 OIApp</text>
+<text x="3278" y="1006" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >群里出现新消息</text>
+<text x="3278" y="1050" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >向本机 OIC 发布事实</text>
+<text x="3278" y="1094" font-size="26" font-weight="500" text-anchor="middle" fill="#415B77" >无需知道谁会处理</text>
+</g>
+<g id="oic-b" class="component">
+<rect x="2685" y="1197" width="252" height="579" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="2811" y="1243" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >Host B</text>
+<text x="2811" y="1294" font-size="35" font-weight="710" text-anchor="middle" fill="#102D4D" >OIC</text>
+<text x="2811" y="1351" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >按命令调用</text>
+<text x="2811" y="1391" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >已有 Action</text>
+<path d="M2708 1430H2914" stroke="#C5D6E6" stroke-width="2"/>
+<text x="2811" y="1488" font-size="28" font-weight="680" text-anchor="middle" fill="#007B64" >原生订阅</text>
+<text x="2811" y="1538" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >转发订阅请求</text>
+<text x="2811" y="1581" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >按实例交付事件</text>
+<text x="2811" y="1624" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >将规则产出</text>
+<text x="2811" y="1667" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >沿原连接上报</text>
+</g>
+<g id="today-use" class="component">
+<rect x="3095" y="1197" width="367" height="237" rx="18" fill="#FFFFFF" stroke="#86ABDA" stroke-width="2.5" />
+<text x="3278" y="1241" font-size="22" font-weight="670" text-anchor="middle" fill="#165CC7" >Host B  ·  v1 已有 Action</text>
+<text x="3278" y="1292" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >Today Use</text>
+<text x="3278" y="1351" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >invoke 调用 record_message</text>
+<text x="3278" y="1393" font-size="24" font-weight="500" text-anchor="middle" fill="#415B77" >无需编写订阅代码</text>
+</g>
+<g id="rule-app" class="component">
+<rect x="3095" y="1464" width="367" height="312" rx="18" fill="#F6FCFA" stroke="#64B49F" stroke-width="2.5" />
+<text x="3278" y="1513" font-size="22" font-weight="670" text-anchor="middle" fill="#007B64" >Host B  ·  v2 原生订阅</text>
+<text x="3278" y="1564" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >规则 OIApp</text>
+<text x="3278" y="1625" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >订阅微信消息并执行规则</text>
+<text x="3278" y="1668" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >命中后主动上报</text>
+<text x="3278" y="1711" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >新的 call_agent 请求</text>
+</g>
+<!-- Data flow. Each line crosses exactly one component boundary. -->
+<g id="ra-command-0" class="edge">
+<path d="M460 461H750" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="460" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="605" y="446" font-size="24" font-weight="650" text-anchor="middle" fill="#165CC7" >工具调用 · 命令</text>
+</g>
+<g id="ra-command-1" class="edge">
+<path d="M1050 461H1170" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="1050" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="1110" y="446" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >请求</text>
+</g>
+<g id="ra-command-2" class="edge">
+<path d="M1510 461H1650" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="1510" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="1580" y="446" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >定向命令</text>
+</g>
+<g id="ra-command-3" class="edge">
+<path d="M2020 461H2160" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2020" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="2090" y="446" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >目标 A</text>
+</g>
+<g id="ra-command-4" class="edge">
+<path d="M2418 461H2685" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2418" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="2551.5" y="446" font-size="24" font-weight="650" text-anchor="middle" fill="#165CC7" >invoke</text>
+</g>
+<g id="ra-command-5" class="edge">
+<path d="M2937 461H3095" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2937" cy="461" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="3016" y="446" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >读取文件</text>
+</g>
+<g id="ra-receipt-0" class="edge">
+<path d="M750 564H460" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="750" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="605" y="601" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >原请求回执</text>
+</g>
+<g id="ra-receipt-1" class="edge">
+<path d="M1170 564H1050" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1170" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1110" y="601" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="ra-receipt-2" class="edge">
+<path d="M1650 564H1510" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1650" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1580" y="601" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="ra-receipt-3" class="edge">
+<path d="M2160 564H2020" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2160" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2090" y="601" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >上报回执</text>
+</g>
+<g id="ra-receipt-4" class="edge">
+<path d="M2685 564H2418" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2685" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2551.5" y="601" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >result / error</text>
+</g>
+<g id="ra-receipt-5" class="edge">
+<path d="M3095 564H2937" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="3095" cy="564" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="3016" y="601" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >执行结果</text>
+</g>
+<text x="605" y="521" font-size="24" font-weight="680" text-anchor="middle" fill="#245887" >目标 OIS 的 Redis</text>
+<g id="http-call-0" class="edge">
+<path d="M460 677H750" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="460" cy="677" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="605" y="662" font-size="24" font-weight="650" text-anchor="middle" fill="#165CC7" >POST 执行请求</text>
+</g>
+<g id="http-call-1" class="edge">
+<path d="M1050 677H1170" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="1050" cy="677" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="1110" y="662" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >调用</text>
+</g>
+<g id="http-response-0" class="edge">
+<path d="M750 752H460" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="750" cy="752" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="605" y="785" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >HTTP 响应</text>
+</g>
+<g id="http-response-1" class="edge">
+<path d="M1170 752H1050" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1170" cy="752" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1110" y="785" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >结果</text>
+</g>
+<g id="mcp-call-0" class="edge">
+<path d="M460 863H750" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="460" cy="863" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="605" y="848" font-size="24" font-weight="650" text-anchor="middle" fill="#165CC7" >tools/call</text>
+</g>
+<g id="mcp-call-1" class="edge">
+<path d="M1050 863H1170" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="1050" cy="863" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="1110" y="848" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >调用</text>
+</g>
+<g id="mcp-response-0" class="edge">
+<path d="M750 938H460" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="750" cy="938" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="605" y="971" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >MCP 结果</text>
+</g>
+<g id="mcp-response-1" class="edge">
+<path d="M1170 938H1050" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1170" cy="938" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1110" y="971" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >结果</text>
+</g>
+<g id="acquire-3" class="edge">
+<path d="M2160 750H2020" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="2160" cy="750" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="2090" y="735" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >登记</text>
+</g>
+<g id="acquire-4" class="edge">
+<path d="M2685 750H2418" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="2685" cy="750" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="2551.5" y="735" font-size="24" font-weight="650" text-anchor="middle" fill="#7640AD" >绑定与能力登记</text>
+</g>
+<g id="generation-3" class="edge">
+<path d="M2020 826H2160" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="2020" cy="826" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="2090" y="811" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >授予代次</text>
+</g>
+<g id="fact-2" class="edge">
+<path d="M1650 1057H1510" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="1650" cy="1057" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="1580" y="1042" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >微信事件</text>
+</g>
+<g id="fact-3" class="edge">
+<path d="M2160 1057H2020" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="2160" cy="1057" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="2090" y="1042" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >发布事实</text>
+</g>
+<g id="fact-4" class="edge">
+<path d="M2685 1057H2418" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="2685" cy="1057" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="2551.5" y="1042" font-size="24" font-weight="650" text-anchor="middle" fill="#007B64" >微信消息事件</text>
+</g>
+<g id="fact-5" class="edge">
+<path d="M3095 1057H2937" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="3095" cy="1057" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="3016" y="1042" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >上报事实</text>
+</g>
+<g id="published-3" class="edge">
+<path d="M2020 1124H2160" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2020" cy="1124" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2090" y="1109" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >已收件</text>
+</g>
+<g id="published-4" class="edge">
+<path d="M2418 1124H2685" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2418" cy="1124" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2551.5" y="1109" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >收件确认</text>
+</g>
+<g id="published-5" class="edge">
+<path d="M2937 1124H3095" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2937" cy="1124" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="3016" y="1109" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >已收件</text>
+</g>
+<g id="subscribe-0" class="edge">
+<path d="M460 1140H750" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="460" cy="1140" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="605" y="1125" font-size="24" font-weight="650" text-anchor="middle" fill="#7640AD" >HTTP 订阅请求</text>
+</g>
+<g id="subscribe-1" class="edge">
+<path d="M1050 1140H1170" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="1050" cy="1140" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="1110" y="1125" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >订阅</text>
+</g>
+<g id="sse-0" class="edge">
+<path d="M750 1296H460" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="750" cy="1296" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="605" y="1281" font-size="24" font-weight="650" text-anchor="middle" fill="#007B64" >SSE · 事件通知</text>
+</g>
+<g id="sse-1" class="edge">
+<path d="M1170 1296H1050" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="1170" cy="1296" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="1110" y="1281" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >通知</text>
+</g>
+<g id="existing-2" class="edge">
+<path d="M1510 1274H1650" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="1510" cy="1274" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="1580" y="1259" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >调用命令</text>
+</g>
+<g id="existing-3" class="edge">
+<path d="M2020 1274H2160" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2020" cy="1274" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="2090" y="1259" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >目标 B</text>
+</g>
+<g id="existing-4" class="edge">
+<path d="M2418 1274H2685" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2418" cy="1274" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="2551.5" y="1259" font-size="24" font-weight="650" text-anchor="middle" fill="#165CC7" >invoke</text>
+</g>
+<g id="existing-5" class="edge">
+<path d="M2937 1274H3095" class="flow c" stroke="#165CC7" marker-end="url(#arrow-c)" />
+<circle cx="2937" cy="1274" r="6" fill="white" stroke="#165CC7" stroke-width="3.5"/>
+<text x="3016" y="1259" font-size="21" font-weight="650" text-anchor="middle" fill="#165CC7" >invoke</text>
+</g>
+<g id="existing-result-2" class="edge">
+<path d="M1650 1372H1510" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1650" cy="1372" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1580" y="1408" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="existing-result-3" class="edge">
+<path d="M2160 1372H2020" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2160" cy="1372" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2090" y="1408" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="existing-result-4" class="edge">
+<path d="M2685 1372H2418" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2685" cy="1372" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2551.5" y="1408" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >result / error</text>
+</g>
+<g id="existing-result-5" class="edge">
+<path d="M3095 1372H2937" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="3095" cy="1372" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="3016" y="1408" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >执行结果</text>
+</g>
+<g id="app-sub-2" class="edge">
+<path d="M1650 1519H1510" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="1650" cy="1519" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="1580" y="1504" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >订阅</text>
+</g>
+<g id="app-sub-3" class="edge">
+<path d="M2160 1519H2020" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="2160" cy="1519" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="2090" y="1504" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >登记订阅</text>
+</g>
+<g id="app-sub-4" class="edge">
+<path d="M2685 1519H2418" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="2685" cy="1519" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="2551.5" y="1504" font-size="24" font-weight="650" text-anchor="middle" fill="#7640AD" >订阅请求</text>
+</g>
+<g id="app-sub-5" class="edge">
+<path d="M3095 1519H2937" class="flow m" stroke="#7640AD" marker-end="url(#arrow-m)" />
+<circle cx="3095" cy="1519" r="6" fill="white" stroke="#7640AD" stroke-width="3.5"/>
+<text x="3016" y="1504" font-size="21" font-weight="650" text-anchor="middle" fill="#7640AD" >订阅</text>
+</g>
+<g id="deliver-2" class="edge">
+<path d="M1510 1616H1650" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="1510" cy="1616" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="1580" y="1601" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >投递</text>
+</g>
+<g id="deliver-3" class="edge">
+<path d="M2020 1616H2160" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="2020" cy="1616" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="2090" y="1601" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >目标 B</text>
+</g>
+<g id="deliver-4" class="edge">
+<path d="M2418 1616H2685" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="2418" cy="1616" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="2551.5" y="1601" font-size="24" font-weight="650" text-anchor="middle" fill="#007B64" >应用事件</text>
+</g>
+<g id="deliver-5" class="edge">
+<path d="M2937 1616H3095" class="flow e" stroke="#007B64" marker-end="url(#arrow-e)" />
+<circle cx="2937" cy="1616" r="6" fill="white" stroke="#007B64" stroke-width="3.5"/>
+<text x="3016" y="1601" font-size="21" font-weight="650" text-anchor="middle" fill="#007B64" >微信消息</text>
+</g>
+<g id="call-agent-0" class="edge">
+<path d="M750 1680H460" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="750" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="605" y="1665" font-size="24" font-weight="650" text-anchor="middle" fill="#B92B69" >call_agent 命令</text>
+</g>
+<g id="call-agent-1" class="edge">
+<path d="M1170 1680H1050" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="1170" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="1110" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >命令</text>
+</g>
+<g id="call-agent-2" class="edge">
+<path d="M1650 1680H1510" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="1650" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="1580" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >请求</text>
+</g>
+<g id="call-agent-3" class="edge">
+<path d="M2160 1680H2020" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="2160" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="2090" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >转交请求</text>
+</g>
+<g id="call-agent-4" class="edge">
+<path d="M2685 1680H2418" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="2685" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="2551.5" y="1665" font-size="24" font-weight="650" text-anchor="middle" fill="#B92B69" >规则产出</text>
+</g>
+<g id="call-agent-5" class="edge">
+<path d="M3095 1680H2937" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
+<circle cx="3095" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
+<text x="3016" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >call_agent</text>
+</g>
+<g id="accepted-0" class="edge">
+<path d="M460 1748H750" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="460" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="605" y="1733" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >定向回执</text>
+</g>
+<g id="accepted-1" class="edge">
+<path d="M1050 1748H1170" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1050" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1110" y="1733" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="accepted-2" class="edge">
+<path d="M1510 1748H1650" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="1510" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="1580" y="1733" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="accepted-3" class="edge">
+<path d="M2020 1748H2160" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2020" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2090" y="1733" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<g id="accepted-4" class="edge">
+<path d="M2418 1748H2685" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2418" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="2551.5" y="1733" font-size="24" font-weight="650" text-anchor="middle" fill="#B0550A" >请求回执</text>
+</g>
+<g id="accepted-5" class="edge">
+<path d="M2937 1748H3095" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />
+<circle cx="2937" cy="1748" r="6" fill="white" stroke="#B0550A" stroke-width="3.5"/>
+<text x="3016" y="1733" font-size="21" font-weight="650" text-anchor="middle" fill="#B0550A" >回执</text>
+</g>
+<text x="605" y="1603" font-size="24" font-weight="650" text-anchor="middle" fill="#245887" >同一 Redis 通路</text>
+<path d="M46 1850H3494" stroke="#C5D6E6" stroke-width="2"/>
+<text x="46" y="1907" font-size="26" font-weight="730" text-anchor="start" fill="#102D4D" >原生调用</text>
+<text x="200" y="1907" font-size="24" font-weight="500" text-anchor="start" fill="#415B77" >RA 与 OIS 各自内嵌 Core，经目标 OIS 的 Redis Streams 双向通信。回执按原请求关联，入口命令另行处理。</text>
+<text x="46" y="1958" font-size="26" font-weight="730" text-anchor="start" fill="#102D4D" >外部接入</text>
+<text x="200" y="1958" font-size="24" font-weight="500" text-anchor="start" fill="#415B77" >HTTP 与 MCP 仍可独立调用。SSE 向外部客户端推送获准事件，主机应用沿用 OIC 的 WS / WSS 连接。</text>
+<text x="1810" y="1907" font-size="26" font-weight="730" text-anchor="start" fill="#102D4D" >通道归属</text>
+<text x="1962" y="1907" font-size="24" font-weight="500" text-anchor="start" fill="#415B77" >A、B 代表不同主机。OIS 按已绑定通道定位连接，只有持有该通道有效代次的实例可以派发。</text>
+<text x="1810" y="1958" font-size="26" font-weight="730" text-anchor="start" fill="#102D4D" >两种接收</text>
+<text x="1962" y="1958" font-size="24" font-weight="500" text-anchor="start" fill="#415B77" >同一微信事件触发两份独立投递。OIS 通过绑定调用 Today Use 的已有动作，规则应用自行订阅并接收事件。</text>
+</svg>

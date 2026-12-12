@@ -1,5 +1,7 @@
 # App 定义、参数绑定与 worker 运行时
 
+本文说明现行 v1。旧包继续使用原清单和握手。纯事件 worker、发布、动态订阅和主动调用见 [OIApp v2 事件扩展（目标设计，待实现）](app-events.md)。
+
 本文规定当前 beta 的本地 App 格式、OIC 参数适配、stdio worker 协议及加载生命周期。OIS 中的 Tool 定义与固定来源见 [OIS API](ois-api.md)，OIC 本机配置见[配置参考](configuration.md)，管理命令见 [CLI](cli.md)。Bash / PowerShell 的业务参数、执行句柄与资源限额见[终端 Actions](terminal-actions.md)。
 
 第 7 节规定本分支实现的 `content.v1` 结果契约。旧 beta 只交付 JSON。两个新 App 的 Action 和机器契约见[官方 oiapp 参考](oiapps/README.md)。
