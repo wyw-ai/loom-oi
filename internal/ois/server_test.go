@@ -340,6 +340,63 @@ func TestExecUsesFixedSourceAndPreservesBusinessValues(t *testing.T) {
 	f.must("POST", "/api/v1/exec", "secret-consumer", map[string]any{"vmcp": "workbench", "tool": "linux_exec_command", "arguments": map[string]any{}, "host_id": "windows-local"}, 400)
 }
 
+func TestServiceIdempotencyScopedByPrincipalAndService(t *testing.T) {
+	f := testFixture(t, func(cfg *Config) {
+		cfg.VMCPS["second"] = cfg.VMCPS["workbench"]
+	})
+	c := f.connect("linux-151")
+	f.s.mu.Lock()
+	f.s.state.ConsumerGrants = map[string]consumerGrant{
+		secretDigest("other-consumer"): {
+			ID: "other", Services: map[string]Access{"workbench": f.s.state.Services["workbench"].Access},
+		},
+	}
+	f.s.mu.Unlock()
+	invoke := func(service, bearer, key, cmd string) protocol.Frame {
+		t.Helper()
+		done := make(chan reply, 1)
+		go func() {
+			done <- f.request("POST", "/api/v1/exec", bearer, map[string]any{
+				"service": service, "action": "linux_exec_command",
+				"arguments": map[string]any{"cmd": cmd}, "idempotency_key": key,
+			}, nil)
+		}()
+		frame := readTestFrame(t, c)
+		if frame.Type != "invoke" || frame.Input["idempotency_key"] != nil || frame.Input["cmd"] != cmd {
+			t.Fatalf("unexpected invocation: %+v", frame)
+		}
+		if err := c.WriteJSON(protocol.ResultFrame(frame.CallID, map[string]any{"ok": true})); err != nil {
+			t.Fatal(err)
+		}
+		if r := awaitReply(t, done); r.status != 200 {
+			t.Fatalf("unexpected reply: %+v", r)
+		}
+		return frame
+	}
+	const key = "release-key"
+	first := invoke("workbench", "secret-consumer", key, "deploy")
+	retry := invoke("workbench", "secret-consumer", key, "deploy")
+	stable := first.Context.IdempotencyKey
+	if len(stable) != 64 || stable == key || retry.Context.IdempotencyKey != stable || retry.CallID == first.CallID {
+		t.Fatalf("fresh call IDs must preserve a derived key: %+v %+v", first, retry)
+	}
+	if invoke("workbench", "secret-consumer", key, "different").Context.IdempotencyKey != stable {
+		t.Fatal("changed arguments must reach the App under the same key for conflict detection")
+	}
+	for _, other := range []protocol.Frame{
+		invoke("workbench", "other-consumer", key, "deploy"),
+		invoke("second", "secret-consumer", key, "deploy"),
+		invoke("workbench", "secret-consumer", "another-key", "deploy"),
+	} {
+		if other.Context.IdempotencyKey == stable || other.Context.IdempotencyKey == "" {
+			t.Fatal("key scopes collided")
+		}
+	}
+	if invoke("workbench", "secret-consumer", "", "deploy").Context.IdempotencyKey != "" {
+		t.Fatal("missing key was synthesized")
+	}
+}
+
 func TestAcceptedCallKeepsConfigurationSnapshot(t *testing.T) {
 	f := testFixture(t, nil)
 	c := f.connect("linux-151")

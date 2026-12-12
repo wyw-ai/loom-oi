@@ -67,7 +67,7 @@ func TestWorkerProcess(t *testing.T) {
 				result.ResultFormat = protocol.FormatContent
 				send(result)
 			case "echo":
-				send(protocol.ResultFrame(f.CallID, map[string]any{"pid": os.Getpid(), "input": f.Input, "config": config, "token": os.Getenv("OIC_TEST_TOKEN"), "extra_secret": os.Getenv("OIC_OTHER_SECRET")}))
+				send(protocol.ResultFrame(f.CallID, map[string]any{"pid": os.Getpid(), "input": f.Input, "config": config, "token": os.Getenv("OIC_TEST_TOKEN"), "extra_secret": os.Getenv("OIC_OTHER_SECRET"), "idempotency_key": f.Context.IdempotencyKey}))
 			case "wait":
 			case "echo_exit":
 				send(protocol.ResultFrame(f.CallID, map[string]any{"output": "final result"}))
@@ -154,6 +154,21 @@ func eventually(t *testing.T, fn func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition did not become true")
+}
+
+func TestHostForwardsServiceIdempotencyKeyToWorker(t *testing.T) {
+	h, path, _ := newFixture(t, nil)
+	if _, err := h.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "retry"} {
+		request := fixtureFrame(id, "echo")
+		request.Context.IdempotencyKey = strings.Repeat("ab", 32)
+		result := resultMap(t, h.Invoke(t.Context(), request))
+		if result["idempotency_key"] != request.Context.IdempotencyKey || result["input"].(map[string]any)["idempotency_key"] != nil {
+			t.Fatalf("worker did not receive key exclusively in context: %+v", result)
+		}
+	}
 }
 
 func TestHostLoadPersistenceIdempotenceAndWorkerIsolation(t *testing.T) {

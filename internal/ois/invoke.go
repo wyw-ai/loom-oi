@@ -149,10 +149,18 @@ func (s *Server) invoke(ctx context.Context, serviceID, name string, arguments m
 	}
 	if s.isManagerLocked(serviceID) || source.App == "oic" || slices.Contains(s.state.Channels[source.Channel].ManagedApps, source.App) {
 		frame.Context.IdempotencyKey = idempotencyKey
-	} else if selected != nil && s.state.WorkspaceHosts[serviceID] == "" {
-		// A re-published alias has passed both access checks. Its worker sees
-		// the same canonical workspace identity and handle owner.
-		frame.Context.VMCPID = projectID(selected.Ref)
+	} else {
+		if idempotencyKey != "" {
+			// Derive only on the dispatching replica, using the authorized
+			// identity and public Service. Do not include call IDs or arguments:
+			// the App must see the same key on retries and detect conflicts.
+			frame.Context.IdempotencyKey = storage.Digest("oi.app.idempotency.v1", identity, serviceID, idempotencyKey)
+		}
+		if selected != nil && s.state.WorkspaceHosts[serviceID] == "" {
+			// A re-published alias has passed both access checks. Its worker sees
+			// the same canonical workspace identity and handle owner.
+			frame.Context.VMCPID = projectID(selected.Ref)
+		}
 	}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
