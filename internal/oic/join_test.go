@@ -107,6 +107,13 @@ func TestWorkspaceBundleLimitsChildSettings(t *testing.T) {
 		p := mustLocal(t, h, "plan_install", map[string]any{"source": path, "inputs": inputs})
 		return h.device.Plans[p["plan_id"].(string)].Instances[0]
 	}
+	for _, kind := range []string{"agent", "session", "user"} {
+		i := plan(map[string]any{"directory_mode": "per_subject", "subject_kind": kind})
+		policy := i.Config["default_workspace"].(map[string]any)["directory_policy"].(map[string]any)
+		if policy["mode"] != "per_subject" || policy["subject_kind"] != kind || i.Config["filesystem_read_only"] != true || !slices.Equal(i.Delegation.Packages, []string{"filesystem"}) {
+			t.Fatal(i)
+		}
+	}
 	for _, write := range []bool{false, true} {
 		inputs := map[string]any{}
 		want := []string{"filesystem"}
@@ -116,6 +123,10 @@ func TestWorkspaceBundleLimitsChildSettings(t *testing.T) {
 			want = append(want, "skills")
 		}
 		manager := plan(inputs)
+		policy := manager.Config["default_workspace"].(map[string]any)["directory_policy"].(map[string]any)
+		if policy["mode"] != "shared" || policy["subject_kind"] != "" {
+			t.Fatal("unexpected default directory policy", policy)
+		}
 		grant := manager.Delegation
 		if !slices.Equal(grant.Packages, want) || !slices.Equal(grant.Roots, []string{root}) || manager.Config["filesystem_read_only"] != !write {
 			t.Fatal(manager)

@@ -179,7 +179,7 @@
             },
             "max_write_bytes": {
               "type": "integer",
-              "description": "默认131072；write正文或edit所有old/new合计字节上限",
+              "description": "默认131072。限制写入的正文或完整 ZIP 包字节数，编辑时限制全部 old/new 合计字节数。",
               "minimum": 1024,
               "maximum": 131072
             },
@@ -341,6 +341,30 @@
           "description": "严格UTF-8文本；不转换换行，允许显式BOM。字节限额另由worker校验。",
           "maxLength": 131072
         },
+        "zip_entries": {
+          "type": "array",
+          "description": "仅 mode=create。依次给出 ZIP 内文件的相对路径和 UTF-8 正文。DOCX 需包含完整的 OOXML 部件。禁止同时传顶层 content。",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "ZIP 内相对路径，如 word/document.xml，分隔符 /。禁止上级目录、绝对路径和重复路径。",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "content": {
+                "type": "string",
+                "description": "UTF-8 部件正文，不含 NUL。",
+                "maxLength": 131072
+              }
+            },
+            "required": ["path", "content"],
+            "additionalProperties": false
+          }
+        },
         "mode": {
           "type": "string",
           "enum": [
@@ -357,12 +381,17 @@
           "$ref": "#/$defs/revision"
         }
       },
-      "required": [
-        "path",
-        "content"
-      ],
+      "required": ["path"],
       "additionalProperties": false,
       "allOf": [
+        {
+          "if": {"required": ["zip_entries"]},
+          "then": {
+            "not": {"required": ["content"]},
+            "properties": {"mode": {"const": "create"}}
+          },
+          "else": {"required": ["content"]}
+        },
         {
           "if": {
             "properties": {

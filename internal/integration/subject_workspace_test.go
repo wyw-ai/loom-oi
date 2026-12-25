@@ -20,11 +20,22 @@ func TestSubjectWorkspaceBundle(t *testing.T) {
 	if bundle == "" {
 		t.Skip("set OIC_TEST_WORKSPACE_BUNDLE to a release bundle.yaml")
 	}
-	root := filepath.Join(t.TempDir(), "projects")
-	type obj = map[string]any
-	d := pairConfiguredDevice(t, map[string]obj{
-		"workspace": {"webdav_profiles": obj{"office": obj{"read_only": true}}},
+	for _, kind := range []string{"session", "agent"} {
+		t.Run(kind, func(t *testing.T) { testSubjectWorkspace(t, bundle, kind) })
+	}
+	t.Run("missing subject cannot create a shared project", func(t *testing.T) {
+		d := pairDeviceTrial(t)
+		admin := installSubjectWorkspace(t, d, bundle, map[string]any{"root": t.TempDir(), "directory_mode": "per_subject"})
+		list := d.call(admin, "workspace-manager", "workspace-manager", "list_workspaces", map[string]any{})
+		if err, _ := list["initialization_error"].(string); err == "" || len(list["workspaces"].([]any)) != 0 {
+			t.Fatal(list)
+		}
 	})
+}
+
+func installSubjectWorkspace(t *testing.T, d deviceTrial, bundle string, inputs map[string]any) string {
+	t.Helper()
+	type obj = map[string]any
 	manage := func(action string, in obj) obj {
 		t.Helper()
 		result, e := d.host.LocalManage(context.Background(), action, in)
@@ -33,15 +44,49 @@ func TestSubjectWorkspaceBundle(t *testing.T) {
 		}
 		return result.(obj)
 	}
-	plan := manage("plan_install", obj{"source": bundle, "inputs": obj{"name": "dev", "root": root, "read_only": "false"}})
+	plan := manage("plan_install", obj{"source": bundle, "inputs": inputs})
 	manage("install_app", obj{"plan_id": plan["plan_id"]})
+	d.waitFor("workspace-manager")
+	return d.grant("workspace-manager")
+}
+
+func testSubjectWorkspace(t *testing.T, bundle, kind string) {
+	root := filepath.Join(t.TempDir(), "projects")
+	type obj = map[string]any
+	d := pairConfiguredDevice(t, map[string]obj{
+		"workspace": {"webdav_profiles": obj{"office": obj{"read_only": true}}},
+	})
+	// Exercise both ways to create an isolated project. Bootstrap the
+	// agent pool directly and keep the shared-to-separate session example.
+	inputs := obj{"name": "dev", "root": root, "read_only": "false"}
+	if kind == "agent" {
+		inputs["name"], inputs["directory_mode"], inputs["subject_kind"] = "office", "per_subject", kind
+	}
+	admin := installSubjectWorkspace(t, d, bundle, inputs)
 	const manager = "workspace-manager"
-	d.waitFor(manager)
-	admin := d.grant(manager)
 	query := func(action string, args obj) obj { return d.call(admin, manager, manager, action, args) }
-	first := query("list_workspaces", obj{})["workspaces"].([]any)[0].(obj)
-	query("update_workspace", obj{"workspace_id": first["workspace_id"], "revision": first["revision"], "changes": obj{"directory": "dev", "apps": []string{"filesystem"}}})
-	office := query("create_workspace", obj{"name": "office", "environment": "projects", "directory": "office", "apps": []string{"filesystem"}, "directory_policy": obj{"mode": "per_subject", "subject_kind": "session"}, "webdav": obj{"profile": "office"}})
+	list := query("list_workspaces", obj{})
+	workspaces := list["workspaces"].([]any)
+	if len(workspaces) != 1 {
+		t.Fatal(list)
+	}
+	first := workspaces[0].(obj)
+	policy := first["directory_policy"].(obj)
+	officeRoot := root
+	var office obj
+	if kind == "agent" {
+		if first["status"] != "ready" || policy["mode"] != "per_subject" || policy["subject_kind"] != kind {
+			t.Fatal(first)
+		}
+		office = query("update_workspace", obj{"workspace_id": first["workspace_id"], "revision": first["revision"], "changes": obj{"webdav": obj{"profile": "office"}}})
+	} else {
+		if policy["mode"] != "shared" || policy["subject_kind"] != nil {
+			t.Fatal(first)
+		}
+		officeRoot = filepath.Join(root, "office")
+		query("update_workspace", obj{"workspace_id": first["workspace_id"], "revision": first["revision"], "changes": obj{"directory": "dev", "apps": []string{"filesystem"}}})
+		office = query("create_workspace", obj{"name": "office", "environment": "projects", "directory": "office", "apps": []string{"filesystem"}, "directory_policy": obj{"mode": "per_subject", "subject_kind": kind}, "webdav": obj{"profile": "office"}})
+	}
 	if office["status"] != "ready" {
 		t.Fatal(office)
 	}
@@ -50,14 +95,14 @@ func TestSubjectWorkspaceBundle(t *testing.T) {
 		p := d.post("/api/v1/consumer/pairings", "", obj{})
 		actions := append([]string{"directory_info", "write_file", "read_file", "list_directory"}, extra...)
 		g := d.post(p["verification_path"].(string)+"/approve", "admin-secret", obj{"user_code": p["user_code"], "instances": []string{projectRef},
-			"subjects": obj{projectRef: obj{"kind": "session", "namespace": "tenant", "id": id, "expires_at_ms": time.Now().Add(time.Hour).UnixMilli(), "actions": actions}}})
+			"subjects": obj{projectRef: obj{"kind": kind, "namespace": "tenant", "id": id, "expires_at_ms": time.Now().Add(time.Hour).UnixMilli(), "actions": actions}}})
 		token := d.post("/api/v1/consumer/pairings/"+p["id"].(string)+"/token", "", obj{"device_code": p["device_code"]})
 		return token["access_token"].(string), g["grant_id"].(string)
 	}
 	one, gid := grant("same", "archive_directory", "start_directory", "read_archive", "webdav_read")
 	two, _ := grant("other", "read_archive")
 	rows := d.catalog(one)
-	if len(rows) != 1 || rows[0]["revision"] == nil || rows[0]["metadata"].(obj)["subject_kind"] != "session" {
+	if len(rows) != 1 || rows[0]["revision"] == nil || rows[0]["metadata"].(obj)["subject_kind"] != kind {
 		t.Fatal(rows)
 	}
 	members := map[string]any{}
@@ -108,7 +153,7 @@ func TestSubjectWorkspaceBundle(t *testing.T) {
 		t.Fatal(info)
 	}
 	checkCount := func(count int) {
-		entries, e := os.ReadDir(filepath.Join(root, "office"))
+		entries, e := os.ReadDir(officeRoot)
 		if e != nil || len(entries) != count {
 			t.Fatal(entries, e)
 		}
@@ -149,6 +194,17 @@ func TestSubjectWorkspaceBundle(t *testing.T) {
 	checkCount(2)
 	if call(one, "read_file", obj{"path": "report.md"}, "", "")["text"] != "first" || call(two, "read_file", obj{"path": "report.md"}, "", "")["text"] != "second" {
 		t.Fatal("subject isolation failed")
+	}
+	// Equal paths are independent across subjects, but a second grant for
+	// the same subject may not replace the first grant's artifact.
+	savePackage := func(who, text, want string) obj {
+		t.Helper()
+		return call(who, "write_file", obj{"path": "report.zip", "zip_entries": []obj{{"path": "report.md", "content": text}}}, "", want)
+	}
+	firstDigest := savePackage(one, "first", "")["revision"]
+	savePackage(replica, "other", "FILE_EXISTS")
+	if second := savePackage(two, "second", ""); firstDigest == nil || second["revision"] == nil || firstDigest == second["revision"] {
+		t.Fatal("expected distinct artifact revisions")
 	}
 	readMapping := func() string { return call(one, "directory_info", obj{}, "", "")["webdav"].(obj)["href"].(string) }
 	link := readMapping()

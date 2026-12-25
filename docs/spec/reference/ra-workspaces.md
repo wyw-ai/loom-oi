@@ -1,12 +1,30 @@
 # 工作区管理、实例与项目成员绑定
 
-**工作区实例契约。** 下列项目按[实例发布契约](service.md#instance-publication)接入。当前运行版仍有管理和项目执行 Service，字段仅用于[存量核对](#legacy)。
+**工作区实例契约。** 下列项目按[实例发布契约](service.md#instance-publication)接入。旧版的管理和项目执行 Service 字段仅用于[存量核对](#legacy)。
 
 **工作区接入契约。** 新装使用[官方 Bundle](../../../scripts/workspace/bundle.yaml)，已有内置工作区和按 Host 聚合的部署见[存量协议与迁移](#legacy)。由官方 `workspace` OIApp 决定项目如何组织，OIC 和 OIS 分别提供通用的实例管理和自动发布。Remote Agent（RA）按同一份授权目录维护 Agent 和 Session 的选择。[目标与 MAC-WS-01](../goals/ra-workspaces.md#mac-ws-01) · [包和 Bundle](packages.md) · [连接与配对协议](ois-api.md#消费者连接和配对)
 
 [接入 Core 的目标路径](../architecture/host-events.md#ownership)保留 HTTP 发现和配对。RA 内嵌 [OIC SDK](ois-access.md)，复用本进程 Core，经目标 OIS 的 Redis 传递原生命令与回执，管理和执行成员均须遵守相同的绑定、授权和结果核验规则。不能同时用 HTTP 再执行一遍。
 
-**目录合并。** [共享和按身份分配目录](workspace-directories.md)沿用本页的管理入口、项目身份、目标别名和项目绑定。官方 [Workspace 1.1 清单](../../../apps/workspace/app.yaml)支持 `directory_policy` 和 `webdav`。独立目录只向声明并在启动时确认支持 `loom.directory.v1` 的成员开放。
+**目录合并。** [共享和按身份分配目录](workspace-directories.md)沿用本页的管理入口、项目身份、目标别名和项目绑定。官方 [Workspace 1.2 清单](../../../apps/workspace/app.yaml)支持 `directory_policy` 和 `webdav`。独立目录只向声明并在启动时确认支持 `loom.directory.v1` 的成员开放。
+
+<a id="first-use"></a>
+
+## 新 Agent 的工作空间与跨 Host 交付
+
+以下为[组合接入目标](../goals/ra-workspaces.md#first-use)，配合 [RA 首次交付验收](https://github.com/wyw-ai/loom-remote-agent/blob/main/docs/spec/goals/oi-http-workspaces.md#first-use)使用。OI 沿用通用的设备、实例、成员授权和[目录绑定](workspace-directories.md)，不引入 Agent 模板、聊天身份、Matter 或 Run 管理接口。
+
+| 决策 | 执行与校验 |
+| --- | --- |
+| 初始可用范围 | 部署方选择可信的个人工作区、Code Mode 执行器和隔离运行环境。RA 将默认项交给新 Agent。工作区通过可信调用身份按 Agent 分配持久目录，首次真实使用才分配。普通共享根目录不具备按主体隔离的语义。 |
+| 环境感知 | OIC 登记 Host 和实际 App 实例。OIS 只向有权的消费方提供对应的目录和状态。RA 从已有目录快照按披露策略生成摘要，按需列出可用、可申请或可安装的目标。未获发现权的对象不出现在结果里。元数据不等同于文件读取、桌面访问、会话登录或安装权限。 |
+| 自动选用 | 已允许且当前会话可选的操作可由消费方按需装配。未获准时，由 RA 向有权者申请并保存批准主体、范围、期限与目标。单次、事项和会话授权不写入 Agent 全局默认。显式限定的会话范围继续生效。 |
+| 执行 | 绑定准确的 OIS、Host、通道、实例、项目和成员修订。消费方每次新派发都复核更细的任务、文件名、模式和次数限制，在直接调用与 Code Mode 共享这一边界。OIS 继续执行真实的实例成员授权，OIC 及 App 继续执行本机约束。用户点击批准不能替代未接入的本机目录、缺失的写入权或尚未安装的包。 |
+| 回执与失效 | 消费方以已核实的操作结果更新原任务。遇到断线、来源改变或授权过期，停止新的派发，核对旧调用实际结果后再决定是否重试。临时授权到期不影响已经持久保存的个人工作成果。 |
+
+目录绑定只适用于声明并实际实现相应协议的应用。当前独立项目支持 Filesystem，Shell 或其他拥有宿主进程权限的程序须另行隔离。Code Mode 可在执行器授权下组合已选操作，不能把服务器文件路径当作 Windows 的输入。两个独立工作区之间交付文件，需要分别获准访问源与目标，或在目标用已持有的内容执行受限创建。对可由 UTF-8 部件组成的文档，可使用 [Filesystem 的 `write_file`](oiapps/filesystem.md) 在目标实例生成 ZIP 包并核对字节回执。
+
+**投递范围。** 工作区 Bundle 仅托管本机已选根目录，不自动推断桌面所在位置。用户在设备上确认目标之后，消费方引用该项目和实际成员。若仅批准创建指定文件，消费方必须限制目标路径、次数和模式，使用 `mode=create`，禁止创建上级目录、提供替换版本或调用编辑操作。仅按成员授予整个 `write_file` 仍可在满足版本条件时替换文本，不足以表示一次性投递。
 
 ## 哪些记录由谁维护
 

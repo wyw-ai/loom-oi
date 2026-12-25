@@ -17,7 +17,7 @@
   },
   {
     "name": "write_file",
-    "description": "新建 UTF-8 文件，或凭 expected_revision 整体替换。返回提交状态和实际创建的父目录。"
+    "description": "写文件。content 写 UTF-8 文本，replace 需 expected_revision。zip_entries 仅新建由文本部件组成的 ZIP 包，如 DOCX、XLSX。两者只传一种。返回提交状态、字节数和版本。"
   },
   {
     "name": "edit_file",

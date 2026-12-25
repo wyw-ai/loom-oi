@@ -250,10 +250,23 @@ tools:
             app: filesystem
             channel: local-workstation
     filesystem_write_file:
-        description: 新建 UTF-8 文件，或凭 expected_revision 整体替换。返回提交状态和实际创建的父目录。
+        description: 写文件。content 写 UTF-8 文本，replace 需 expected_revision。zip_entries 仅新建由文本部件组成的 ZIP 包，如 DOCX、XLSX。两者只传一种。返回提交状态、字节数和版本。
         input_schema:
             additionalProperties: false
             allOf:
+                - else:
+                    required:
+                        - content
+                  if:
+                    required:
+                        - zip_entries
+                  then:
+                    not:
+                        required:
+                            - content
+                    properties:
+                        mode:
+                            const: create
                 - else:
                     not:
                         required:
@@ -293,9 +306,29 @@ tools:
                     maxLength: 4096
                     minLength: 1
                     type: string
+                zip_entries:
+                    description: 仅 mode=create。依次给出 ZIP 内文件的相对路径和 UTF-8 正文。DOCX 需包含完整的 OOXML 部件。禁止同时传顶层 content。
+                    items:
+                        additionalProperties: false
+                        properties:
+                            content:
+                                description: UTF-8 部件正文，不含 NUL。
+                                maxLength: 131072
+                                type: string
+                            path:
+                                description: ZIP 内相对路径，如 word/document.xml，分隔符 /。禁止上级目录、绝对路径和重复路径。
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                        required:
+                            - path
+                            - content
+                        type: object
+                    maxItems: 128
+                    minItems: 1
+                    type: array
             required:
                 - path
-                - content
             type: object
         source:
             action: write_file

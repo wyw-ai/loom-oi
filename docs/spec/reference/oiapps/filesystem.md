@@ -1,10 +1,10 @@
 # Filesystem oiapp
 
-Filesystem 为远端 Agent 提供一个固定目录内的文本读取、查找、条件修改和静态图像预览。Windows amd64（NTFS）、Linux amd64 与 arm64（ext4）的发行包均已通过 OIS/OIC 调用。[源码与构建](../../../../apps/filesystem/README.md) 完整文件传输和跨实例文件操作不在本轮范围。[扩展目标与验收范围](../../goals/oiapp-expansion.md) · [官方 App 设计索引](README.md)
+Filesystem 为远端 Agent 提供受控目录内的文本读取、查找、条件修改、按部件创建文件包和静态图像预览。独立实例或 [Workspace](../ra-workspaces.md#first-use) 成员均可使用。完整文件传输和跨实例文件操作不在本轮范围。[源码与构建](../../../../apps/filesystem/README.md) · [扩展目标与验收范围](../../goals/oiapp-expansion.md) · [官方 App 设计索引](README.md)
 
 ## 安装、配置和路径
 
-一个 App 实例对应一个 Go worker 和一个固定的 `os.Root`。七个 Action 共享根句柄、写入锁和预算。配置多个根时为每个根建立独立 `app.code` 实例。OIS Tool 用 `source.channel/app/action` 固定目标，调用方只提交业务参数。[App/worker 运行协议](../app-runtime.md)
+一个 App 实例对应一个 Go worker 和一个固定的 `os.Root`。七个 Action 共享写入锁和预算，按主体分配时在根内为当次调用打开受限子目录。配置多个根时为每个根建立独立实例。OIS 核验实例、成员、来源及修订，模型只提交业务参数。[App/worker 运行协议](../app-runtime.md)
 
 | 层次 | 核查内容 |
 | --- | --- |
@@ -26,9 +26,17 @@ Filesystem 为远端 Agent 提供一个固定目录内的文本读取、查找�
 | `find_files` | `pattern`、`path?`、`respect_gitignore?`、`include_hidden?`、`max_depth?`、`limit?`（200） | 返回 `path, files, status`，每个文件含 `path, size_bytes`。从请求目录递归，仅返回匹配的普通文件。glob 相对请求目录，使用 `/`、区分大小写，支持 `**`。结果路径相对实例根。 |
 | `search_content` | `query`、`path?`、`mode?`（`literal`）、`case_sensitive?`（true）、`file_glob?`（`**`）、`respect_gitignore?`、`include_hidden?`、`max_depth?`、`limit?`（100）、`context_lines?`（0–2，默认 0） | 返回 `path, matches, status`。完整验证候选文件为 UTF-8 且无 NUL 后逐行查找。支持字面值或 Go `regexp`，查询禁止实际换行。每个命中行返回路径、行号、首个命中的原文字节区间、片段起点、截断标记及前后文。 |
 | `read_file` | `path`、`start_line?`、`cursor?`、`max_lines?`（200）、`max_bytes?`（65,536） | 返回 `path, text, source_size, bom, range, eof, next_cursor, revision`。首次从第 1 行或指定行开始，续页带相同路径和游标。`start_line` 与 `cursor` 互斥。大文件流式读取，`revision=null`。 |
-| `write_file` | `path, content`、`mode?`（`create`）、`create_parents?`（false）、`expected_revision?` | 返回修改回执。`create` 独占创建，可按需创建父目录，禁止传版本。`replace` 要求已有目标且必须传版本，禁止 `create_parents=true`。逐字节写入调用方给出的合法 UTF-8 正文，保留指定换行，拒绝 NUL。 |
+| `write_file` | `path`、`content` 或 `zip_entries` 二选一、`mode?`（`create`）、`create_parents?`（false）、`expected_revision?` | 返回修改回执。`create` 独占创建，可按需创建父目录，禁止传版本。`replace` 只适用于文本，要求已有目标且必须传版本，禁止 `create_parents=true`。逐字节写入调用方给出的合法 UTF-8 正文，保留指定换行，拒绝 NUL。 |
 | `edit_file` | `path, expected_revision, edits` | 返回修改回执。`edits` 为 1–64 个 `{old_text,new_text}`。每个非空 `old_text` 在同一份原文中须恰好命中一次，所有匹配区间互不重叠。全部通过后一次提交，保留 BOM 和未修改的原始字节。无匹配、多匹配、重叠或版本冲突均在提交前失败。 |
 | `view_image` | `path`、`crop?`（整数 `x,y,width,height`） | 返回 `content` 中的一张原生图像和 `structuredContent` 元信息。省略 `crop` 查看整图，指定时从方向校正后的原图裁出矩形，按原像素返回无损 PNG。 |
+
+### 按部件创建文件包
+
+Filesystem 1.1 的 `write_file` 接受 `zip_entries`，只能独占创建。调用方先核对目标已发布这一输入字段，再传 1–128 个 `{path, content}` 部件。每个 `path` 为最多 1,024 字符、以 `/` 分隔的包内相对路径。禁止绝对路径、空段、`.`、`..`、Windows 保留设备名、反斜杠、忽略大小写后的重复名和文件与目录同名。条目直接取自请求里的无 NUL UTF-8 文本，不读取 Host 上的同名路径。包内路径不会在 Host 上创建目录。
+
+同一组部件按相同顺序使用固定时间戳和 ZIP Store 写入，可在不同 Host 创建并比对版本。完整包含文件头、目录和正文不得超过 `limits.max_write_bytes`，默认 128 KiB。打包失败发生在创建目标父目录前，成功后沿用下文的独占创建和字节核验。只读和按主体目录的限制不变。`read_file` 仍只读取文本。
+
+在[新 Agent 的跨设备交付验收](../ra-workspaces.md#first-use)中，调用方为 DOCX 提供 `[Content_Types].xml`、`_rels/.rels` 和 `word/document.xml` 等实际所需的 OOXML 部件。文件后缀不触发格式转换。回执证明写入了对应字节，文档解析、正文与版式另验。[文件包示例](../../../../apps/filesystem/README.md#新建由文本组成的文件包) · [DOCX 及隔离测试](../../../../apps/filesystem/internal/filesystem/archive_test.go)
 
 ### 遍历、续读与预算
 

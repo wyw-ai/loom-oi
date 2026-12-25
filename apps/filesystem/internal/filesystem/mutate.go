@@ -94,7 +94,13 @@ func (s *Service) mutate(ctx context.Context, q Request, p string) (out Object, 
 	if len(content) > s.limits["max_write_bytes"] {
 		return nil, fail("FILE_TOO_LARGE", "content exceeds write budget")
 	}
-	if !textOK(content) {
+	if entries, ok := q.Input["zip_entries"].([]any); ok {
+		var e *Failure
+		content, e = packageText(ctx, entries, s.limits["max_write_bytes"])
+		if e != nil {
+			return nil, e
+		}
+	} else if !textOK(content) {
 		return nil, fail("UNSUPPORTED_ENCODING", "content must be UTF-8 without NUL")
 	}
 	var expected any

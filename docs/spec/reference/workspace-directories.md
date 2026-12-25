@@ -1,6 +1,6 @@
 # Workspace 目录分配、归档与访问
 
-官方 `workspace` 1.2 Bundle 在[管理清单](../../../apps/workspace/app.yaml)中声明目录设置和执行动作。下面说明现有实现以及需要部署方另行验证的目标。**目标，待实现。** 项目、实例和成员关联遵循[工作区管理与执行契约](ra-workspaces.md)。
+[官方 Bundle 1.3](../../../scripts/workspace/bundle.yaml) 携带 [Workspace 1.2](../../../apps/workspace/app.yaml) 与 [Filesystem 1.1](oiapps/filesystem.md)。管理清单声明目录设置和执行动作，项目、实例和成员关联遵循[工作区管理与执行契约](ra-workspaces.md)。同一环境可以按 Agent 分配长期目录，也可以按 Session 隔离，见[新建 Agent 的组合接入目标](ra-workspaces.md#first-use)。
 
 ### 受信消费方的调用身份
 
@@ -10,21 +10,21 @@ OIS 仅从已认证且允许转达身份的对端接收这份声明，并检查�
 
 <a id="setup"></a>
 
-## 1.2 安装与授权（当前实现对照）
+## 安装与授权
 
-以下 `services` 格式仅适用于切换前。目标按[实例成员与项目范围](service.md#instance-publication)授权，保留对可信主体、动作和有效期的核验。
+按[实例成员与项目范围](service.md#instance-publication)授权，核验可信主体、动作和有效期。已安装包的[集成测试](../../../internal/integration/subject_workspace_test.go)分别覆盖按 Agent 和 Session 绑定、首次分配、同名文件与归档隔离。
 
-1. 重新构建并安装 [Bundle](../../../apps/workspace/README.md)。默认项目使用整个环境根。要在同一环境开独立办公区，先把共享项目指向单独的子目录，例如 `dev`，核对文件归属后再创建同级的空目录 `office`。调整项目路径不会搬迁文件。独立目录与共享根、其他独立根、管理状态目录不得重叠。删除项目仍保留独立根的归属记录。对于已经有数据的项目，改策略或改独立根需要显式迁移到新项目。
-2. 创建办公区时传下面示例里的目录策略和 `apps: ["filesystem"]`，并选用已批准的环境和独立目录。文件实例默认只读。确定允许写入后在 OIC 本机配置 `app_config.filesystem.read_only: false`。此项会影响该 Host 上采用该配置的 Filesystem 实例，另按成员授权。Shell、Skills 暂不支持独立目录。共享项目的 Shell 仍有宿主进程权限，须由部署方用受限账户或容器隔离独立数据。
-3. 管理员通过现有消费者配对批准接口，在 `services` 之外额外传 `subjects`，按实际项目执行 Service ID 授权。下例的签发域、主体、到期时间、项目和批准码均须替换。到期时间使用 Unix 毫秒。未授权和已过期的主体看不到该项目，也不能继续派发。身份和动作范围变更须重新批准。
+1. 新装时可以直接用[官方 Bundle 的安装参数](../../../apps/workspace/README.md#首次安装时按身份分配目录)设置第一个项目。指定全新空根目录，传 `--set directory_mode=per_subject --set subject_kind=agent`，也可以在 `plan_install.inputs` 中提供同名字段。OIC 按通用模板将两者填入 `default_workspace.directory_policy`。省略这两个输入时默认共享。升级不会重置原项目。已有共享项目使用整个环境根时，先把它指向单独的子目录，例如 `dev`，核对文件归属后再创建同级的空目录 `office`。调整项目路径不会搬迁文件。独立目录与共享根、其他独立根、管理状态目录不得重叠。删除项目仍保留独立根的归属记录。对于已经有数据的项目，改策略或改独立根需要显式迁移到新项目。
+2. 创建办公区时传 `directory_policy: {mode: per_subject, subject_kind: agent}` 和 `apps: ["filesystem"]`，并选用已批准的环境和独立目录。若需隔离每个会话，改用 `subject_kind: session`。文件实例默认只读。实际需要写入时，在该 Bundle 安装输入中显式设置 `read_only: false`，并复核使用这份委托配置的所有项目，另按成员授权。Shell、Skills 暂不支持独立目录。共享项目的 Shell 仍有宿主进程权限，须由部署方用受限账户或容器隔离独立数据。
+3. 在 `list_workspaces` 核对实际策略及就绪状态。Workspace 在首次初始化时校验模式、主体、成员支持和根目录。搭配错误、根非空等情况报告 `initialization_error`，不回退到共享项目。管理员通过消费者配对批准接口，在 `instances` 之外传 `subjects`，按实际项目的实例引用授权，`kind` 与目录策略一致。下例的签发域、主体、到期时间、项目和批准码均须替换。到期时间使用 Unix 毫秒。未授权和已过期的主体看不到该项目，也不能继续派发。身份和动作范围变更须重新批准。
 
 ```json
 {
   "user_code": "XXXX-XXXX",
-  "services": ["workspace-manager-ws_example"],
+  "instances": ["workspace-manager-ws_example"],
   "subjects": {
     "workspace-manager-ws_example": {
-      "kind": "session", "namespace": "office", "id": "verified-session",
+      "kind": "agent", "namespace": "office", "id": "verified-agent",
       "actions": ["directory_info","read_file","write_file","archive_directory","start_directory","read_archive"],
       "expires_at_ms": 1800000000000
     }

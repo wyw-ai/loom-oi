@@ -1,8 +1,10 @@
 version: 1
-bundle: {code: workspace, name: Loom Workspace, version: "1.2.0"}
+bundle: {code: workspace, name: Loom Workspace, version: "1.3.0"}
 inputs:
   root: {type: directory, title: 工作区目录, required: true}
   name: {type: string, title: 工作区名称, default: "${host.name}"}
+  directory_mode: {type: string, title: "目录模式（shared 或 per_subject）", default: shared, required: true}
+  subject_kind: {type: string, title: "独立目录的主体（agent、session 或 user）", default: ""}
   apps: {type: string_list, title: 允许的应用, default: [filesystem]}
   read_only: {type: boolean, title: 文件只读, default: true}
   require_all_apps: {type: boolean, title: 应用全部就绪后发布, default: false}
@@ -34,4 +36,7 @@ instances:
       default_workspace:
         name: "${inputs.name}"
         environment: projects
+        directory_policy:
+          mode: "${inputs.directory_mode}"
+          subject_kind: "${inputs.subject_kind}"
         apps: "${inputs.apps}"

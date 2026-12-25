@@ -1,12 +1,12 @@
 # Workspace OIApp
 
-Workspace 管理 Host 上的项目定义、实例选择、修订和重试回执。官方 [workspace](app.yaml) 通过 [Bundle](../../scripts/workspace/bundle.yaml) 取得限定目录和包的实例管理权，向 OIC 申请项目成员。OIS 将管理 Service 与各项目执行 Service 分别发布和授权。没有项目时仍可使用管理入口。
+Workspace 管理 Host 上的项目定义、实例选择、修订和重试回执。官方 [workspace](app.yaml) 通过 [Bundle](../../scripts/workspace/bundle.yaml) 取得限定目录和包的实例管理权，向 OIC 申请项目成员。OIS 将管理实例与各项目执行实例分别发布和授权。没有项目时仍可使用管理入口。
 
 **目录策略。** 共享项目使用固定目录。办公项目可按可信 Session、Agent 或用户分配独立目录。当前支持按次限定目录的包是 Filesystem。管理器会拒绝把 Shell、Skills 和未声明该协议的包加入独立项目。普通文件调用使用相对路径，归档单独确认，WebDAV 可选。详见[配置与授权](../../docs/spec/reference/workspace-directories.md#setup)和[验收](../../docs/spec/goals/ra-workspaces.md#directory-acceptance)。
 
 ## 安装和启动
 
-设备已有邀请时，可从独立发行目录执行 `oic --config <配置路径> join --invite <邀请文件> --bundle ./workspace-bundle/bundle.yaml`。普通配对和手动安装仍可直接使用。默认只启用 Filesystem 读取，追加 `--set apps=filesystem,shell,skills` 可选择终端与项目技能，确认允许文件写入再追加 `--set read_only=false`。Shell 拥有进程账户权限。
+设备已有邀请时，可从独立发行目录执行 `oic --config <配置路径> join --invite <邀请文件> --bundle ./workspace-bundle/bundle.yaml`，在本机交互选择目录和权限。普通配对后也可手动安装。默认只启用 Filesystem 读取，手动 `install` 时追加 `--set apps=filesystem,shell,skills` 可在共享项目选择终端与项目技能，确认允许文件写入再追加 `--set read_only=false`。Shell 拥有进程账户权限。
 
 在仓库根目录构建本机或目标平台的包。Linux 示例在输出目录中还包含 Dockerfile 和 [容器配置](../../scripts/workspace/oic.yaml)。macOS 使用 `--os darwin --arch arm64` 或 `--arch amd64`，Windows 使用 `--os windows --arch amd64`，仅在允许终端时需要 PowerShell 7。跨平台复制到 Unix 时需保留可执行位。
 
@@ -24,6 +24,16 @@ python scripts/build-workspace.py --os linux --arch amd64 --out ./dist/oi
 ```
 
 例如 Windows 在发行目录运行 `./oic.exe install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-windows`。首次接入须由 OIS 管理员核准设备。安装成功后还需检查[成员发布和访问范围](../../docs/spec/reference/ra-workspaces.md)，允许安装包不会自动获得项目文件访问权。添加成员时需要安装包、委托范围和项目设置三者一致。
+
+### 首次安装时按身份分配目录
+
+若希望同一主体在不同会话中沿用自己的文件，请在全新 Host 实例上选择一处空根目录，单独确认是否需要写入权限。先用 `./oic start` 启动本机宿主，已接入且运行中可直接执行下列安装命令。
+
+```sh
+./oic install ./workspace-bundle/bundle.yaml --set root=/srv/agent-files --set name=office --set directory_mode=per_subject --set subject_kind=agent --set read_only=false
+```
+
+默认 `directory_mode=shared`，省略 `subject_kind`。使用 `per_subject` 时必须指定 `agent`、`session` 或 `user`，仅选择支持按主体目录的 Filesystem。改为 `subject_kind=session` 即可按会话隔离。通过 `list_workspaces` 核对 `directory_policy`、`status=ready` 与初始化错误，再由 OIS 授予[主体和操作](../../docs/spec/reference/workspace-directories.md#setup)。安装参数只初始化首个项目，升级保留已有选择。
 
 ## 存量 workspace_manager 配置核查
 

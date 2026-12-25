@@ -2,12 +2,13 @@
 
 以[概念](concepts/model.md)、[系统架构](architecture/system.md)和[调用与事件流](architecture/host-events.md)为开发入口。下表区分本仓代码与目标验收。源码和测试用例能说明实现范围，跨平台、跨仓和多副本测试须另核对实际结果。首版 beta 的交付记录仅覆盖当时场景。
 
-**发布模型已定，待实施。** 目标按运行实例自动发布，按主体和实例成员授权，移除 Service 与 vMCP。[目标与验收](goals/service.md#instance-acceptance) · [实例发布契约](reference/service.md#instance-publication) · [项目绑定与双视图](reference/ra-workspaces.md#ra-selection)。当前 API、CLI、配置、SDK 示例或历史报告里的 Service 只说明切换前行为，不能作为新版接入或验收依据。
+**实例发布与授权。** 工作区按运行实例发布，按主体和实例成员授权。可参考[设备与项目集成测试](../../internal/integration/managed_workspace_test.go)和[按身份分配目录测试](../../internal/integration/subject_workspace_test.go)。[目标与验收](goals/service.md#instance-acceptance) · [实例发布契约](reference/service.md#instance-publication) · [项目绑定与双视图](reference/ra-workspaces.md#ra-selection)。旧版示例或历史报告里的 Service 与 vMCP 只说明切换前行为，不能作为新版接入或验收依据。
 
 ## 从哪里读起
 
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
+| 新建 Agent 如何开始工作并按需使用另一台设备 | [独立工作环境及交付验收](goals/ra-workspaces.md#first-use) · [发现、授权与装配分工](reference/ra-workspaces.md#first-use) | Workspace 按主体绑定目录，OIS 核验实例和成员。能力申请、临时选择与原任务接续由消费方负责 |
 | OI 独立运行与受托设备邀请 | [验收](goals/packages.md#device-join) · [授权与交付](reference/packages.md#device-join) · [接入命令](reference/cli.md#device-join) | 可选的邀请权限与普通配对独立，消费方不参与本机实例的托管 |
 | 本人没有搜索词时能否沿记忆想起旧事 | [只读取材](reference/work-data.md#spontaneous) · [授权对照](goals/work-data.md#spontaneous) | 沿用现有查询成员，区分回忆、取原件和对外表达的授权 |
 | RA 的临时调查可以调用哪些工具 | [受限调查的目标和验收](reference/ois-access.md#context-scope) | 按真实委托限制读取、返回和失效后的再次调用。派生与接回由 RA 管理 |

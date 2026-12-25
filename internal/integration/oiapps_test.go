@@ -5,6 +5,7 @@
 package integration
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -299,6 +300,18 @@ func TestFilesystemPackage(t *testing.T) {
 	c := startApp(t, "filesystem", object{"root": root, "read_only": false})
 	path := "notes/task.txt"
 	c.rest("write_file", object{"path": path, "content": "old value\n", "create_parents": true})
+	archive := c.mcp("write_file", object{"path": "notes/成果.zip", "zip_entries": []object{{"path": "out/index.html", "content": "<p>已完成</p>"}}})
+	if archive["structuredContent"].(object)["state"] != "applied" {
+		t.Fatal(archive)
+	}
+	z, err := zip.OpenReader(filepath.Join(root, "notes", "成果.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	if len(z.File) != 1 || z.File[0].Name != "out/index.html" {
+		t.Fatalf("wrong archive contents: %v", z.File)
+	}
 	for name, args := range map[string]object{"list_directory": {"path": "notes"}, "find_files": {"pattern": "**/*.txt"}, "search_content": {"query": "old value"}} {
 		r := c.mcp(name, args)
 		if !strings.Contains(fmt.Sprint(r["structuredContent"]), "task.txt") {

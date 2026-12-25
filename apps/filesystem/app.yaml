@@ -9,7 +9,7 @@ workspace:
   actions: [list_directory, find_files, search_content, read_file, write_file, edit_file, view_image]
 app:
   code: filesystem
-  version: "1.0.0"
+  version: "1.1.0"
 runtime:
   command: [./runtime/oiapp-filesystem]
 actions:
@@ -158,7 +158,7 @@ actions:
         required: [start_line, cursor]
 
   write_file:
-    description: 新建 UTF-8 文件，或凭 expected_revision 整体替换。返回提交状态和实际创建的父目录。
+    description: 写文件。content 写 UTF-8 文本，replace 需 expected_revision。zip_entries 仅新建由文本部件组成的 ZIP 包，如 DOCX、XLSX。两者只传一种。返回提交状态、字节数和版本。
     input_schema:
       type: object
       properties:
@@ -171,6 +171,25 @@ actions:
           type: string
           description: 严格UTF-8文本；不转换换行，允许显式BOM。字节限额另由worker校验。
           maxLength: 131072
+        zip_entries:
+          type: array
+          description: 仅 mode=create。依次给出 ZIP 内文件的相对路径和 UTF-8 正文。DOCX 需包含完整的 OOXML 部件。禁止同时传顶层 content。
+          minItems: 1
+          maxItems: 128
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+                description: ZIP 内相对路径，如 word/document.xml，分隔符 /。禁止上级目录、绝对路径和重复路径。
+                minLength: 1
+                maxLength: 1024
+              content:
+                type: string
+                description: UTF-8 部件正文，不含 NUL。
+                maxLength: 131072
+            required: [path, content]
+            additionalProperties: false
         mode:
           type: string
           enum: [create, replace]
@@ -182,9 +201,19 @@ actions:
           type: string
           description: 完整源文件字节的 SHA-256（包含 BOM 与实际换行）；不等同于跨进程 CAS。
           pattern: ^sha256:[0-9a-f]{64}$
-      required: [path, content]
+      required: [path]
       additionalProperties: false
       allOf:
+        - if:
+            required: [zip_entries]
+          then:
+            not:
+              required: [content]
+            properties:
+              mode:
+                const: create
+          else:
+            required: [content]
         - if:
             properties:
               mode:
