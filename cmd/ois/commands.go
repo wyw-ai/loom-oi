@@ -23,7 +23,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var commands = []string{"init", "start", "stop", "restart", "status", "logs", "doctor", "version", "help", "get", "describe", "apply", "delete", "invite", "approve", "reject", "revoke", "trace"}
+var commands = []string{"init", "start", "stop", "restart", "status", "logs", "doctor", "version", "help", "get", "describe", "apply", "delete", "invite", "approve", "reject", "revoke", "trace", "migrate-device-subject"}
 var writable = []string{"channels", "subscriptions"}
 var resources = []string{"hosts", "channels", "apps", "actions", "events", "subscriptions", "app-subscriptions", "grants", "pairings", "requests", "instances", "replicas"}
 
@@ -48,7 +48,7 @@ func parseCLI(argv []string) (options, error) {
 			} else {
 				o.flags[a] = argv[i]
 			}
-		case "--json", "--foreground", "--non-interactive", "--dry-run":
+		case "--json", "--foreground", "--non-interactive", "--dry-run", "--apply", "--online-postgres":
 			o.flags[a] = "true"
 		case "--help", "-h":
 			o.args = []string{"help"}
@@ -71,7 +71,9 @@ func parseCLI(argv []string) (options, error) {
 		allowed := map[string][]string{
 			"--foreground": {"start", "restart"}, "-f": {"apply"}, "--limit": {"get", "logs"},
 			"--cursor": {"get"},
-			"--input":  {"approve", "invite"}, "--output": {"invite"}, "--dry-run": {"apply", "delete"},
+			"--input":  {"approve", "invite", "migrate-device-subject"}, "--output": {"invite"},
+			"--dry-run": {"apply", "delete", "migrate-device-subject"}, "--apply": {"migrate-device-subject"},
+			"--online-postgres": {"migrate-device-subject"},
 		}[f]
 		if allowed != nil && !slices.Contains(allowed, cmd) {
 			return o, fmt.Errorf("unsupported %s for %s", f, cmd)
@@ -83,6 +85,9 @@ func parseCLI(argv []string) (options, error) {
 	}
 	if o.flags["--cursor"] != "" && o.args[1] != "app-subscriptions" {
 		return o, errors.New("--cursor requires get app-subscriptions")
+	}
+	if cmd == "migrate-device-subject" && (o.flags["--input"] == "" || o.flags["--dry-run"] == o.flags["--apply"]) {
+		return o, errors.New("migrate-device-subject requires --input and exactly one of --dry-run or --apply")
 	}
 	return o, nil
 }
@@ -116,6 +121,7 @@ ois get <resource> | describe <resource> <id> | doctor <resource> <id>
 ois get app-subscriptions [--limit 1..200] [--cursor <id>] | delete app-subscriptions <id> [--dry-run]
 ois apply -f <file> | delete <resource> <id> [--dry-run]
 ois invite --input @host.json --output <secret-file>
+ois migrate-device-subject --input @plan.json (--dry-run | --apply) [--online-postgres]
 ois approve <pairing-id> --input @approval.json | reject <pairing-id>
 ois revoke <grant-id> | trace <request-id-or-event-id>
 Definitions use {kind: channels|subscriptions, id: ..., spec: {...}}.
@@ -167,11 +173,32 @@ All commands support --json. Pass --input - to read from stdin.`)
 			return errors.New("--limit must be 1..200")
 		}
 	}
-	if cmd == "logs" {
-		dir := cfg.StateDir
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(filepath.Dir(o.config), dir)
+	dir := cfg.StateDir
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(o.config), dir)
+	}
+	if cmd == "migrate-device-subject" {
+		raw, err := inputBytes(o.flags["--input"])
+		if err != nil {
+			return err
 		}
+		mode := ois.DeviceSubjectMigrationOptions{DryRun: o.flags["--dry-run"] != "", OnlinePostgres: o.flags["--online-postgres"] != ""}
+		if !mode.OnlinePostgres {
+			lock, err := servicecmd.LockStopped(dir, mode.DryRun)
+			if err != nil {
+				return err
+			}
+			if lock != nil {
+				defer lock.Close()
+			}
+		}
+		hosts, err := ois.MigrateDeviceSubjects(cfg, raw, mode)
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"dry_run": mode.DryRun, "changed_hosts": hosts})
+	}
+	if cmd == "logs" {
 		file, err := os.Open(filepath.Join(dir, "ois.log"))
 		if err != nil {
 			return err
@@ -318,7 +345,7 @@ All commands support --json. Pass --input - to read from stdin.`)
 func safeID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, "/\\?#")
 }
-func input(raw string) (map[string]any, error) {
+func inputBytes(raw string) ([]byte, error) {
 	if raw == "" || raw == "@" {
 		return nil, errors.New("input is required")
 	}
@@ -332,6 +359,11 @@ func input(raw string) (map[string]any, error) {
 	default:
 		b = []byte(raw)
 	}
+	return b, err
+}
+
+func input(raw string) (map[string]any, error) {
+	b, err := inputBytes(raw)
 	if err != nil {
 		return nil, err
 	}

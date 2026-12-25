@@ -297,17 +297,37 @@ func request(c control, path string, body any) ([]byte, error) {
 	return bytes.TrimSpace(b), nil
 }
 
-func acquire(dir string) (func(), error) {
+// LockStopped excludes a local service start without publishing a PID or a
+// control endpoint. A dry run can skip the lock if the file does not yet exist.
+func LockStopped(dir string, dryRun bool) (*os.File, error) {
 	// Keep this inode for the lifetime of the directory. Unlinking a lock file
 	// allows a second process to lock a replacement inode while the old holder
 	// is still exiting. The OS releases the lock even after an unclean crash.
-	lock, err := os.OpenFile(filepath.Join(dir, "service.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	flags := os.O_RDWR
+	if !dryRun {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		flags |= os.O_CREATE
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "service.lock"), flags, 0600)
+	if dryRun && os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err = lockService(lock); err != nil {
 		_ = lock.Close()
 		return nil, errors.New("service already running or starting")
+	}
+	return lock, nil
+}
+
+func acquire(dir string) (func(), error) {
+	lock, err := LockStopped(dir, false)
+	if err != nil {
+		return nil, err
 	}
 	path := filepath.Join(dir, "service.pid")
 	// The PID check also recognizes an older beta process that predates the OS
@@ -332,9 +352,6 @@ func acquire(dir string) (func(), error) {
 }
 
 func foreground(name, config, dir string, factory Factory) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	release, err := acquire(dir)
 	if err != nil {
 		return err

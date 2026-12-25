@@ -19,6 +19,12 @@ func TestDeviceOperator(t *testing.T) {
 }
 
 func TestDeviceOperatorAcrossReplicas(t *testing.T) {
+	owner, ingress := deviceOperatorReplicas(t)
+	testDeviceOperator(t, owner, ingress)
+}
+
+func deviceOperatorReplicas(t *testing.T) (*fixture, *fixture) {
+	t.Helper()
 	t.Setenv("OIS_JOIN_TEST", inviteIssuer)
 	t.Setenv("OIS_ACCESS_TEST", inviteConsumer)
 	t.Setenv("OPERATOR_REDIS", "redis://"+miniredis.RunT(t).Addr())
@@ -32,8 +38,7 @@ func TestDeviceOperatorAcrossReplicas(t *testing.T) {
 		c.Core = &CoreConfig{Realm: realm, Endpoint: "ois", RedisURLEnv: "OPERATOR_REDIS", DatabaseEnv: "OPERATOR_DB"}
 		c.Server.RequestTimeoutMS = 5000
 	}
-	owner, ingress := testFixture(t, cfg), testFixture(t, cfg)
-	testDeviceOperator(t, owner, ingress)
+	return testFixture(t, cfg), testFixture(t, cfg)
 }
 
 func testDeviceOperator(t *testing.T, owner, ingress *fixture) {

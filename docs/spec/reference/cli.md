@@ -332,6 +332,36 @@ ois describe channels windows
 ois trace req-41
 ```
 
+<a id="device-subject-migration"></a>
+
+### 迁移设备登记主体
+
+先暂停签发与兑换旧主体的邀请，等已有邀请处理完成或过期。备份权威目录，保留启动配置和凭据环境变量。未配置 Core 时备份 `server.data_file`。启用 Core 时备份 SQLite（默认在该路径后加 `.core.db`）或 `core.database_env` 指向的 PostgreSQL 中对应 `realm/endpoint` 的 `loom_ois_catalog` 记录。
+
+由邀请签发方核对每台设备的归属，私下保存 UTF-8 JSON 清单 `plan.json`。填入 OIS 的 `instance_id`、已兑换邀请的设备 ID、原主体和目标主体。OIS 按原值精确匹配，不推断归属。
+
+```json
+{"instance_id":"ois_example","devices":[{"host_id":"host-example","from":"old-subject","to":"new-subject"}]}
+```
+
+**默认离线迁移**要求先停掉同一部署的全部 OIS 副本，暂停自动重启。若在停止服务前做过备份，请在停服后重新核对备份。
+
+```sh
+ois migrate-device-subject --config ois.yaml --input @plan.json --dry-run
+ois migrate-device-subject --config ois.yaml --input @plan.json --apply
+```
+
+**PostgreSQL 在线迁移**仅支持 `core.database_env` 指向 PostgreSQL 的部署。所有副本须共用同一目录并按修订号读写。使用与运行中 OIS 相同的配置和环境。协调签发方切换到新主体，期间暂停目标设备的管理和授权变更。其他设备及服务可继续运行。
+
+```sh
+ois migrate-device-subject --config ois.yaml --input @plan.json --online-postgres --dry-run
+ois migrate-device-subject --config ois.yaml --input @plan.json --online-postgres --apply
+```
+
+在线模式不占用本机服务锁。预演只读现有目录。执行时重新读取并校验完整快照，短事务按命名空间、修订号和旧内容条件更新，有变化时修订号只递增一次。锁等待上限 400 毫秒，每条更新语句限时 1.5 秒。遇到冲突、超时或提交结果未确认，请先重新预演再决定是否重试。副本在下一次读取目录时加载新修订，原设备连接保留。
+
+两种模式均须核对预演返回的 `changed_hosts` 后再执行。任一设备、邀请策略、原主体或已发布实例的登记值不符时整批拒绝。只改清单内的设备登记及其已发布实例的 `enrollment_subject`，保留原凭据、授权和待兑换邀请。已是目标值的设备跳过。复跑预演应返回空列表。离线模式确认后再启动副本。核对各副本对目标主体的设备清单。如需回退，核实迁移前实际变更的设备并交换其 `from` 和 `to`，按同一流程预演和执行，避免覆盖并发变更。
+
 <a id="cli-options"></a>
 
 ## 脚本与诊断约定

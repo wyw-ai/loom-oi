@@ -57,24 +57,35 @@ func pause(ctx context.Context, d time.Duration) {
 	case <-time.After(d):
 	}
 }
+func (cfg *CoreConfig) storageAddress(dataFile string) (string, error) {
+	if _, conflict := cfg.Peers[localSource]; conflict || cfg.Endpoint == localSource || !wire.RoutePart(cfg.Realm) || !wire.RoutePart(cfg.Endpoint) {
+		return "", errors.New("invalid Core realm or endpoint")
+	}
+	if cfg.Local {
+		if cfg.DatabaseEnv != "" || len(cfg.Peers) > 0 || cfg.RedisURLEnv != "" {
+			return "", errors.New("local Core requires single-process SQLite without Redis peers")
+		}
+	}
+	db := dataFile + ".core.db"
+	if cfg.DatabaseEnv != "" {
+		db = os.Getenv(cfg.DatabaseEnv)
+		if db == "" {
+			return "", errors.New("missing Core storage address")
+		}
+	}
+	return db, nil
+}
+
 func (s *Server) startNative() error {
 	cfg := s.cfg.Core
 	if cfg == nil {
 		return nil
 	}
-	if _, conflict := cfg.Peers[localSource]; conflict || cfg.Endpoint == localSource || !wire.RoutePart(cfg.Realm) || !wire.RoutePart(cfg.Endpoint) {
-		return errors.New("invalid Core realm or endpoint")
+	db, err := cfg.storageAddress(s.cfg.Server.DataFile)
+	if err != nil {
+		return err
 	}
 	url := os.Getenv(cfg.RedisURLEnv)
-	if cfg.Local {
-		if cfg.DatabaseEnv != "" || len(cfg.Peers) > 0 || cfg.RedisURLEnv != "" {
-			return errors.New("local Core requires single-process SQLite without Redis peers")
-		}
-	}
-	db := s.cfg.Server.DataFile + ".core.db"
-	if cfg.DatabaseEnv != "" {
-		db = os.Getenv(cfg.DatabaseEnv)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, db, cfg.Realm+"/"+cfg.Endpoint)
