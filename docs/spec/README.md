@@ -1,6 +1,6 @@
 # loom-oi 项目规范
 
-OIS 与 Registry 主服务共用一次主干构建，各自签收、更新和回滚。见[更新目标](goals/packages.md#server-update)、[构建与来源核验](reference/server-build.md)和[设备分发边界](architecture/system.md#registry-delivery)。
+OIS 可由 DevOps [按固定提交离线编译或从同一提交的 Release 取件](reference/server-build.md#ois-official)。主干 CI 同时构建 OIS 与 Registry 主服务，两项服务各自签收、更新和回滚。见[更新目标](goals/packages.md#server-update)和[设备分发边界](architecture/system.md#registry-delivery)。
 
 按需扩容一份本机实例并让新旧 Worker 分批交接时，先读[多副本验收](goals/service.md#replicas)与[实例代际](reference/service.md#replicas)，再查[本机命令](reference/cli.md#rollout)。共享发布索引见[Registry 持久化与多副本](reference/server-build.md#registry-storage)。
 
@@ -12,6 +12,7 @@ OIS 与 Registry 主服务共用一次主干构建，各自签收、更新和回
 
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
+| Agent 怎样读取 GitHub 公开仓库和获准的私有仓库 | [登录与撤销验收](goals/packages.md#github-use) · [应用、OIC 与 OIS 分工](reference/app-runtime.md#github-use) | 按实例和访问身份使用 `github-use`。个人连接、自动更新授权和部署审批分开核验 |
 | 新建 Agent 如何开始工作并按需使用另一台设备 | [独立工作环境及交付验收](goals/ra-workspaces.md#first-use) · [发现、授权与装配分工](reference/ra-workspaces.md#first-use) | Workspace 按主体绑定目录，OIS 核验实例和成员。能力申请、临时选择与原任务接续由消费方负责 |
 | 已有部署缺少管理应用或 Registry | [发现与自举验收](goals/packages.md#device-bootstrap) · [职责边界](architecture/system.md#device-bootstrap) · [基础源和单入口 Bundle](reference/packages.md#device-bootstrap) · [本机授权](reference/cli.md#bootstrap) · [本机发布与消费增量授权](reference/cli.md#local-publication) | 先复用已授权的实例。按实际权限使用受托安装或本机管理工具，核对发布与调用资格 |
 | OI 独立运行与受托设备邀请 | [验收](goals/packages.md#device-join) · [授权与交付](reference/packages.md#device-join) · [接入命令](reference/cli.md#device-join) | 可选的邀请权限与普通配对独立，消费方不参与本机实例的托管 |

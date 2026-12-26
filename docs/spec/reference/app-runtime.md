@@ -181,6 +181,22 @@ worker 必须允许不同调用并发处理，不能用一个长等待阻塞协�
 
 `call_id` 去重同时核对原 App/Action、原输入、可信 context 和原实现实例。同 ID 不同内容或归属为 `CALL_ID_CONFLICT`；相同调用复用首次绑定及已有响应，不重新应用新默认值。缓存有限且不跨 OIC/worker 重启，不承诺跨重启“恰好执行一次”。更换 `call_id` 是新调用，不能作为未知执行结果的安全重试机制。
 
+<a id="github-use"></a>
+### GitHub 仓库查询的权限边界
+
+[`github-use`](https://github.com/wyw-ai/loom-oi-apps/blob/main/apps/github-use/README.md) 是可选的普通 OIApp。它提供 `inspect`、`search`、`resolve`、`release` 四个只读 Action，用于查看仓库、搜索、解析提交和查看发布件。按[实例发布契约](service.md#instance-publication)只开放需要的成员。未登录 GitHub 可查公开仓库，仍须获得 OI 调用授权。
+
+| 环节 | 核验与限制 |
+| --- | --- |
+| OIS | 按消费身份核验来源实例、成员、当前授权与修订，提供可信的 `context.instance_ref` 和 `context.access_identity`。登录 GitHub 不改变 OIS 授权 |
+| OIC | 加载已批准的包和实例配置，按本地映射调用 Worker。只将业务参数交给 `input`，不允许调用方指定身份、凭据文件、代理地址或程序入口 |
+| 应用 Worker | 未配置授权映射时匿名查询。配置后用两项可信上下文同时匹配 `grants` 中的 `instance_ref` 和 `identity`，使用对应的 `reader_key_file` 访问本机代理。无匹配则拒绝。此权限不能管理账号或下载源码、制品 |
+| RA 与本机代理 | 管理台按当前账户和主体连接或解绑个人 GitHub。使用本机 `gh` 前须明确确认账号。管理凭据留在服务端，登录、轮询、解绑均不向 Agent 发布为工具 |
+
+**DevOps 取件分两种授权。** 个人连接的 `fetch_key_file` 允许按该连接的可读范围取件，解绑后不再有个人私有仓库权限。无人值守更新另建带 `installation_id` 的 GitHub App 安装主体，独立配置凭据并逐项列出仓库。该主体不接受个人登录、轮询、解绑和搜索，读取 Actions 制品还需单独启用。不得从个人登录推断持续授权，任何取件权限均不自动授予部署权。
+
+见[注册与配置](https://github.com/wyw-ai/loom-oi-apps/blob/main/apps/github-use/REGISTER.md)、[登录与撤销验收](../goals/packages.md#github-use)和[官方 OIS 构建](server-build.md#ois-official)。
+
 ## 5. load、登记与配置变化
 
 `oic load <path>` 的成功条件是本地 App 的全部必要入口可用，并成功保存加载记录：

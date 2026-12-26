@@ -2,7 +2,17 @@
 
 [更新目标](../goals/packages.md#server-update) · [CI 工作流](../../../.github/workflows/server-build.yml) · [OIS 构建](../../../ci/build.py) · [Registry 主服务构建](../../../ci/build_registry.py)
 
-## 构建与追溯
+<a id="ois-official"></a>
+## 官方 OIS 的两种来源
+
+先将 `wyw-ai/loom-oi` 的目标引用解析为完整提交，再按该版本核定 `wyw-ai/loom-core` 的完整提交。一次构建或取件始终使用这两个提交，即使分支前移也不跟随。GitHub 的[仓库读取授权](app-runtime.md#github-use)、DevOps 的构建权限和部署批准分别核验。
+
+- **DevOps 直接编译。** 取件阶段准备两份固定源码、工具链和所需模块。构建阶段使用受信的离线配方，按同级目录放置两个仓库，关闭 Go 工作区与 CGO，以只读模块方式编译 `./cmd/ois`，写入 `main.buildCommit` 和 `main.coreCommit`。构建环境不接收 GitHub 或站点凭据。缺少已核定输入时中止。此路径无需等待 GitHub Actions。
+- **使用 Actions 发布件。** 按同一本仓提交读取 `loom-ci-<完整提交>` Release 的 `ois`、`source.json` 和 `SHA256SUMS`。核对发布目标、来源记录中的仓库、提交、Core 提交、平台、制品名及字节数，并计算文件摘要与记录核对。缺件或校验不符时停止，不能改取最新版本。该 Release 只供 OIS 取件。
+
+两条路径都要用 `ois version --json` 核对二进制内嵌的两项提交，记录实际制品的摘要和构建来源。保留候选后，按[更新目标](../goals/packages.md#server-update)独立预览和批准。Registry 主服务另行构建和签收。
+
+## 仓内 CI 构建与追溯
 
 服务程序和站点配置分开交付。在隔离目录将本仓与 `wyw-ai/loom-core` 平级检出，均使用干净的 Git 工作树。OIS 使用的 Core 提交固定在构建程序和工作流中，升级依赖时同步更新两个位置。CI 使用 Python 3.12、PyYAML 6.0.3 和 Go 1.26.3。关闭 CGO 和 Go 工作区，按只读模块方式构建。
 
@@ -63,6 +73,6 @@ CI 用[三进程测试](../../../ci/test_registry_replicas.py)在临时 PostgreS
 
 推送到 main 或手动触发产生两个 Actions 制品，分别为 `server-linux-amd64-<完整提交>` 和 `registry-server-linux-amd64-<完整提交>`。仅 main 将 OIS 和它的元数据额外发布到 `loom-ci-<完整提交>` GitHub Release。
 
-仓库变量 `LOOM_SERVER_DELIVERY` 为 true 且 `LOOM_SERVER_HOST` 已配置时，仅 main 可通过两个独立作业向 DevOps 交付候选。各作业用 GitHub OIDC 短时身份提交自己的文件、摘要和来源。站点分别核对仓库、工作流、主干、提交、制品名与摘要。即使运行号和重试号相同，两份回执也须独立保留。生产部署凭据不进入构建流程。
+仓库变量 `LOOM_SERVER_DELIVERY` 为 true 且 `LOOM_SERVER_HOST` 已配置时，仅 main 可通过两个独立作业向 DevOps 交付候选。推送的末次提交消息含 `[artifacts-only]` 时跳过这一步，仍发布上述 GitHub 制品和 OIS Release。各交付作业用 GitHub OIDC 短时身份提交自己的文件、摘要和来源。站点分别核对仓库、工作流、主干、提交、制品名与摘要。即使运行号和重试号相同，两份回执也须独立保留。生产部署凭据不进入构建流程。
 
 签收后，管理员或获准 Agent 通过 DevOps 检查候选、预览和确认指定部署的更新，跟踪原操作并核对运行版本和健康。旧版本保留实际的提交及制品证据，回滚使用对应 Release。设备包发布和安装分别按[分发契约](packages.md#registry-delivery)处理。
