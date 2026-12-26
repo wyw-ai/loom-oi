@@ -134,8 +134,10 @@ def bundle_files(root, members, version):
     return files, {"packages": pins}
 
 
-def write_release(out, commit, version, platform, recipe, files, attributes):
+def write_release(out, commit, version, platform, recipe, files, attributes, *, repo="loom-oi"):
     kind, name = ("bundle", "workspace") if recipe == BUNDLE else ("app", recipe)
+    if repo not in ("loom-oi", "loom-oi-apps") or (repo == "loom-oi-apps" and kind != "app"):
+        raise ValueError("Unexpected Registry source or package kind")
     path = f"{PUBLISHER}/{kind}/{name}/{version}/{platform}-amd64.zip"
     artifact = out / path
     artifact.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +156,7 @@ def write_release(out, commit, version, platform, recipe, files, attributes):
             z.writestr(info, raw, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
     with artifact.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return dict(repo="loom-oi", commit=commit, kind=kind, path=path, sha256=digest,
+    return dict(repo=repo, commit=commit, kind=kind, path=path, sha256=digest,
                 size_bytes=artifact.stat().st_size, manifest=dict(name=name, publisher=PUBLISHER,
                     platform=platform, arch="amd64", version=version, **attributes))
 

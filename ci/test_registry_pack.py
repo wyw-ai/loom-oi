@@ -75,6 +75,19 @@ class RegistryPackTest(unittest.TestCase):
         self.assertIn(hashlib.sha256(manifest).hexdigest() + "  app.yaml",
                       published["checksums.txt"][0].decode().splitlines())
 
+    def test_companion_app_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = (Path(tmp), COMMIT, VERSION, "linux")
+            content = {"app.yaml": (b"app", 0o644)}
+            with self.assertRaises(ValueError):
+                pack.write_release(*args, pack.BUNDLE, content, {}, repo="loom-oi-apps")
+            with self.assertRaises(ValueError):
+                pack.write_release(*args, "github-use", content, {}, repo="other")
+            with self.assertRaises(TypeError):
+                pack.write_release(*args, "github-use", content, {}, "loom-oi-apps")
+            app = pack.write_release(*args, "github-use", content, {}, repo="loom-oi-apps")
+            self.assertEqual((app["repo"], app["kind"], app["commit"]), ("loom-oi-apps", "app", COMMIT))
+
     def test_invalid_paths(self):
         for path in ("../app.yaml", "/app.yaml", "D:/file", "a\\b", "a//b", "app.YAML"):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):

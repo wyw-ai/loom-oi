@@ -33,8 +33,13 @@ def local_file(root, name):
 
 
 def releases(root):
-    if os.environ["GITHUB_REPOSITORY"] != "wyw-ai/loom-oi" or os.environ["GITHUB_REF"] != "refs/heads/main":
+    repository = os.environ["GITHUB_REPOSITORY"]
+    commit = os.environ["GITHUB_SHA"]
+    if (repository not in ("wyw-ai/loom-oi", "wyw-ai/loom-oi-apps")
+            or os.environ["GITHUB_REF"] != "refs/heads/main" or not re.fullmatch(r"[a-f0-9]{40}", commit)):
         raise ValueError("unexpected Registry source")
+    repo = repository.removeprefix("wyw-ai/")
+    kinds = ("app", "bundle") if repo == "loom-oi" else ("app",)
     doc = json.loads(local_file(root, "manifest.json").read_text(encoding="utf-8"))
     rows = doc["releases"]
     if doc["schema"] != 1 or not isinstance(rows, list) or not rows:
@@ -42,8 +47,8 @@ def releases(root):
     paths = set()
     for row in rows:
         kind, m = row["kind"], row["manifest"]
-        if (row["repo"] != "loom-oi" or row["commit"] != os.environ["GITHUB_SHA"]
-                or kind not in ("app", "bundle") or m["publisher"] != "polaris-b"
+        if (row["repo"] != repo or row["commit"] != commit
+                or kind not in kinds or m["publisher"] != "polaris-b"
                 or m["platform"] not in ("windows", "linux") or m["arch"] != "amd64"
                 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", m["name"])
                 or not re.fullmatch(r"[0-9]{4}\.[0-9]{1,4}\.[0-9]{1,15}", m["version"])):

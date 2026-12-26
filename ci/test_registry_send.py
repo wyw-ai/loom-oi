@@ -57,6 +57,23 @@ class RegistrySendTest(unittest.TestCase):
             self.publish(app)
         self.uploader.send.assert_not_called()
 
+    def test_companion_source_is_bound_to_repository_commit_and_kind(self):
+        app = dict(self.release("app"), repo="loom-oi-apps")
+        bundle = dict(self.release("bundle"), repo="loom-oi-apps")
+        for repository in ("wyw-ai/loom-oi", "another/loom-oi-apps", "wyw-ai/other"):
+            with patch.dict(os.environ, GITHUB_REPOSITORY=repository), self.assertRaises(ValueError):
+                self.publish(app)
+        with patch.dict(os.environ, GITHUB_REPOSITORY="wyw-ai/loom-oi-apps"):
+            for bad in (bundle, dict(app, repo="loom-oi"), dict(app, commit="b" * 40)):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    self.publish(bad)
+            with patch.dict(os.environ, GITHUB_SHA="invalid"), self.assertRaises(ValueError):
+                self.publish(dict(app, commit="invalid"))
+            self.uploader.send.assert_not_called()
+            self.uploader.send.side_effect = [0, 3, 3]
+            self.publish(app)
+            self.uploader.send.assert_called_with(app, "publish", 3)
+
     def test_server_default_on_build_branch(self):
         record = dict(schema=1, repository="https://github.com/wyw-ai/loom-oi", commit=self.sha,
                       artifact="ois", size=3, sha256=hashlib.sha256(b"ois").hexdigest())
