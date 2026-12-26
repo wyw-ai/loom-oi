@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -87,11 +88,23 @@ func TestWorkerProcess(t *testing.T) {
 
 func fixtureCommand(t *testing.T) []any {
 	t.Helper()
+	return fixtureProcess(t, "TestWorkerProcess", "oic-worker")
+}
+
+func fixtureProcess(t *testing.T, test, role string) []any {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []any{exe, "-test.run=^TestWorkerProcess$", "--", "oic-worker"}
+	command := []any{exe, "-test.run=^" + test + "$", "--", role}
+	if runtime.GOOS == "linux" {
+		// Each worker is a separate copy of this race-instrumented test binary.
+		// Keep race checks, but skip the one-second exit sleep per child. The
+		// worker's environment allowlist deliberately excludes GORACE.
+		return append([]any{"/usr/bin/env", "GORACE=atexit_sleep_ms=0"}, command...)
+	}
+	return command
 }
 func fixtureDefinition(t *testing.T) AppDefinition {
 	t.Helper()

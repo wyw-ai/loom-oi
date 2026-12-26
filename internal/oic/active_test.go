@@ -50,13 +50,9 @@ func TestStartupCallsWaitForRegistrationInSendOrder(t *testing.T) {
 	defer server.Close()
 	h, path, _ := newFixture(t, nil)
 	h.config.OIS.URL, h.config.OIS.CredentialEnv = server.URL, ""
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	app := fixtureDefinition(t)
 	app.Version = 2
-	app.Runtime["command"] = []string{exe, "-test.run=^TestStartupCallerProcess$", "--", "startup-caller"}
+	app.Runtime["command"] = fixtureProcess(t, "TestStartupCallerProcess", "startup-caller")
 	app.Actions = map[string]ActionDefinition{"probe": {Description: "probe", InputSchema: map[string]any{"type": "object"}}}
 	app.Events = map[string]EventDefinition{"seen": {Description: "seen"}}
 	writeYAML(t, path, app)

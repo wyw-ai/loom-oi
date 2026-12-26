@@ -150,11 +150,13 @@ async function build() {
     checks.push((await hash(file)) + '  ' + path.relative(pkg, file).split(path.sep).join('/'));
   await fs.writeFile(path.join(pkg, 'checksums.txt'), checks.join('\n') + '\n');
   const archive = name + (platform === 'windows' ? '.zip' : '.tar.gz');
-  const packed = spawnSync(
-    'tar',
-    [platform === 'windows' ? '-acf' : '-czf', path.join(temp, archive), '-C', temp, name],
-    { stdio: 'inherit' },
-  );
+  // Git Bash can put GNU tar before Windows bsdtar. Only the latter writes ZIP.
+  const tar = platform === 'windows' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+  const packed = spawnSync(tar, [platform === 'windows' ? '-acf' : '-czf', archive, name], {
+    cwd: temp,
+    stdio: 'inherit',
+  });
+  if (packed.error) throw packed.error;
   if (packed.status !== 0) throw Error('Archiving failed.');
   const digest = await hash(path.join(temp, archive));
   await fs.rename(path.join(temp, archive), path.join(dist, archive));

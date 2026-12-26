@@ -60,9 +60,7 @@ func TestStableHTTPPool(t *testing.T) {
 	type obj = map[string]any
 	h, config := newDeviceTest(t)
 	d := fixtureDefinition(t)
-	command := fixtureCommand(t)
-	command[1], command[3] = "-test.run=^TestLoopbackWorkerProcess$", "pooled-http"
-	d.Runtime = map[string]any{"command": command}
+	d.Runtime = map[string]any{"command": fixtureProcess(t, "TestLoopbackWorkerProcess", "pooled-http")}
 	manifest := filepath.Join(t.TempDir(), "app.yaml")
 	writeYAML(t, manifest, d)
 	plan := mustLocal(t, h, "plan_install", obj{"source": manifest})
