@@ -13,7 +13,7 @@ class RegistryScopeTest(unittest.TestCase):
         ]), ["filesystem"])
 
     def test_full_matrix(self):
-        for other in ["go.mod", "shared/codec.go", "internal/protocol/schema.go",
+        for other in ["go.mod", "shared/codec.go", "internal/protocol/schema.go", "internal/packagesearch/query.go",
                       "scripts/workspace/bundle.yaml", "apps/shell/app.yaml", "unknown"]:
             with self.subTest(other=other):
                 self.assertEqual(select(["apps/filesystem/app.yaml", other]), [])

@@ -67,7 +67,7 @@ def snapshot(dest, commit):
         raise ValueError("Expected the triggering commit at HEAD")
     with tempfile.TemporaryFile() as archive:
         subprocess.run(["git", "archive", commit, "apps", "scripts/workspace", "go.mod", "go.sum",
-                        "internal/protocol"], cwd=ROOT, stdout=archive, check=True)
+                        "internal/protocol", "internal/packagesearch"], cwd=ROOT, stdout=archive, check=True)
         archive.seek(0)
         with tarfile.open(fileobj=archive) as tree:
             for entry in tree:

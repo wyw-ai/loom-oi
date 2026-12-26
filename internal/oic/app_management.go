@@ -13,9 +13,10 @@ import (
 // AppManagementGrant is set by the owner of this device, never by the peer
 // during pairing. Only this profile's device operator may use it.
 type AppManagementGrant struct {
-	Publisher     string   `yaml:"publisher"`
-	Delegate      []string `yaml:"delegate,omitempty"`
-	WorkspaceRoot string   `yaml:"workspace_root,omitempty"`
+	Bootstrap     []BootstrapRelease `yaml:"bootstrap,omitempty"`
+	Publisher     string             `yaml:"publisher"`
+	Delegate      []string           `yaml:"delegate,omitempty"`
+	WorkspaceRoot string             `yaml:"workspace_root,omitempty"`
 }
 
 func (p ConnectionConfig) managementActions() []string {
@@ -37,6 +38,9 @@ func (p ConnectionConfig) validateAppManagement(host string) error {
 	}
 	if !projectID.MatchString(g.Publisher) {
 		return errors.New("specify the trusted Registry publisher with --publisher")
+	}
+	if err := validateBootstrap(g.Bootstrap); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, name := range g.Delegate {
@@ -98,12 +102,18 @@ func deviceGrantFor(ctx context.Context) *AppManagementGrant {
 func (h *Host) operatorSource(ctx context.Context) (registrySource, error) {
 	peer := origin(ctx)
 	if peer != nil && peer.profile.AppManagement != nil {
-		src := h.registrySources(ctx)[peer.profile.Name]
+		sources := h.registrySources(ctx)
+		src := sources[peer.profile.Name]
+		// An advertised Registry always wins. Errors or empty results from
+		// that origin must not silently switch the package source.
+		if src.name == "" {
+			src = sources[bootstrapName(peer.profile.Name)]
+		}
 		if src.peer == peer {
 			return src, nil
 		}
 	}
-	return registrySource{}, errors.New("automatic Registry unavailable on this connection")
+	return registrySource{}, errors.New("no automatic Registry on this connection; ask the device owner to connect a Registry or approve a pinned bootstrap manifest with oic app-management enable")
 }
 
 func (h *Host) operatorArtifact(ctx context.Context, r *RegistryOrigin, source, digest string) bool {
@@ -111,8 +121,14 @@ func (h *Host) operatorArtifact(ctx context.Context, r *RegistryOrigin, source, 
 	if g == nil || r == nil || r.Publisher != g.Publisher || r.Deprecated || !validDigest(digest) {
 		return false
 	}
-	src, err := h.operatorSource(ctx)
-	return err == nil && src.matches(r) && source == src.endpoint+"/api/v1/registry/artifacts/"+digest+".zip"
+	src := h.registrySources(ctx)[r.Name]
+	if src.peer != origin(ctx) || !src.matches(r) {
+		return false
+	}
+	if src.isBootstrap() {
+		return src.approvedBootstrap(r, source, digest)
+	}
+	return source == src.endpoint+"/api/v1/registry/artifacts/"+digest+".zip"
 }
 
 func (h *Host) operatorPackage(ctx context.Context, actor, name string) (bool, bool) {
@@ -132,8 +148,8 @@ func (h *Host) operatorPackage(ctx context.Context, actor, name string) (bool, b
 	if r == nil || r.Publisher != g.Publisher {
 		return false, false
 	}
-	src, err := h.operatorSource(ctx)
-	if err != nil || !src.matches(r) {
+	src := h.registrySources(ctx)[r.Name]
+	if src.peer != origin(ctx) || !src.matches(r) {
 		return false, false
 	}
 	if r.Kind == "bundle" && !strings.HasPrefix(name, "bundle:") {
@@ -169,21 +185,22 @@ func (h *Host) operatorInput(ctx context.Context, actor, action string, in map[s
 	name := str(in, "name")
 	switch action {
 	case "search_packages", "plan_install":
-		if _, err := h.operatorSource(ctx); err != nil {
+		src, err := h.operatorSource(ctx)
+		if err != nil {
 			return "", err
 		}
 		if action == "search_packages" {
 			if src := str(in, "registry"); src != "" && src != p.Name {
 				return "", errors.New("select the paired Registry")
 			}
-			in["registry"] = p.Name
+			in["registry"] = src.name
 			return actor, nil
 		}
 		parts := strings.Split(str(in, "source"), "/")
 		if len(parts) != 3 || (parts[0] != "app" && parts[0] != "bundle") || parts[1] != g.Publisher || !projectID.MatchString(parts[2]) {
 			return "", errors.New("select an App or Bundle from the authorized publisher")
 		}
-		in["source"] = p.Name + "/" + str(in, "source")
+		in["source"] = src.name + "/" + str(in, "source")
 	case "upgrade_app", "uninstall_app":
 		if action == "upgrade_app" && (in["source"] != nil || in["dry_run"] != true && !validDigest(str(in, "sha256"))) {
 			return "", errors.New("use the original Registry and pin the reviewed upgrade SHA-256")
@@ -312,7 +329,11 @@ func operatorPackageInfo(info map[string]any) map[string]any {
 	out := maps.Clone(info)
 	delete(out, "source")
 	if r, _ := out["registry"].(*RegistryOrigin); r != nil {
-		out["registry"] = map[string]any{"publisher": r.Publisher, "kind": r.Kind, "package": r.Package, "version": r.Version}
+		registry := map[string]any{"publisher": r.Publisher, "kind": r.Kind, "package": r.Package, "version": r.Version}
+		if r.EntryApp != "" {
+			registry["entry_app"] = r.EntryApp
+		}
+		out["registry"] = registry
 	}
 	return out
 }

@@ -72,7 +72,7 @@ jobs:
       - name: Verify the packaged Registry with a shared index and three processes
         working-directory: loom-oi
         env:
-          PGPORT: ${{ job.services.registry-postgres.ports[5432] }}
+          PGPORT: ${{ job.services.registry-postgres.ports['5432'] }}
         run: |
           go test -count=1 ./apps/registry/cmd/worker
           umask 077
@@ -91,8 +91,10 @@ jobs:
 
   deliver:
     needs: build
+    # A push tagged [artifacts-only] publishes to GitHub without delivering to a live installation.
     if: >-
       vars.LOOM_SERVER_DELIVERY == 'true' &&
+      (github.event_name != 'push' || !contains(github.event.head_commit.message, '[artifacts-only]')) &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     strategy:

@@ -176,8 +176,41 @@ func (c *catalog) verify(ctx context.Context, a artifact) error {
 	return nil
 }
 
+// Directory hints are never executable settings. Publish only bounded text
+// and the single package explicitly designated as the Bundle entry.
+func (r release) hints() (string, []string) {
+	entry := ""
+	if r.Kind == "bundle" {
+		name := str(r.Manifest, "entry_app")
+		children, _ := r.Manifest["packages"].([]any)
+		if len(children) == 1 && tag.MatchString(name) {
+			child, _ := children[0].(map[string]any)
+			if str(child, "name") == name && str(child, "publisher") == r.Publisher {
+				entry = name
+			}
+		}
+	}
+	raw, _ := r.Manifest["capabilities"].([]any)
+	var caps []string
+	for _, v := range raw {
+		if c, ok := v.(string); ok && strings.TrimSpace(c) != "" && len(c) <= 128 && !strings.ContainsAny(c, "\r\n\x00") {
+			caps = append(caps, c)
+			if len(caps) == 32 {
+				break
+			}
+		}
+	}
+	return entry, caps
+}
 func (c *catalog) describe(r release, full bool) map[string]any {
 	out := map[string]any{"source": c.cfg.Source, "name": r.Name, "version": r.Version, "kind": r.Kind, "publisher": r.Publisher, "platform": r.Platform, "arch": r.Arch, "deprecated": r.Deprecated, "sha256": r.Artifact.Ref.SHA256, "size_bytes": r.Artifact.Ref.Size}
+	entry, caps := r.hints()
+	if entry != "" {
+		out["entry_app"] = entry
+	}
+	if len(caps) > 0 {
+		out["capabilities"] = caps
+	}
 	if full {
 		out["manifest"] = r.Manifest
 		out["file_ref"] = r.Artifact.Ref
@@ -313,54 +346,14 @@ func (c *catalog) call(ctx context.Context, f protocol.Frame) (any, error) {
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("invalid page size")
 	}
-	keyword := strings.ToLower(str(in, "keyword"))
-	after := str(in, "cursor")
-	rows := []map[string]any{}
-	var first release
-	next := ""
 	list := action == "list_versions" || action == "search_packages" || action == "search_bundles"
-	releases := c.releases
-	if c.pg != nil {
-		var err error
-		cursor := ""
-		if list {
-			cursor = after
-		}
-		count := 100
-		if list {
-			count = limit
-		}
-		releases, err = c.pg.selectRows(ctx, kind, in, keyword, cursor, count)
-		if err != nil {
-			return nil, err
-		}
+	releases, next, err := c.search(ctx, kind, in, list, limit)
+	if err != nil {
+		return nil, err
 	}
+	rows := make([]map[string]any, 0, len(releases))
 	for _, r := range releases {
-		if kind != "" && r.Kind != kind || r.key() <= after && list || !strings.Contains(strings.ToLower(r.Name), keyword) {
-			continue
-		}
-		match := true
-		for k, v := range map[string]string{"platform": r.Platform, "arch": r.Arch, "name": r.Name, "version": r.Version, "publisher": r.Publisher} {
-			if want := str(in, k); want != "" && want != v {
-				match = false
-			}
-		}
-		caps, _ := r.Manifest["capabilities"].([]any)
-		if cap := str(in, "capability"); cap != "" && !slices.ContainsFunc(caps, func(c any) bool { return c == cap }) {
-			match = false
-		}
-		if !match {
-			continue
-		}
-		if len(rows) >= limit && list {
-			break
-		}
-		if len(rows) >= 100 {
-			break
-		}
-		first = r
 		rows = append(rows, c.describe(r, false))
-		next = r.key()
 	}
 	if list {
 		out := map[string]any{"items": rows, "source": c.cfg.Source}
@@ -375,7 +368,7 @@ func (c *catalog) call(ctx context.Context, f protocol.Frame) (any, error) {
 	if len(rows) != 1 {
 		return map[string]any{"source": c.cfg.Source, "candidates": rows}, nil
 	}
-	return c.describe(first, true), nil
+	return c.describe(releases[0], true), nil
 }
 
 func run() error {

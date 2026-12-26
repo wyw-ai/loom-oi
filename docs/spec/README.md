@@ -13,6 +13,7 @@ OIS 与 Registry 主服务共用一次主干构建，各自签收、更新和回
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
 | 新建 Agent 如何开始工作并按需使用另一台设备 | [独立工作环境及交付验收](goals/ra-workspaces.md#first-use) · [发现、授权与装配分工](reference/ra-workspaces.md#first-use) | Workspace 按主体绑定目录，OIS 核验实例和成员。能力申请、临时选择与原任务接续由消费方负责 |
+| 已有部署缺少管理应用或 Registry | [发现与自举验收](goals/packages.md#device-bootstrap) · [职责边界](architecture/system.md#device-bootstrap) · [基础源和单入口 Bundle](reference/packages.md#device-bootstrap) · [本机授权](reference/cli.md#bootstrap) · [本机发布与消费增量授权](reference/cli.md#local-publication) | 先复用已授权的实例。按实际权限使用受托安装或本机管理工具，核对发布与调用资格 |
 | OI 独立运行与受托设备邀请 | [验收](goals/packages.md#device-join) · [授权与交付](reference/packages.md#device-join) · [接入命令](reference/cli.md#device-join) | 可选的邀请权限与普通配对独立，消费方不参与本机实例的托管 |
 | 本人没有搜索词时能否沿记忆想起旧事 | [只读取材](reference/work-data.md#spontaneous) · [授权对照](goals/work-data.md#spontaneous) | 沿用现有查询成员，区分回忆、取原件和对外表达的授权 |
 | RA 的临时调查可以调用哪些工具 | [受限调查的目标和验收](reference/ois-access.md#context-scope) | 按真实委托限制读取、返回和失效后的再次调用。派生与接回由 RA 管理 |

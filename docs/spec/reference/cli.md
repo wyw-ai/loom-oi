@@ -41,6 +41,44 @@ oic --config oic.yaml app-management disable --connection default --restart
 - 可选 `--workspace-root <绝对目录>` 仅批准从 Registry 新装只读工作区 Bundle 使用这个目录。目录须在本机确认，不授权 Shell、写入和其他子应用。
 - `--restart` 使用当前程序重启 OIC 并保留登录启动设置。使用同版本运行中的 OIC 可省略该参数以重载连接。撤销授权保留本机的应用和数据，重新打开管理页面核对结果。
 
+<a id="bootstrap"></a>
+### 预置受信的基础源
+
+设备所有者先从可信交付渠道核对[基础源清单](packages.md#device-bootstrap)的 SHA-256，再在目标设备上批准。下面的变量分别表示预期的 Host 与 OIS 身份、发布者、清单路径和从独立渠道获得的摘要。
+
+```sh
+oic --config oic.yaml app-management enable --connection default --expect-host "$HOST_ID" --expect-instance "$OIS_INSTANCE" --publisher "$PUBLISHER" --bootstrap-manifest "$MANIFEST" --bootstrap-sha256 "$PIN"
+```
+
+命令在本机验证后保存清单快照。检查交互确认中的版本、平台和各制品摘要。替换清单文件不会改变已批准范围，授权内容有变时重新执行完整命令，并携带要保留的 `--delegate` 和 `--workspace-root`。省略两个基础源参数将移除该连接的基础源。`app-management disable` 撤销这条连接的应用管理授权。
+
+<a id="local-publication"></a>
+### 已有 Host 的本机安装、发布和授权
+
+已有工具能在目标 Host 上以获准的身份进行软件准备，并可访问对应 OIC 的本机控制端时，可通过该工具执行下列命令。只获准读文件、运行受限任务或消费其他实例时，应先请设备所有者补齐授权。容器内进程只能操作获准的文件、运行时和控制端。不得自行开放管理接口或更换目标连接。
+
+1. 在设备上核对 `oic --config oic.yaml connections` 和 `oic --config oic.yaml packages`。有现成实例先查 `oic app inspect`。普通实例可在安装前预估将使用的 `instance_ref`。若应用自身还要维护访问白名单，提供消费目录返回的本配对 `grant_id`，参考 `expected_identity` 和实际应用契约准备私有配置。多连接下身份可能带连接前缀。不得传入访问令牌代替 ID。
+2. 以下展示首次安装一个单 App。`--dry-run` 可以暂存制品和安装计划，不启动实例。核准来源和摘要后执行安装，读取真实登记。`--input` 是实例配置本身。敏感项用受保护的引用。包已安装但无实例时改用 `oic run "$PKG" --name "$APP" --input @instance.json`，已存在的实例不重复创建。Bundle 使用清单中声明的实例和安装参数。
+
+```sh
+oic --config oic.yaml app publication "$APP" --package "$PKG" --connection default --grant-id "$GRANT"
+oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --input @instance.json --dry-run
+oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --input @instance.json
+oic --config oic.yaml app publication "$APP" --connection default --grant-id "$GRANT"
+```
+
+`app publication` 是运行中 OIC 提供的本机只读诊断。它只读取当前安装、连接和登记回执，不发起远程调用。`registered` 表示所选连接确认当前实例快照，`published` 表示 OIS 回执含预期的普通实例引用。`authorization: unknown` 表示本机未核验消费者。按 `next` 检查连接、实例健康或发布策略。受邀设备、项目实例和设备受托应用按原有发布规则操作。不要通过本机安装替代其消费授权。
+
+3. 从原消费连接刷新目录。已有普通实例自动发布但该配对不可见时，由 OIS 管理员按[增量授权流程](ois-api.md#extend-grant)核对主体。把上一步确认后的 `scope` 对象单独保存为 `scope.json`。以下使用 OIS 管理员环境，核准前只执行预演。
+
+```sh
+ois --config ois.yaml describe grants "$GRANT"
+ois --config ois.yaml extend-grant "$GRANT" --input @scope.json --dry-run
+ois --config ois.yaml extend-grant "$GRANT" --input @scope.json --revision "$REVIEWED_REVISION"
+```
+
+4. 用原配对刷新消费目录，核对固定来源和成员后执行获准的调用。未提供增量接口的旧版 OIS 可重新发起消费配对，由管理员明确选定所需原实例和新增实例。新配对有自己的令牌与调用身份，需要同步核对应用白名单并确认授权移交。不要预先撤销仍在使用的原配对，也不要直接编辑 OIS 持久状态。
+
 ## 命令与参数
 
 从空目录启动 `ois start` 会为缺失的默认文件 `ois.yaml` 执行[初始化](../../../internal/ois/bootstrap.go)。新配置监听 `127.0.0.1:25100`，生成本机管理员凭据并启用本地 Core。也可用 `ois init` 预先创建并检查配置。手写文件省略监听地址时仍采用 `:25100`。首次使用 `oic start` 可以只初始化本机，接入已有 OIS 用 `oic connect`。设备配对与[消费授权](ois-api.md)分别管理。
@@ -324,6 +362,7 @@ oic call project-docs.read_file --input '{"path":"README.md"}' --connection offi
 | `ois apply -f <file>`、`ois delete <resource> <id>` | `apply` 仅用于可写定义，检查修订、引用及管理归属。不得覆盖其他应用托管的 Service。`delete` 也支持清理运行时订阅，可先用 `--dry-run` 验证。 |
 | `ois invite --input @host.json --output <secret-file>` | 创建有期限、限定目标和授权范围的接入邀请，供无头设备或自动化引导使用。 |
 | `ois approve <pairing-id> --input @approval.json`、`ois reject <pairing-id>` | 不使用浏览器时，管理员也能核对设备、配对码和申请范围，再明确批准或拒绝。 |
+| `ois extend-grant <grant-id> --input @scope.json` | 先加 `--dry-run` 预演，再以 `--revision <核准修订>` 对同一配对追加一个已发布的普通实例。见[本机发布与授权](#local-publication)。 |
 | `ois revoke <grant-id>` | 撤销已生效授权，后续请求重新核验。对已发出的操作仍须核对原执行状态。 |
 | `ois trace <request-id>`、`ois trace <event-id>` | 按请求追踪受理、派发、子请求和回执，或按事实追踪各订阅的投递结果。只返回获准查看的记录。 |
 | `ois doctor <resource> <id>` | 诊断指定资源，定位依赖、授权、固定来源、实际登记、当前持有者或处理进度等问题。 |

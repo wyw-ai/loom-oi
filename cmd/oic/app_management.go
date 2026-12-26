@@ -20,7 +20,7 @@ func (c command) appManagement(in io.Reader, out, progress io.Writer) error {
 	enable := c.args[1] == "enable"
 	flags := []string{"--connection", "--restart", "--expect-host", "--expect-instance"}
 	if enable {
-		flags = append(flags, "--publisher", "--workspace-root", "--delegate")
+		flags = append(flags, "--publisher", "--workspace-root", "--delegate", "--bootstrap-manifest", "--bootstrap-sha256")
 	}
 	if err := c.validateFlags(flags...); err != nil {
 		return err
@@ -39,6 +39,12 @@ func (c command) appManagement(in io.Reader, out, progress io.Writer) error {
 		if grant.Publisher == "" {
 			return errors.New("app-management enable requires --publisher")
 		}
+		if path, pin := f["--bootstrap-manifest"], f["--bootstrap-sha256"]; path != "" || pin != "" {
+			grant.Bootstrap, err = oic.ReadBootstrapManifest(path, pin, grant.Publisher)
+			if err != nil {
+				return err
+			}
+		}
 		if raw := f["--delegate"]; raw != "" {
 			grant.Delegate = strings.Split(raw, ",")
 		}
@@ -55,6 +61,9 @@ func (c command) appManagement(in io.Reader, out, progress io.Writer) error {
 		}
 		if f["--non-interactive"] == "" {
 			fmt.Fprintf(progress, "设备 %s · OIS %s (%s)\n允许该站点的设备管理员查看应用，并从该站点 Registry 安装、运行 %s 的程序（使用本机账户权限）。\n可启停、升级和卸载由此管理员安装的应用。\n", host, profile.URL, profile.InstanceID, grant.Publisher)
+			for _, item := range grant.Bootstrap {
+				fmt.Fprintf(progress, "基础源 %s/%s %s %s/%s SHA-256 %s\n", item.Kind, item.Name, item.Version, item.Platform, item.Arch, item.SHA256)
+			}
 			if len(grant.Delegate) > 0 {
 				fmt.Fprintln(progress, "额外委托本机已安装的同源包及其实例：", strings.Join(grant.Delegate, ", "))
 			}

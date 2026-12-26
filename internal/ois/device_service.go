@@ -44,12 +44,16 @@ func (s *Server) sealDevicePlan(channel, recipient string, args map[string]any, 
 		Plan     string `json:"plan_id"`
 		Host     string
 		Channel  string
+		Bundle   string
 		SHA256   string
 		Version  string
 		Packages []struct {
 			Name     string
 			Actions  []string
-			Registry struct{ Publisher, Kind, Package string }
+			Registry struct {
+				Publisher, Kind, Package string
+				EntryApp                 string `json:"entry_app"`
+			}
 		}
 		Instances []struct {
 			ID      string `json:"instance_id"`
@@ -67,8 +71,15 @@ func (s *Server) sealDevicePlan(channel, recipient string, args map[string]any, 
 	if name == "" {
 		name = pkg.Name
 	}
-	if name != instance.ID || !validID(p.Plan) || pkg.Name != instance.Package || pkg.Registry.Kind != "app" ||
-		pkg.Registry.Package != pkg.Name || args["source"] != "app/"+pkg.Registry.Publisher+"/"+pkg.Name {
+	kind, artifact := "app", pkg.Name
+	if p.Bundle != "" {
+		if !validID(p.Bundle) || pkg.Registry.EntryApp != pkg.Name || len(expected) != 1 || expected["name"] != pkg.Name || args["inputs"] != nil {
+			return deny
+		}
+		kind, artifact = "bundle", p.Bundle
+	}
+	if name != instance.ID || !validID(p.Plan) || pkg.Name != instance.Package || pkg.Registry.Kind != kind ||
+		pkg.Registry.Package != artifact || args["source"] != kind+"/"+pkg.Registry.Publisher+"/"+artifact {
 		return deny
 	}
 	scope := deviceInstanceScope(channel, pkg.Name, instance.ID, pkg.Registry.Publisher, instance.Exports)

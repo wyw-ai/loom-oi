@@ -94,7 +94,7 @@ func managementActions() map[string]ActionDefinition {
 	add("update_config", "Update permitted preferences at a known revision.", "patch expected_revision")
 	add("list_apps", "List installed packages and versions.", "")
 	add("inspect_app", "Inspect package origin, actions and instance references.", "name")
-	add("plan_install", "Preview an App or Bundle installation. Specify instance: {name,config} to start an App. Check the returned exports before confirming device access.", "source sha256? version? inputs? instance?")
+	add("plan_install", "Preview the pinned release. For Apps set instance to {name, config} to start. For delegated single-entry Bundles use only {name: entry_app} and no inputs. Check exports before approval.", "source sha256? version? inputs? instance?")
 	add("install_app", "Commit the exact approved plan, including requested startup and publication.", "plan_id")
 	add("upgrade_app", "Verify a package or bundle upgrade. Set dry_run=true to preview affected instances without stopping them. With a local lifecycle grant, set restart=true to restart affected instances with the reviewed sha256.", "name source? version? sha256? dry_run? restart?")
 	add("uninstall_app", "Remove a package after checking all references.", "name")
@@ -107,7 +107,7 @@ func managementActions() map[string]ActionDefinition {
 	add("list_registries", "List configured distribution sources.", "")
 	add("add_registry", "Add a host-approved Registry service endpoint.", "name endpoint credential_ref?")
 	add("remove_registry", "Remove a source without removing installed packages.", "name")
-	add("search_packages", "Search a configured source for packages and bundles.", "keyword registry? limit? cursor?")
+	add("search_packages", "Search by package, Bundle entry or capability. Verify publisher, platform, version, digest and entry_app before installation.", "keyword registry? limit? cursor?")
 	return actions
 }
 
@@ -290,6 +290,8 @@ func (h *Host) LocalManage(ctx context.Context, action string, input map[string]
 		defer h.lifecycle.Unlock()
 		defer h.collectArtifacts()
 		return h.rolloutInstance(ctx, input)
+	case "publication":
+		return h.publication(input)
 	case "inspect_instance":
 		return h.inspectInstance(str(input, "instance_id"))
 	case "doctor":

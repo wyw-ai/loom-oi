@@ -95,6 +95,16 @@ type AppExports struct {
 	Actions []string `json:"actions" yaml:"actions"`
 }
 
+// AutomaticInstanceRef is the stable reference for an ordinary Host instance.
+// Computing it locally does not imply publication, readiness or a grant.
+func AutomaticInstanceRef(channel, host, app, pkg string) string {
+	raw, _ := json.Marshal([]string{channel, host, app, pkg})
+	h := sha256.Sum256(raw)
+	return "inst-" + hex.EncodeToString(h[:15])
+}
+
+func PairingIdentity(grant, ref string) string { return "paired:" + grant + ":" + ref }
+
 // A device instance cannot pick or shadow a deployment-wide instance reference.
 func DeviceInstanceRef(host, instance string) string {
 	h := sha256.Sum256([]byte(host + "\x00" + instance))

@@ -78,6 +78,7 @@ func (s *Server) registerConsumerRoutes() {
 	s.mux.HandleFunc("POST /pair/{id}/reject", s.rejectPairing)
 	s.mux.HandleFunc("GET /api/v1/consumer/grants", s.manageGrants)
 	s.mux.HandleFunc("DELETE /api/v1/consumer/grants/{grant}", s.manageGrants)
+	s.mux.HandleFunc("POST /api/v1/consumer/grants/{grant}/extend", s.extendGrant)
 }
 
 func (s *Server) consumerInstances(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +219,9 @@ func (s *Server) consumerInstances(w http.ResponseWriter, r *http.Request) {
 	}
 	id := s.state.InstanceID
 	reply := map[string]any{"instance_id": id, "instances": instances, "requires_pairing": requiresPairing}
+	if paired {
+		reply["grant_id"] = grant.ID
+	}
 	if s.nativeBindingLocked(bearer) != nil && s.securePairing(r) {
 		reply["core_available"] = true
 	}

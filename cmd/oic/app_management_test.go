@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,6 +82,25 @@ connections:
 	grant := read("default")
 	if grant == nil || grant.Publisher != "site" || !slices.Equal(grant.Delegate, []string{"code-mode", "bundle:workspace"}) || grant.WorkspaceRoot == "" || read("other") != nil {
 		t.Fatal("bad connection grant", grant)
+	}
+	manifest := filepath.Join(dir, "base.json")
+	raw := []byte(`{"version":1,"publisher":"site","packages":[{"kind":"bundle","name":"suite","entry_app":"editor","version":"1.0.0","platform":"linux","arch":"amd64","url":"https://dist.example/suite.zip","sha256":"` + strings.Repeat("a", 64) + `","size_bytes":456}]}`)
+	if err := os.WriteFile(manifest, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	flags := []string{"--publisher", "site", "--bootstrap-manifest", manifest, "--bootstrap-sha256"}
+	if run("y\n", "enable", append(flags, strings.Repeat("b", 64))...) == nil || len(read("default").Bootstrap) != 0 {
+		t.Fatal("accepted an unpinned bootstrap manifest")
+	}
+	if err := run("y\n", "enable", append(flags, fmt.Sprintf("%x", sha256.Sum256(raw)))...); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	grant = read("default")
+	if len(grant.Bootstrap) != 1 || grant.Bootstrap[0].EntryApp != "editor" || read("other") != nil || len(grant.Delegate) != 0 {
+		t.Fatal("expected locally pinned snapshot on the selected profile only")
 	}
 	if err := run("", "disable"); err != nil || read("default") != nil {
 		t.Fatal("failed to revoke", err)

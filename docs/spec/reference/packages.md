@@ -47,13 +47,43 @@ python scripts/build-workspace.py --os windows --arch amd64 --device-archive --r
 | `POST /api/v1/host/devices` | 仅传 `subject`。列出该受托对象的设备、在线状态、平台、架构、管理状态和获准操作。离线时仍能识别设备。 |
 | `POST /api/v1/host/devices/{channel}/actions/{action}` | 传 `subject` 和 `arguments`。目标固定为该通道的内置 `oic`。返回站点身份、调用 ID 和操作结果。 |
 
-管理范围只包含 `get_host`、`list_apps`、`list_instances`、`list_registries`、`search_packages`、`plan_install`、`install_app`、`upgrade_app`、`uninstall_app`、`start_instance`、`stop_instance`、`remove_instance`。不能写入新来源、任意 Service 声明或管理策略。目录使用当前连接自动发现的 Registry，按设备平台与架构搜索，`publisher_allowed` 由设备核对。安装来源写作 `app/发布者/包名` 或 `bundle/发布者/包名`。提交时复查计划、来源和权限。
+管理范围只包含 `get_host`、`list_apps`、`list_instances`、`list_registries`、`search_packages`、`plan_install`、`install_app`、`upgrade_app`、`uninstall_app`、`start_instance`、`stop_instance`、`remove_instance`。不能写入新来源、任意 Service 声明或管理策略。目录按[当前连接的来源规则](#device-bootstrap)及设备平台与架构搜索，`publisher_allowed` 由设备核对。安装来源写作 `app/发布者/包名` 或 `bundle/发布者/包名`。提交时复查计划、来源和权限。
 
 只允许管理该连接安装的包，或本机按名称委托的同源同发布者包。升级绑定原来源和核对过的摘要。成员变化或扩大委托须转回本机评审。启动和停止不移除实例。管理实例停止后，`list_instances` 返回受管的直接子实例 `owned_instances` 及其 `cleanup_revision`。确认移除时须提交当前修订，执行前再次检查归属、运行状态和嵌套依赖。移除只删除已确认范围内的实例记录，保留文件。其他引用仍会阻止卸载。卸载 Bundle 后以 `retained_packages` 列出保留的包。
 
+<a id="device-bootstrap"></a>
+### 未提供 Registry 时的基础源
+
+`search_packages` 和 `plan_install` 首选当前连接自动发现的 Registry。没有该来源时，OIC 可使用本机已批准的清单快照，搜索结果含 `source: bootstrap`。已发现 Registry 但查询失败、结果为空或目标不获准时，不自动换源。不同来源独立固定，升级沿用原来源。管理调用方不能传入路径、任意 URL 或注册新源。
+
+设备所有者使用[本机命令](cli.md#bootstrap)导入以下格式的 UTF-8 JSON。示例摘要和字节数须替换成实际值。导入器校验清单原始字节的 SHA-256、版本、发布者、重复项与字段。清单最大 1 MiB，最多 256 项，版本采用 `x.y.z` 三段数字。每项指定设备上的绝对 ZIP 路径或 HTTPS 地址，以及制品字节数和小写 SHA-256。下载不携带 OIS 凭据。检索、预览和安装回执均不向远端返回设备文件路径或宿主实例配置。
+
+```json
+{
+  "version": 1,
+  "publisher": "example",
+  "packages": [{
+    "kind": "bundle",
+    "name": "ops-base",
+    "entry_app": "ops",
+    "capabilities": ["deployment", "部署"],
+    "version": "1.0.0",
+    "platform": "linux",
+    "arch": "amd64",
+    "url": "https://dist.example/ops-base.zip",
+    "size_bytes": 1024,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }]
+}
+```
+
+`kind` 支持 `app` 和 `bundle`。`keyword` 可匹配包名、入口名或能力标签。多词查询优先完整短语，然后按命中的不同词数排序，命中数量相同时优先名称与入口。按空格、逗号等分隔，最多取 12 个不同词。拆词只用于发现，平台、发布者、类型、版本和安装摘要的验证保持不变。`capabilities` 仅供检索，最多 32 项，每项不超过 128 字节。Registry 上架的 Bundle 要参与入口发现，应在分发清单中声明 `entry_app`，且只引用该发布者的一个固定子包，名称与入口相同。入口标记不授予权限。
+
 ### 设备应用的发布和资源生命周期
 
-- 安装单个应用时，`plan_install` 可以同时传 `instance` 和 `publish: true`。OIC 从获准发布者的应用静态契约生成发布范围，有明确的 Service 声明时以声明的成员为限。OIS 把受托对象、设备、计划和授权范围绑定到返回的 `plan_id`。仅在同一范围确认安装后才允许消费。设备自己声明元数据不能替代该确认。管理接口和工作区保留各自的授权流程。
+- 在受邀设备的管理接口调用 `plan_install`，可以同时传 `instance` 和 `grant: true`。OIC 按获准发布者的静态 Action 契约和导出范围生成预览。OIS 把受托对象、设备、计划和授权范围绑定到返回的 `plan_id`。仅在同一范围确认安装后才允许消费。设备自己声明元数据不能替代该确认。管理接口和工作区保留各自的授权流程。
+- 单入口 Bundle 的计划须指定 `source: bundle/发布者/组合名`、明确的组合版本和 ZIP 摘要，`instance` 只含 `name`，且与 `entry_app`、子包名称和清单中唯一的自启动实例 ID 相同。此路径不接受 `inputs`、实例配置或工作区委托。宿主需要的端口、调用者和授权文件引用由本机持有者在 `app_config.<入口应用名>` 预置。多成员组合仍可按原声明安装，不能通过这条路径自动授权。
+- 返回的 `packages[0].registry` 包含组合的名称、类型、发布者、组合版本及 `entry_app`。`packages[0].name` 和 `version` 对应实际子包，摘要对应完整交付 ZIP。OIS 持有消费授权决定，签发方用封装后的 `plan_id` 提交 `install_app`。再次读取消费目录确认实例就绪、修订有效且获准成员可调用。已运行且尚未授权的同一安装允许重新预览并批准消费。OIC 校验原来源、实例和成员后，只向此次受托连接重新登记，不重新启动或安装。实例已停用或发生变化时停止，先核对现状。参见[受托设备真实调用测试](../../../internal/integration/device_bootstrap_test.go)、[安装与升级测试](../../../internal/oic/bootstrap_test.go)和[发布范围测试](../../../internal/ois/device_bundle_test.go)。
 - OIS 在受邀站点的认证消费目录中返回 `metadata.device_app`、`enrollment_subject`、`publisher`、`package` 和 `instance`。消费方必须按受托对象隔离授权。服务关联具体 Host 和实例，停用后不可调用，重新启动恢复原范围。升级不得自行增加授权成员。移除后撤下发布。
 - 消费方调用时把目录中的 `revision` 作为 `expected_revision` 传入。OIS 与 OIC 都核对修订。只停启或重连不会更改修订。更换制品、变更配置、升级已授权的 Action 或删除后重装会生成新修订。收到 `BINDING_CHANGED` 时应重新发现服务并核对授权。
 - 应用在 app.yaml 的 `metadata.state_dir` 声明布尔值 `true`，或在包内 `contract/schemas.json` 的 `$defs.config.required` 声明需要 `state_dir`。显式配置优先。不接受发布端指定任意本机路径。预览不建目录，启动时按归属、包与实例隔离。Windows 创建受保护的私有 DACL，Linux 使用 0700。升级和卸载保留用户数据。
@@ -199,7 +229,7 @@ oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-
 | `update_config` | `patch, expected_revision` | 仅按可写字段和修订更新，说明是否需重启。不能借此放宽授权、改信任源或绕过实例归属 |
 | `list_apps` | 无 | 列出已安装的包、版本和状态，区别于运行中的实例 |
 | `inspect_app` | `name` | 查看安装来源、契约、配置要求、共享引用与故障 |
-| `plan_install` | `source, sha256?, version?, inputs?, instance?, service?` | `inputs` 供 Bundle 使用，`instance`、`service` 供单包使用。预览变更、必要输入和权限差额，返回可核对的计划，未提交不启动实例 |
+| `plan_install` | `source, sha256?, version?, inputs?, instance?, service?` | `inputs` 供 Bundle 使用，`instance` 供单包或[受邀设备单入口组合](#device-bootstrap)使用。预览变更、必要输入和权限差额，返回可核对的计划，未提交不启动实例 |
 | `install_app` | `plan_id` | 复核原计划，在获准范围内安装、初始化并申请发布，返回分项状态和稳定引用 |
 | `upgrade_app` | `name, source?, version?, sha256?, dry_run?, restart?` | `dry_run=true` 时可在原实例运行中[预览升级](cli.md#包分发与实例)，返回版本、摘要、宿主校验结果和需停止的实例。一般调用须先停止受影响的实例。本机或明确获准的设备管理员可用 `restart=true` 请求停机、升级和恢复运行。管理员须指定已核对的摘要。 |
 | `uninstall_app` | `name` | 核对共享引用，仅卸载不再使用的内容 |

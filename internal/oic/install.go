@@ -147,6 +147,21 @@ func (h *Host) stage(ctx context.Context, source, expected string, origin Regist
 	if err != nil {
 		return "", "", "", err
 	}
+	if strings.HasPrefix(origin.Name, bootstrapPrefix) && filepath.IsAbs(source) {
+		if !info.Mode().IsRegular() || info.Size() != origin.Size {
+			return "", "", "", errors.New("bootstrap ZIP size mismatch")
+		}
+		src, err := os.Open(source)
+		if err != nil {
+			return "", "", "", err
+		}
+		file = filepath.Join(stage, "approved.zip")
+		err = saveArtifact(src, info.Size(), file, expected, origin)
+		src.Close()
+		if err != nil {
+			return "", "", "", err
+		}
+	}
 	if info.IsDir() {
 		file, err = manifestIn(file)
 		if err != nil {
@@ -488,6 +503,9 @@ func (h *Host) preparePlan(ctx context.Context, actor string, in map[string]any,
 	}
 	manifest, tree, digest, err := h.stage(ctx, source, expected, origin)
 	if err != nil {
+		if strings.HasPrefix(origin.Name, bootstrapPrefix) && deviceGrantFor(ctx) != nil {
+			return nil, errors.New("bootstrap ZIP unavailable or failed local verification")
+		}
 		return nil, err
 	}
 	plan := installPlan{Host: h.config.Host.ID, Actor: actor, Source: source, SHA256: digest, Tree: tree, Upgrade: upgrade, Instances: []deviceInstance{}}
@@ -496,9 +514,6 @@ func (h *Host) preparePlan(ctx context.Context, actor string, in map[string]any,
 	}
 	plan.Inputs, _ = in["inputs"].(map[string]any)
 	if filepath.Base(manifest) == "bundle.yaml" {
-		if in["instance"] != nil {
-			return nil, errors.New("Bundle defines its own instances")
-		}
 		if err = plan.parseBundle(ctx, h, manifest); err != nil {
 			return nil, err
 		}
@@ -527,7 +542,18 @@ func (h *Host) preparePlan(ctx context.Context, actor string, in map[string]any,
 			}
 		}
 	}
-	if !upgrade && plan.Bundle == "" && len(plan.Instances) > 0 && deviceGrantFor(ctx) != nil {
+	if plan.Bundle != "" && in["instance"] != nil {
+		requested, _ := in["instance"].(map[string]any)
+		if upgrade || deviceGrantFor(ctx) == nil || len(requested) != 1 || in["inputs"] != nil ||
+			len(plan.Instances) != 1 || len(plan.Packages) != 1 || origin.EntryApp == "" || requested["name"] != origin.EntryApp {
+			return nil, errors.New("Bundle publication requires the single advertised entry without custom inputs")
+		}
+		entry := plan.Instances[0]
+		if !entry.Desired || entry.Name != origin.EntryApp || entry.Package != origin.EntryApp || len(entry.Config) != 0 {
+			return nil, errors.New("Bundle must start its declared entry without custom settings")
+		}
+	}
+	if !upgrade && in["instance"] != nil && deviceGrantFor(ctx) != nil {
 		if err := h.approveDeviceService(ctx, &plan); err != nil {
 			return nil, err
 		}
@@ -568,6 +594,10 @@ func (h *Host) preview(ctx context.Context, actor string, in map[string]any) (ma
 	plan := *p
 	if key := h.device.BundlePlans[plan.Bundle]; key != "" {
 		prev := h.device.Plans[key]
+		if deviceGrantFor(ctx) != nil && (prev.Registry == nil || plan.Registry == nil ||
+			*prev.Registry != *plan.Registry || prev.SHA256 != plan.SHA256 || prev.Source != plan.Source) {
+			return nil, errors.New("installed Bundle is bound to another release or source")
+		}
 		if prev.Actor != actor || prev.Tree != plan.Tree || hashValue(prev.Inputs) != hashValue(plan.Inputs) {
 			return nil, errors.New("bundle already initialized with another plan; use upgrade")
 		}
@@ -652,6 +682,9 @@ func (h *Host) install(ctx context.Context, actor, key string) (any, error) {
 
 func (h *Host) commitPlan(ctx context.Context, key string, plan installPlan, restart bool) (map[string]any, error) {
 	if h.device.Completed[key] != "" {
+		if err := h.refreshDevicePublication(ctx, &plan); err != nil {
+			return nil, err
+		}
 		return h.installResult(key, plan, true), nil
 	}
 	if r := plan.Registry; r != nil && !h.registryMatches(r) {

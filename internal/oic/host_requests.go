@@ -41,6 +41,10 @@ func (a *loadedApp) confirmedInstance(app string, refs map[string]string) bool {
 }
 func (h *Host) requestPublication(ctx context.Context, app, id string, ack *publicationAck) bool {
 	h.publishRegistration()
+	return h.waitPublication(ctx, app, id, ack)
+}
+
+func (h *Host) waitPublication(ctx context.Context, app, id string, ack *publicationAck) bool {
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {

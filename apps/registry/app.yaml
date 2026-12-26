@@ -5,7 +5,7 @@ exports:
   actions: [search_packages, get_package, list_versions, resolve_package, search_bundles, get_bundle, publish_package, publish_bundle]
 actions:
   search_packages:
-    description: Find immutable releases matching the requested platform. Returns summaries only.
+    description: Search release summaries by package name, Bundle entry or capability label. Use capability for an exact match.
     input_schema: &filter
       type: object
       required: [keyword]
@@ -17,7 +17,7 @@ actions:
         limit: {type: integer}
         cursor: {type: string}
   search_bundles:
-    description: Search installable bundle summaries.
+    description: Search Bundle summaries by name, entry or capability label. Only a single advertised entry can be activated by a delegated device installer.
     input_schema: *filter
   get_package:
     description: Fetch one package manifest and checked artifact reference.

@@ -12,6 +12,7 @@ on:
       - '!apps/**/tests/**'
       - '!apps/**/*_test.go'
       - internal/protocol/**
+      - internal/packagesearch/**
       - go.mod
       - go.sum
       - scripts/workspace/bundle.yaml
@@ -99,6 +100,8 @@ jobs:
 
   deliver:
     needs: [scope, registry]
+    # A push tagged [artifacts-only] publishes to GitHub without delivering to a live installation.
+    if: (github.event_name != 'push' || !contains(github.event.head_commit.message, '[artifacts-only]'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

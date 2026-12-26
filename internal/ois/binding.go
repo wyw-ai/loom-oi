@@ -118,7 +118,7 @@ func (s *Server) authorizedBindingForGrantLocked(id, bearer string, secure, mcp 
 		if !grant.permits(id, svc.Access) {
 			return instanceBinding{}, "", protocol.Err("FORBIDDEN", "instance is outside this pairing grant")
 		}
-		return svc, "paired:" + grant.ID + ":" + id, nil
+		return svc, protocol.PairingIdentity(grant.ID, id), nil
 	}
 	if relayDigest != "" || strings.HasPrefix(bearer, pairedPrefix) {
 		return instanceBinding{}, "", protocol.Err("UNAUTHENTICATED", "pairing grant is no longer valid")

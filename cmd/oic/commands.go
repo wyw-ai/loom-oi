@@ -33,7 +33,7 @@ func parse(args []string) (command, error) {
 	for i := 0; i < len(args); i++ {
 		name := args[i]
 		switch name {
-		case "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation":
+		case "--grant-id", "--package", "--bootstrap-manifest", "--bootstrap-sha256", "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation":
 			i++
 			if i >= len(args) {
 				return c, fmt.Errorf("%s needs a value", name)
@@ -259,7 +259,7 @@ func run(args []string, out, progress io.Writer) error {
 		fmt.Fprintln(out, `oic connect <url> [--connection name] [--host-id id] [--name name] [--ca-file pem] [--non-interactive]
 oic connect --invite <secret-file> [--ca-file pem] [--connection name]
 oic join --invite <secret-file> --bundle <workspace-bundle/bundle.yaml> [--ca-file pem]
-oic app-management enable --publisher <name> [--connection <name>] [--delegate <package,bundle:id>] [--workspace-root <folder>] [--expect-host <id>] [--expect-instance <id>] [--restart]
+oic app-management enable --publisher <name> [--connection <name>] [--delegate <package,bundle:id>] [--bootstrap-manifest <file> --bootstrap-sha256 <digest>] [--workspace-root <folder>] [--expect-host <id>] [--expect-instance <id>] [--restart]
 oic app-management disable [--connection <name>] [--expect-host <id>] [--expect-instance <id>] [--restart]
 oic trust <url> --sha256 <digest>
 oic install <source> [--version <version|latest>] [--sha256 digest] [--dry-run] [--run [--name instance]] [--set key=value ... | --input JSON]
@@ -269,6 +269,7 @@ oic upgrade bundle:<id> [source] --set key=value ... [--version <version|latest>
 oic run <package> [--name instance] [--set key=value]...
 oic app inspect|start|stop|restart|configure|remove|logs <instance>
 oic app create <package> --name <instance> [--input JSON]
+oic app publication <instance> [--package name] [--connection name] [--grant-id id]
 oic app rollout <instance> <absolute app.yaml> --input <policy JSON> (--dry-run | --sha256 digest [--revision previous])
 oic validate <app.yaml> | reload <instance> | test <instance.action> --input <JSON>
 oic doctor | logs | version | autostart enable|disable
@@ -445,6 +446,12 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		}
 		return c.manage("start_instance", map[string]any{"instance_id": name}, out)
 	case "app":
+		if len(a) == 3 && a[1] == "publication" {
+			if e = c.validateFlags("--connection", "--grant-id", "--package"); e != nil {
+				return e
+			}
+			return c.manage("publication", map[string]any{"instance_id": a[2], "package": f["--package"], "connection": f["--connection"], "grant_id": f["--grant-id"]}, out)
+		}
 		if len(a) == 3 && a[1] == "create" {
 			if e = c.validateFlags("--name", "--input", "--set"); e != nil {
 				return e

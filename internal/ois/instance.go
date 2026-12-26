@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/wyw-ai/loom-core/storage"
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
@@ -67,7 +66,7 @@ func (s *Server) instanceFor(channel string, cfg Channel, app protocol.AppInfo, 
 	if len(binding.Events)+len(binding.Actions) == 0 {
 		return "", pub, binding
 	}
-	return "inst-" + storage.Digest(channel, cfg.ExpectedHostID, app.App, app.Package)[:30], pub, binding
+	return protocol.AutomaticInstanceRef(channel, cfg.ExpectedHostID, app.App, app.Package), pub, binding
 }
 
 func (s *Server) instanceScopeLocked(pub hostPublication, svc instanceBinding, bearer string) instanceBinding {

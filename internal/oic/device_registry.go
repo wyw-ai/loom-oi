@@ -38,7 +38,15 @@ func (h *Host) registrySources(ctx context.Context) map[string]registrySource {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for key, peer := range h.peers {
-		if _, manual := sources[key]; manual || peer.registry == nil || origin(ctx) != nil && origin(ctx) != peer {
+		if origin(ctx) != nil && origin(ctx) != peer {
+			continue
+		}
+		if g := peer.profile.AppManagement; g != nil && len(g.Bootstrap) > 0 {
+			name := bootstrapName(key)
+			binding := registryBinding{Channel: peer.profile.ChannelID, SourceHost: h.config.Host.ID, InstanceRef: name, Revision: g.Publisher}
+			sources[name] = registrySource{name, "bootstrap://" + key, peer.profile.InstanceID, binding, peer}
+		}
+		if _, manual := sources[key]; manual || peer.registry == nil {
 			continue
 		}
 		r := peer.registry

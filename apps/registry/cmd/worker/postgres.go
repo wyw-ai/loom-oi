@@ -180,7 +180,7 @@ func (i *pgIndex) deprecate(ctx context.Context, kind, publisher, name, version 
 	return map[string]any{"deprecated": count}, err
 }
 
-func (i *pgIndex) selectRows(ctx context.Context, kind string, in map[string]any, keyword, cursor string, count int) ([]release, error) {
+func (i *pgIndex) selectBatch(ctx context.Context, kind string, in map[string]any, keywords []string, cursor string, count int) ([]release, error) {
 	filter := map[string]any{}
 	for _, k := range []string{"platform", "arch", "name", "version", "publisher"} {
 		if v := str(in, k); v != "" {
@@ -199,8 +199,15 @@ func (i *pgIndex) selectRows(ctx context.Context, kind string, in map[string]any
 		return nil, errPG
 	}
 	rows, err := i.pool.Query(ctx, `SELECT item FROM loom_registry.releases
-        WHERE source=$1 AND release_key>$2 AND item @> $3::jsonb AND strpos(lower((item->>'name') COLLATE "C"),$4)>0
-        ORDER BY release_key LIMIT $5`, i.source, cursor, raw, keyword, count)
+        WHERE source=$1 AND release_key>$2 AND item @> $3::jsonb AND EXISTS (
+            SELECT 1 FROM unnest($4::text[]) AS q(term) WHERE
+            strpos(lower((item->>'name') COLLATE "C"),q.term)>0
+            OR strpos(lower(item->'manifest'->>'entry_app'),q.term)>0
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(item->'manifest'->'capabilities')='array'
+                THEN item->'manifest'->'capabilities' ELSE '[]'::jsonb END
+            ) cap WHERE strpos(lower(cap),q.term)>0))
+        ORDER BY release_key LIMIT $5`, i.source, cursor, raw, keywords, count)
 	if err != nil {
 		return nil, errPG
 	}

@@ -16,7 +16,8 @@ OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channe
 | --- | --- | --- |
 | `GET /healthz` | OIS 存活检查 | 不要求 Token |
 | `GET /.well-known/loom-oi` | 返回 `product: loom-oi`、`protocol: loom-oi-connect.v1` 和持久化的 `instance_id` | 公开 |
-| `GET /api/v1/consumer/services` | 返回该身份可见的 Service、Action 签名与固定来源 | 匿名权限、Service 凭据或配对授权 |
+| `GET /api/v1/consumer/instances` | 返回该身份可见的实例、Action 签名与固定来源 | 实例访问凭据或配对授权 |
+| `POST /api/v1/consumer/grants/{grant}/extend` | [追加单个普通实例](#extend-grant) | 消费配对审批管理员 |
 | `/api/v1/` 下的管理接口 | 配置与登记查询 | `admin.token_env` |
 | `POST /api/v1/exec` | 调用指定 Service 内的成员 | 该 Service 的 `access` |
 | `/mcp/{service_id}` | 已发布的 MCP 发现、调用和协议会话 | 该 Service 的 `access` |
@@ -32,32 +33,42 @@ Service 的 `access.require_https` 默认 `false`，与 Token 开关独立。设
 
 客户端按用户提供的 OIS 地址读取 `/.well-known/loom-oi`。同一份持久状态在重启、改端口和升级后沿用同一个实例 ID。客户端可在目录读取、配对和执行请求中发送 `Loom-Expected-Instance`，身份变化时 OIS 在处理前返回 `409 INSTANCE_CHANGED`。
 
-`GET /api/v1/consumer/services` 返回 `{instance_id, services, requires_pairing}`。每个 Service 包含 `id, ready, actions`，每个成员包含 `name, description, inputSchema, host, source`。目录独立于 MCP 发布开关，只展示调用者能够访问的 Service。匿名调用尚有受保护 Service 可配对时返回 `requires_pairing: true`，受限对象的名称不会随这个提示公开。某个 Service 的成员签名未就绪时，该行返回 `ready: false`、固定错误说明和空成员数组，消费者可保留上次完整定义并暂停调用。目录只在 HTTPS 上展示要求 TLS 的 Service。
+`GET /api/v1/consumer/instances` 返回 `{instance_id, instances, requires_pairing}`。有效的配对凭据还返回当前身份自己的 `grant_id`，该字段不能用于认证。每个实例包含 `id, ready, actions`，每个成员包含 `name, description, inputSchema, host, source`。目录独立于 MCP 发布开关，只展示调用者能够访问的实例。匿名调用尚有受保护实例可配对时返回 `requires_pairing: true`，受限对象的名称不会随这个提示公开。某个实例的成员签名未就绪时，该行返回 `ready: false`、固定错误说明和空成员数组，消费者可保留上次完整定义并暂停调用。目录只在 HTTPS 上展示要求 TLS 的实例。
 
 <a id="consumer-source"></a>
 
-**消费目录中的来源。** 逐项读取 `services[].actions[]`。一份 Service 可能同时发布多台 Host 的成员，不能把首个成员的来源用作整组的默认值。
+**消费目录中的来源。** 逐项读取 `instances[].actions[]`。不要把首个成员的来源用作其他实例的默认值。
 
 | 成员字段 | 含义 |
 | --- | --- |
-| `name`、`inputSchema` | 本 Service 内的发布名和业务输入契约。发布名可以不同于底层 Action 名。 |
+| `name`、`inputSchema` | 本实例内的发布名和业务输入契约。发布名可以不同于底层 Action 名。 |
 | `host`、`source.channel` | 该通道绑定的 Host 标识和成员的固定通道。 |
 | `source.app`、`source.action` | 该通道上的 App 实例与底层 Action。登记提供包名时另有 `package`，同一包可能有多个实例。 |
-| `host_name`、`host_os` | 仅在 Service 受凭据保护且对应通道的 Host 登记匹配时，按实际登记提供可选的设备显示名和操作系统。公开 Service 不返回这两项。缺失时视为未知。两者只用于辨认设备，不参与调用身份、授权或来源匹配。 |
+| `host_name`、`host_os` | 仅在实例受凭据保护且对应通道的 Host 登记匹配时，按实际登记提供可选的设备显示名和操作系统。公开实例不返回这两项。缺失时视为未知。两者只用于辨认设备，不参与调用身份、授权或来源匹配。 |
 | `execution_scope`、`access_scope` | 用于核对执行和访问范围是否相同。范围相同仍需逐项检查固定来源和当前访问权限。 |
 
-上述信息随成员授权返回。查询目录不会列出其他设备的管理清单或执行 App 操作。消费方可以在自己的调用界面用 `target` 选择获准成员。OIS 按原 Service 和成员核验固定来源，业务入参中若有同名字段则只按 App 的定义使用。参见 [RA 接入示例](ra-workspaces.md#ra-selection)。
+上述信息随成员授权返回。查询目录不会列出其他设备的管理清单或执行 App 操作。消费方可以在自己的调用界面用 `target` 选择获准成员。OIS 按原实例和成员核验固定来源，业务入参中若有同名字段则只按 App 的定义使用。参见 [RA 接入示例](ra-workspaces.md#ra-selection)。
 
 现行工作区授权可在配对时单独勾选 `workspaces`，只覆盖执行。内置管理入口由 `workspace_managers` 按管理 Service 另授。尚未授权时，目录可能以 `workspace_pairing: true` 提示可配对。获授后可查看 `workspace_issues`。旧版按 Host 聚合的有效条目附带 `workspaces[]`，每项提供 `workspace_ref, revision, host, channel, members`。内置管理模式为管理和各项目执行入口分别写入用途声明，见[现有协议与迁移](ra-workspaces.md#legacy)。
 
 | 操作 | 契约 |
 | --- | --- |
 | 开始 | `POST /api/v1/consumer/pairings` 返回 201，含 `id, device_code, user_code, verification_path, expires_in`。配对窗口为十分钟。用户只需打开发起方展示的 OIS 授权页面，核对配对码。 |
-| 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取 Service 名称并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/services` 读取可选的受保护 Service、管理入口和已经可用的公开 Service，`POST /pair/{id}/approve` 提交 `{user_code,services,workspaces?,workspace_managers?}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
+| 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取实例并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/instances` 读取可选的受保护实例、管理入口和已经可用的公开实例，`POST /pair/{id}/approve` 提交 `{user_code,instances,workspaces?,workspace_managers?,subjects?}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
 | 兑换 | 发起方在 `POST /api/v1/consumer/pairings/{id}/token` 的 JSON 正文提交 `device_code`。等待返回 202，授权后返回 200 和 `access_token`。同一设备在有效期内重复兑换可取回同一令牌。OIS 重启或窗口过期使未完成的配对返回 410，已经保存的授权继续生效。 |
-| 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的 Service，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。删除 Service 或修改其访问策略会解除该 Service 的既有授权。 |
+| 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的实例，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。撤回实例发布会解除该实例的既有授权。 |
 
-配对页面、配对流程、配对令牌均使用 HTTPS 或本机回环连接。容器端口只绑定到宿主回环时，可按[配置参考](configuration.md)显式指定单个宿主 bridge 对端。调用方提供的转发头不会改变传输判定。有效的配对令牌可访问消费目录，并通过 REST 或已发布的 MCP 使用公开 Service 和授权时明确选择的受保护 Service。公开 Service 的调用继续沿用匿名身份；对受保护 Service 的调用使用 `paired:<grant_id>:<service_id>`。两种调用均遵从 Service 的 HTTPS 要求及 App 自己的访问规则。撤销后的令牌即使访问公开 Service 也会被拒绝。HTTP 执行正文可携带 `expected_source: {channel,app,action}`，与当前发布名所指来源不一致时返回 `409 BINDING_CHANGED`，不执行调用。
+配对页面、配对流程、配对令牌均使用 HTTPS 或本机回环连接。容器端口只绑定到宿主回环时，可按[配置参考](configuration.md)显式指定单个宿主 bridge 对端。调用方提供的转发头不会改变传输判定。有效的配对令牌可访问消费目录，并通过 REST 或已发布的 MCP 使用公开实例和授权时明确选择的受保护实例。公开实例的调用沿用匿名身份。对受保护实例的调用使用 `paired:<grant_id>:<instance_ref>`。两种调用均遵从实例的 HTTPS 要求及 App 自己的访问规则。撤销后的令牌即使访问公开实例也会被拒绝。HTTP 执行正文可携带 `expected_source: {channel,app,action}`，与当前发布名所指来源不一致时返回 `409 BINDING_CHANGED`，不执行调用。
+
+<a id="extend-grant"></a>
+
+### 对已有消费配对追加普通实例
+
+使用配对审批权限，在 HTTPS 或本机回环上向 `POST /api/v1/consumer/grants/{grant}/extend` 提交 `{instance_ref,host,app,dry_run:true}`。只接受在当前 OIS 已由认证通道自动发布、在线且可供配对的普通实例。受托设备应用、管理入口、工作区和按主体授权的托管资源仍按各自流程审批。消费方无权调用该接口。
+
+预演不更改授权。核对回执中的 `instance_id, grant_id, instance_ref, channel, host, app, package, actions, events`，确认所有公开成员均在批准范围内。`granted` 表示此次操作后是否已经获授，`changed` 表示本次是否修改了授权。批准时去掉 `dry_run`，附上同一预演的 `revision`。提交前重新核对 OIS、配对原范围、实例来源和成员。待批准的范围与预演不符时返回 `409`，需重新预演。已获准的相同实例重试不会追加授权。删除配对后不可复用此流程恢复它。
+
+原配对的其他实例、工作区、主体和认证令牌沿用原值。消费方重新获取目录，核对真实授权和来源。旧版未支持该接口时使用[显式重新配对](cli.md#local-publication)。跨副本保存按目录修订提交，结果未确认时先查原授权，不能无条件重试。
 
 <a id="sse"></a>
 

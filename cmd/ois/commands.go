@@ -23,7 +23,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var commands = []string{"init", "start", "stop", "restart", "status", "logs", "doctor", "version", "help", "get", "describe", "apply", "delete", "invite", "approve", "reject", "revoke", "trace", "migrate-device-subject"}
+var commands = []string{"init", "start", "stop", "restart", "status", "logs", "doctor", "version", "help", "get", "describe", "apply", "delete", "invite", "approve", "reject", "revoke", "extend-grant", "trace", "migrate-device-subject"}
 var writable = []string{"channels", "subscriptions"}
 var buildCommit, coreCommit string
 var resources = []string{"hosts", "channels", "apps", "actions", "events", "subscriptions", "app-subscriptions", "grants", "pairings", "requests", "instances", "replicas"}
@@ -39,7 +39,7 @@ func parseCLI(argv []string) (options, error) {
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		switch a {
-		case "--config", "--input", "--output", "-f", "--limit", "--cursor":
+		case "--config", "--revision", "--input", "--output", "-f", "--limit", "--cursor":
 			i++
 			if i == len(argv) || argv[i] == "" {
 				return o, fmt.Errorf("%s requires a value", a)
@@ -71,21 +71,25 @@ func parseCLI(argv []string) (options, error) {
 	for f := range o.flags {
 		allowed := map[string][]string{
 			"--foreground": {"start", "restart"}, "-f": {"apply"}, "--limit": {"get", "logs"},
-			"--cursor": {"get"},
-			"--input":  {"approve", "invite", "migrate-device-subject"}, "--output": {"invite"},
-			"--dry-run": {"apply", "delete", "migrate-device-subject"}, "--apply": {"migrate-device-subject"},
+			"--cursor":   {"get"},
+			"--revision": {"extend-grant"},
+			"--input":    {"approve", "invite", "migrate-device-subject", "extend-grant"}, "--output": {"invite"},
+			"--dry-run": {"apply", "delete", "migrate-device-subject", "extend-grant"}, "--apply": {"migrate-device-subject"},
 			"--online-postgres": {"migrate-device-subject"},
 		}[f]
 		if allowed != nil && !slices.Contains(allowed, cmd) {
 			return o, fmt.Errorf("unsupported %s for %s", f, cmd)
 		}
 	}
-	need := map[string]int{"get": 1, "describe": 2, "delete": 2, "approve": 1, "reject": 1, "revoke": 1, "trace": 1}[cmd]
+	need := map[string]int{"get": 1, "describe": 2, "delete": 2, "approve": 1, "reject": 1, "revoke": 1, "extend-grant": 1, "trace": 1}[cmd]
 	if len(o.args) != need+1 && !(cmd == "doctor" && len(o.args) == 3) {
 		return o, fmt.Errorf("unexpected arguments for ois %s", cmd)
 	}
 	if o.flags["--cursor"] != "" && o.args[1] != "app-subscriptions" {
 		return o, errors.New("--cursor requires get app-subscriptions")
+	}
+	if cmd == "extend-grant" && (o.flags["--input"] == "" || (o.flags["--dry-run"] == "") == (o.flags["--revision"] == "")) {
+		return o, errors.New("extend-grant requires --input with instance_ref, host and app and exactly one of --dry-run or --revision <reviewed>")
 	}
 	if cmd == "migrate-device-subject" && (o.flags["--input"] == "" || o.flags["--dry-run"] == o.flags["--apply"]) {
 		return o, errors.New("migrate-device-subject requires --input and exactly one of --dry-run or --apply")
@@ -124,6 +128,7 @@ ois apply -f <file> | delete <resource> <id> [--dry-run]
 ois invite --input @host.json --output <secret-file>
 ois migrate-device-subject --input @plan.json (--dry-run | --apply) [--online-postgres]
 ois approve <pairing-id> --input @approval.json | reject <pairing-id>
+ois extend-grant <grant-id> --input @scope.json (--dry-run | --revision <reviewed>)
 ois revoke <grant-id> | trace <request-id-or-event-id>
 Definitions use {kind: channels|subscriptions, id: ..., spec: {...}}.
 All commands support --json. Pass --input - to read from stdin.`)
@@ -311,6 +316,30 @@ All commands support --json. Pass --input - to read from stdin.`)
 		if err != nil {
 			return err
 		}
+	case "extend-grant":
+		if !safeID(o.args[1]) {
+			return errors.New("invalid grant ID")
+		}
+		body, err := input(o.flags["--input"])
+		if err != nil {
+			return err
+		}
+		if len(body) != 3 || body["instance_ref"] == nil || body["host"] == nil || body["app"] == nil {
+			return errors.New("scope must contain only instance_ref, host and app")
+		}
+		if o.flags["--dry-run"] != "" {
+			body["dry_run"] = true
+		} else {
+			body["revision"] = o.flags["--revision"]
+		}
+		reply, err := client.request("POST", "/api/v1/consumer/grants/"+url.PathEscape(o.args[1])+"/extend", body)
+		if errors.Is(err, errNotFound) {
+			return errors.New("verify the grant ID and OIS version; if extension is unavailable, explicitly approve a new consumer pairing")
+		}
+		if err != nil {
+			return err
+		}
+		return write(reply)
 	case "trace", "approve", "reject", "revoke":
 		id := o.args[1]
 		if !safeID(id) {

@@ -71,6 +71,12 @@ instance_grants:
 	run("help", "--json")
 	run("start")
 	defer run("stop")
+	grant := protocol.ID("grant_")
+	probe := run("app", "publication", "notes", "--package", "today-use", "--connection", "device", "--grant-id", grant)
+	ref := protocol.AutomaticInstanceRef("local", "local", "notes", "today-use")
+	if probe["instance_ref"] != ref || probe["expected_identity"] != protocol.PairingIdentity(grant, ref) || probe["published"] != false || probe["created"] != false {
+		t.Fatal("invalid pre-install publication diagnosis")
+	}
 	exe, e := os.Executable()
 	if e != nil {
 		t.Fatal(e)

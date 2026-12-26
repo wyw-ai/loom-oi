@@ -120,6 +120,9 @@ func (p ConnectionConfig) key() string {
 	}
 	return strings.TrimRight(p.URL, "/")
 }
+func (p ConnectionConfig) scopedIdentity(id string) string {
+	return "connection:" + hashValue(p.key()) + ":" + id
+}
 func (p ConnectionConfig) baseURL() string {
 	u, _ := url.Parse(p.URL)
 	if u == nil {
@@ -209,7 +212,7 @@ func (h *Host) receiveInvoke(ctx context.Context, p *connection, f protocol.Fram
 	}
 	f.CallID = h.scopedID(p, id)
 	if p.secondary && f.App != "oic" {
-		f.Context.AccessIdentity = "connection:" + hashValue(p.profile.key()) + ":" + f.Context.AccessIdentity
+		f.Context.AccessIdentity = p.profile.scopedIdentity(f.Context.AccessIdentity)
 	}
 	ctx = context.WithValue(ctx, originKey{}, p)
 	ctx = context.WithValue(ctx, wireKey{}, id)

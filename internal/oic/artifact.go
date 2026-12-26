@@ -56,6 +56,7 @@ type RegistryOrigin struct {
 	Publisher   string `json:"publisher"`
 	Kind        string `json:"kind"`
 	Package     string `json:"package"`
+	EntryApp    string `json:"entry_app,omitempty"`
 	Version     string `json:"version"`
 	Size        int64  `json:"size_bytes"`
 	Deprecated  bool   `json:"deprecated,omitempty"`
@@ -218,6 +219,9 @@ func (h *Host) discoverRegistry(ctx context.Context, key, ep, instance string) (
 }
 
 func (h *Host) registryCall(ctx context.Context, reg registrySource, action string, input map[string]any) (map[string]any, error) {
+	if reg.isBootstrap() {
+		return reg.bootstrapCall(action, input)
+	}
 	if reg.peer != nil {
 		return reg.callDevice(ctx, action, input)
 	}
@@ -419,9 +423,10 @@ func (h *Host) resolveSource(ctx context.Context, actor string, in map[string]an
 		if size <= 0 || size > float64(maxArtifactBytes) || float64(int64(size)) != size || str(found, "name") != name || str(found, "platform") != runtime.GOOS || str(found, "arch") != runtime.GOARCH || str(found, "version") == "" || str(found, "publisher") == "" || str(args, "publisher") != "" && str(args, "publisher") != str(found, "publisher") || str(args, "kind") != "" && str(args, "kind") != str(found, "kind") {
 			return "", "", errors.New("wrong or incomplete Registry release")
 		}
-		*origin = RegistryOrigin{Name: selected.name, Endpoint: selected.endpoint, Instance: selected.instance, InstanceRef: selected.binding.InstanceRef, Binding: hashValue(selected.binding), Publisher: str(found, "publisher"), Package: name, Kind: str(found, "kind"), Version: str(found, "version"), Size: int64(size), Deprecated: found["deprecated"] == true}
+		*origin = RegistryOrigin{Name: selected.name, Endpoint: selected.endpoint, Instance: selected.instance, InstanceRef: selected.binding.InstanceRef, Binding: hashValue(selected.binding), Publisher: str(found, "publisher"), Package: name, EntryApp: str(found, "entry_app"), Kind: str(found, "kind"), Version: str(found, "version"), Size: int64(size), Deprecated: found["deprecated"] == true}
 		source = str(found, "url")
-		if validEndpoint(source) != nil || !validDigest(str(found, "sha256")) || (digest != "" && !strings.EqualFold(digest, str(found, "sha256"))) {
+		localBootstrap := selected.isBootstrap() && filepath.IsAbs(source)
+		if !localBootstrap && validEndpoint(source) != nil || !validDigest(str(found, "sha256")) || (digest != "" && !strings.EqualFold(digest, str(found, "sha256"))) {
 			return "", "", errors.New("Registry did not return a verifiable download")
 		}
 		digest = strings.ToLower(str(found, "sha256"))
@@ -472,19 +477,25 @@ func (h *Host) download(ctx context.Context, source, expected, dest string, orig
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxArtifactBytes {
 		return fmt.Errorf("invalid download response (HTTP %d, length %d)", resp.StatusCode, resp.ContentLength)
 	}
+	return saveArtifact(resp.Body, resp.ContentLength, dest, expected, origin)
+}
+
+// Verify the exact private copy that will be unpacked. A separately managed
+// local source file may be replaced while an operator is preparing a plan.
+func saveArtifact(src io.Reader, size int64, dest, expected string, origin RegistryOrigin) error {
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	digest := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, digest), io.LimitReader(resp.Body, maxArtifactBytes+1))
+	n, err := io.Copy(io.MultiWriter(f, digest), io.LimitReader(src, maxArtifactBytes+1))
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		return err
 	}
-	if n > maxArtifactBytes || origin.Size != 0 && n != origin.Size || (resp.ContentLength >= 0 && n != resp.ContentLength) || hex.EncodeToString(digest.Sum(nil)) != expected {
+	if n > maxArtifactBytes || origin.Size != 0 && n != origin.Size || (size >= 0 && n != size) || hex.EncodeToString(digest.Sum(nil)) != expected {
 		return errors.New("download length or SHA-256 mismatch")
 	}
 	return nil

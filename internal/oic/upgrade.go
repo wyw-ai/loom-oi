@@ -263,6 +263,15 @@ func (h *Host) retainInstances(p *installPlan, changes map[string]any) error {
 			return fmt.Errorf("release instance %s before removing its definition", i.Name)
 		}
 		proposed := p.Instances[next]
+		if i.DevicePublisher != "" {
+			if len(p.Instances) != 1 || len(p.Packages) != 1 || !proposed.Desired || len(proposed.Config) != 0 || proposed.Delegation != nil {
+				return errors.New("published Bundle entry changed")
+			}
+			if err := i.checkDeviceUpgrade(p.Packages[0]); err != nil {
+				return err
+			}
+			proposed.Exports = i.Exports
+		}
 		if hashValue(proposed.Exports) != hashValue(i.Exports) || (i.Delegation == nil) != (proposed.Delegation == nil) {
 			return errors.New("upgrade would change Service or delegation")
 		}
