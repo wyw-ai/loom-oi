@@ -33,7 +33,7 @@ func parse(args []string) (command, error) {
 	for i := 0; i < len(args); i++ {
 		name := args[i]
 		switch name {
-		case "--grant-id", "--package", "--bootstrap-manifest", "--bootstrap-sha256", "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation":
+		case "--consumer-env", "--grant-id", "--package", "--bootstrap-manifest", "--bootstrap-sha256", "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation":
 			i++
 			if i >= len(args) {
 				return c, fmt.Errorf("%s needs a value", name)
@@ -269,7 +269,7 @@ oic upgrade bundle:<id> [source] --set key=value ... [--version <version|latest>
 oic run <package> [--name instance] [--set key=value]...
 oic app inspect|start|stop|restart|configure|remove|logs <instance>
 oic app create <package> --name <instance> [--input JSON]
-oic app publication <instance> [--package name] [--connection name] [--grant-id id]
+oic app publication <instance> [--package name] [--connection name] [--grant-id id | --consumer-env name]
 oic app rollout <instance> <absolute app.yaml> --input <policy JSON> (--dry-run | --sha256 digest [--revision previous])
 oic validate <app.yaml> | reload <instance> | test <instance.action> --input <JSON>
 oic doctor | logs | version | autostart enable|disable
@@ -447,10 +447,13 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		return c.manage("start_instance", map[string]any{"instance_id": name}, out)
 	case "app":
 		if len(a) == 3 && a[1] == "publication" {
-			if e = c.validateFlags("--connection", "--grant-id", "--package"); e != nil {
+			if e = c.validateFlags("--connection", "--grant-id", "--consumer-env", "--package"); e != nil {
 				return e
 			}
-			return c.manage("publication", map[string]any{"instance_id": a[2], "package": f["--package"], "connection": f["--connection"], "grant_id": f["--grant-id"]}, out)
+			if e = oic.ValidatePublicationIdentity(f["--grant-id"], f["--consumer-env"]); e != nil {
+				return e
+			}
+			return c.manage("publication", map[string]any{"instance_id": a[2], "package": f["--package"], "connection": f["--connection"], "grant_id": f["--grant-id"], "consumer_env": f["--consumer-env"]}, out)
 		}
 		if len(a) == 3 && a[1] == "create" {
 			if e = c.validateFlags("--name", "--input", "--set"); e != nil {

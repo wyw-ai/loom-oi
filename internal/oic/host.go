@@ -651,6 +651,13 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, formats []string) p
 	if f.CallID == "" || f.Context.AccessIdentity == "" || f.Context.InstanceRef == "" {
 		return workerError(f.CallID, "INVALID_ARGUMENT", "call_id and trusted access context are required")
 	}
+	// Bind before fingerprinting. A local call or unpinned connection cannot
+	// supply a deployment identity, even if the incoming frame claims one.
+	peer := origin(ctx)
+	f.Context.OISInstanceID = ""
+	if peer != nil {
+		f.Context.OISInstanceID = peer.profile.InstanceID
+	}
 	fingerprintBytes, err := json.Marshal(struct {
 		App, Action string
 		Input       map[string]any
@@ -668,11 +675,11 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, formats []string) p
 	}
 	var guard *worker
 	f.Context.Scope = nil
-	if peer := origin(ctx); peer != nil && a.devicePublisher != "" && (!a.operatorAllows(peer.profile, f.Action) || a.spec.definition.Exports.Name != f.Context.InstanceRef) {
+	if peer != nil && a.devicePublisher != "" && (!a.operatorAllows(peer.profile, f.Action) || a.spec.definition.Exports.Name != f.Context.InstanceRef) {
 		h.mu.Unlock()
 		return workerError(f.CallID, "ACCESS_DENIED", "not in the reviewed device instance")
 	}
-	if origin(ctx) != nil && a.devicePublisher != "" && a.deviceBinding != f.Context.BindingRevision {
+	if peer != nil && a.devicePublisher != "" && a.deviceBinding != f.Context.BindingRevision {
 		h.mu.Unlock()
 		return workerError(f.CallID, "BINDING_CHANGED", "device instance changed since discovery")
 	}
@@ -702,7 +709,7 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, formats []string) p
 		}
 	}
 	old := h.calls[f.CallID]
-	if old != nil && (old.fingerprint != fingerprint || old.app != a || old.origin != nil && (origin(ctx) == nil || origin(ctx).profile.key() != old.origin.profile.key()) || old.origin == nil && origin(ctx) != nil) {
+	if old != nil && (old.fingerprint != fingerprint || old.app != a || old.origin != nil && (peer == nil || peer.profile.key() != old.origin.profile.key()) || old.origin == nil && peer != nil) {
 		h.mu.Unlock()
 		return workerError(f.CallID, "CALL_ID_CONFLICT", "call_id belongs to another request or implementation")
 	}
@@ -762,7 +769,6 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, formats []string) p
 		return workerError(f.CallID, "FORBIDDEN", "bound worker has changed")
 	}
 	callCtx, cancel := context.WithTimeout(h.ctx, 60*time.Second)
-	peer := origin(ctx)
 	wireID, _ := ctx.Value(wireKey{}).(string)
 	if peer != nil {
 		callCtx = context.WithValue(callCtx, originKey{}, peer)

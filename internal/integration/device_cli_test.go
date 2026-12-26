@@ -77,6 +77,10 @@ instance_grants:
 	if probe["instance_ref"] != ref || probe["expected_identity"] != protocol.PairingIdentity(grant, ref) || probe["published"] != false || probe["created"] != false {
 		t.Fatal("invalid pre-install publication diagnosis")
 	}
+	probe = run("--json", "--non-interactive", "app", "publication", "notes", "--package", "today-use", "--connection", "device", "--consumer-env", "OIC_CLI_TEST_KEY")
+	if probe["instance_ref"] != ref || probe["expected_identity"] != "consumer:"+ref+":OIC_CLI_TEST_KEY" || probe["instance_id"] != "" || probe["authorization"] != "unknown" {
+		t.Fatal("invalid static consumer publication diagnosis", probe)
+	}
 	exe, e := os.Executable()
 	if e != nil {
 		t.Fatal(e)

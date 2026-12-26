@@ -40,6 +40,26 @@ func TestPublicationPreflightIsLocalAndConnectionScoped(t *testing.T) {
 	if base["instance_ref"] == alt["instance_ref"] || !strings.HasPrefix(alt["expected_identity"].(string), "connection:") || alt["next"] != "review_install_plan" {
 		t.Fatal(alt)
 	}
+	const alias = "OI_TEST_READER"
+	t.Setenv(alias, "must-not-be-read")
+	in["consumer_env"] = alias
+	if _, err := h.publication(in); err == nil {
+		t.Fatal("accepted both a grant ID and static consumer alias")
+	}
+	delete(in, "grant_id")
+	for _, p := range cfg.profiles() {
+		in["connection"] = p.Name
+		ref := protocol.AutomaticInstanceRef(p.ChannelID, cfg.Host.ID, "notes", "notes-app")
+		id := "consumer:" + ref + ":" + alias
+		if p.Name == "extra" {
+			id = p.scopedIdentity(id)
+		}
+		result := probe()
+		if result["expected_identity"] != id || result["instance_id"] != p.InstanceID || result["instance_ref"] != ref || result["authorization"] != "unknown" || result["scope"] != nil {
+			t.Fatal(result)
+		}
+	}
+	in["connection"] = "extra"
 	e := cfg.Connections["extra"]
 	e.Apps = []string{"allowed"}
 	cfg.Connections["extra"] = e
@@ -52,11 +72,25 @@ func TestPublicationPreflightIsLocalAndConnectionScoped(t *testing.T) {
 	if v := probe(); v["next"] != "use_existing_delegated_publication_policy" || v["instance_ref"] != nil {
 		t.Fatal(v)
 	}
+	delete(in, "consumer_env")
 	in["grant_id"] = "bad"
 	if _, err := h.publication(in); err == nil {
 		t.Fatal("malformed grant ID")
 	}
 	if len(h.device.Packages)+len(h.device.Instances)+len(h.device.Plans) != 0 {
 		t.Fatal("diagnostic created state")
+	}
+}
+
+func TestPublicationCredentialAliasSyntax(t *testing.T) {
+	for _, env := range []string{"9.alias-name_1", strings.Repeat("X", 128)} {
+		if err := ValidatePublicationIdentity("", env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, env := range []string{"Bearer secret", "VAR=value", "$VAR", "a:b", "path/name", strings.Repeat("X", 129)} {
+		if err := ValidatePublicationIdentity("", env); err == nil || strings.Contains(err.Error(), env) {
+			t.Fatal("invalid alias accepted or echoed")
+		}
 	}
 }

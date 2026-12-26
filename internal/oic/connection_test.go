@@ -2,6 +2,7 @@ package oic
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -21,16 +22,18 @@ import (
 
 func TestChannelBindingRegistrationHeartbeatInvocationAndReconnect(t *testing.T) {
 	for _, tc := range []struct {
-		scheme string
-		token  bool
+		scheme    string
+		token     bool
+		instance  string
+		secondary bool
 	}{
-		{"http", false}, {"ws", false}, {"https", true}, {"wss", false},
+		{"http", false, "", false}, {"ws", false, "", false}, {"https", true, "main", false}, {"wss", false, "extra", true},
 	} {
-		t.Run(tc.scheme, func(t *testing.T) { testChannelLifecycle(t, tc.scheme, tc.token) })
+		t.Run(tc.scheme, func(t *testing.T) { testChannelLifecycle(t, tc.scheme, tc.token, tc.instance, tc.secondary) })
 	}
 }
 
-func testChannelLifecycle(t *testing.T, scheme string, withToken bool) {
+func testChannelLifecycle(t *testing.T, scheme string, withToken bool, instance string, secondary bool) {
 	t.Helper()
 	t.Setenv("OIC_TEST_TOKEN", "channel-fixture-token")
 	expectedAuthorization := ""
@@ -42,12 +45,16 @@ func testChannelLifecycle(t *testing.T, scheme string, withToken bool) {
 	failures := make(chan error, 4)
 	upgrader := websocket.Upgrader{}
 	handler := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/loom-oi" && instance != "" && r.Header.Get("Authorization") == "" {
+			fmt.Fprintf(rw, `{"product":"loom-oi","instance_id":%q}`, instance)
+			return
+		}
 		if _, present := r.Header["Authorization"]; !withToken && present {
 			failures <- fmt.Errorf("anonymous request unexpectedly included Authorization")
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Path != "/api/v1/oic/connect" || r.Header.Get("Authorization") != expectedAuthorization {
+		if r.URL.Path != "/api/v1/oic/connect" || r.Header.Get("Authorization") != expectedAuthorization || r.Header.Get("Loom-Expected-Instance") != instance {
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -79,10 +86,25 @@ func testChannelLifecycle(t *testing.T, scheme string, withToken bool) {
 		}
 		n := int(attempts.Add(1))
 		invoke := fixtureFrame(fmt.Sprintf("wire-%d", n), "echo")
+		invoke.Context.OISInstanceID = "frame-claim"
+		invoke.Input["ois_instance_id"] = "input-claim"
+		invoke.Input["access_identity"] = "other"
 		_ = ws.WriteJSON(invoke)
 		f, err = read()
 		if err != nil || f.Type != "result" || f.CallID != invoke.CallID {
 			failures <- fmt.Errorf("bad invoke response: %+v %v", f, err)
+			return
+		}
+		identity := invoke.Context.AccessIdentity
+		if secondary {
+			identity = ConnectionConfig{InstanceID: instance}.scopedIdentity(identity)
+		}
+		var result struct {
+			Context map[string]string
+			Input   map[string]any
+		}
+		if json.Unmarshal(f.Result, &result) != nil || result.Context["ois_instance_id"] != instance || result.Context["access_identity"] != identity || result.Context["instance_ref"] != invoke.Context.InstanceRef || result.Input["ois_instance_id"] != "input-claim" {
+			failures <- fmt.Errorf("wrong worker context: %s", f.Result)
 			return
 		}
 		completed <- n
@@ -107,11 +129,19 @@ func testChannelLifecycle(t *testing.T, scheme string, withToken bool) {
 		h.config.OIS.CAFile = caPath
 	}
 	h.config.OIS.URL = server.URL
+	h.config.OIS.InstanceID = instance
 	if scheme == "ws" || scheme == "wss" {
 		h.config.OIS.URL = strings.Replace(server.URL, "http", "ws", 1) + "/api/v1/oic/connect"
 	}
 	if !withToken {
 		h.config.OIS.CredentialEnv = ""
+	}
+	if secondary {
+		p := h.config.primary()
+		p.Name = "secondary"
+		h.config.Connections = map[string]ConnectionConfig{p.Name: p}
+		h.config.LocalOnly = true
+		h.config.OIS = ConnectionConfig{}
 	}
 	if _, err := h.Load(path); err != nil {
 		t.Fatal(err)

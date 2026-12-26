@@ -390,5 +390,7 @@ func readFrame(ws *websocket.Conn) (protocol.Frame, error) {
 	if err = dec.Decode(&f); err != nil {
 		return f, err
 	}
+	// OIS cannot assert a Host-local deployment binding over the wire.
+	f.Context.OISInstanceID = ""
 	return f, nil
 }

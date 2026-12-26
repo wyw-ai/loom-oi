@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/wyw-ai/loom-oi/internal/protocol"
@@ -111,9 +110,7 @@ type persisted struct {
 	WorkspaceSources      map[string]string                `json:"workspace_sources,omitempty"`
 }
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-
-func validID(s string) bool { return identifier.MatchString(s) }
+func validID(s string) bool { return protocol.ValidIdentifier(s) }
 
 func loadConfig(path string) (Config, error) {
 	b, err := os.ReadFile(path)

@@ -9,12 +9,31 @@ import (
 
 var pairingGrantID = regexp.MustCompile(`^grant_[0-9a-f]{32}$`)
 
+// ValidatePublicationIdentity accepts only a grant ID or an OIS credential
+// alias. The CLI also checks these before sending anything to the local Host.
+func ValidatePublicationIdentity(grant, env string) error {
+	if grant != "" && env != "" {
+		return errors.New("choose --grant-id or --consumer-env")
+	}
+	if grant != "" && !pairingGrantID.MatchString(grant) {
+		return errors.New("--grant-id requires a pairing grant ID")
+	}
+	if env != "" && !protocol.ValidIdentifier(env) {
+		return errors.New("--consumer-env requires the OIS credential_env name")
+	}
+	return nil
+}
+
 // Local-only planning for an ordinary instance. No changes to connection
 // policy, no requests to OIS, and no claims about consumer authorization.
 func (h *Host) publication(in map[string]any) (any, error) {
-	name, pkg, grant := str(in, "instance_id"), str(in, "package"), str(in, "grant_id")
-	if !validInstanceName(name) || reservedApp(name) || (grant != "" && !pairingGrantID.MatchString(grant)) {
-		return nil, errors.New("expected an ordinary instance name and optional pairing grant ID")
+	name, pkg := str(in, "instance_id"), str(in, "package")
+	grant, env := str(in, "grant_id"), str(in, "consumer_env")
+	if err := ValidatePublicationIdentity(grant, env); err != nil {
+		return nil, err
+	}
+	if !validInstanceName(name) || reservedApp(name) {
+		return nil, errors.New("expected an ordinary instance name")
 	}
 	h.lifecycle.Lock()
 	defer h.lifecycle.Unlock()
@@ -48,8 +67,13 @@ func (h *Host) publication(in map[string]any) (any, error) {
 	default:
 		ref := protocol.AutomaticInstanceRef(p.ChannelID, cfg.Host.ID, name, pkg)
 		result["instance_ref"] = ref
+		var id string
 		if grant != "" {
-			id := protocol.PairingIdentity(grant, ref)
+			id = protocol.PairingIdentity(grant, ref)
+		} else if env != "" {
+			id = protocol.ConsumerIdentity(env, ref)
+		}
+		if id != "" {
 			if _, secondary := cfg.Connections[p.Name]; secondary {
 				id = p.scopedIdentity(id)
 			}

@@ -33,6 +33,31 @@ func TestInstancePublicationAndMemberGrant(t *testing.T) {
 		t.Fatal("unrelated peer lost its publication")
 	}
 }
+func TestTwoConsumersOfOneInstanceHaveIndependentActionCatalogs(t *testing.T) {
+	t.Setenv("READER_KEY", "read-token")
+	f := testFixture(t, func(c *Config) {
+		c.InstanceGrants = []InstanceGrant{
+			{Channel: "linux-151", App: "deployment", Actions: []string{"inspect"}, Access: Access{CredentialEnv: "READER_KEY"}},
+			{Channel: "linux-151", App: "deployment", Actions: []string{"inspect", "apply"}, Access: Access{CredentialEnv: "OIS_TEST_CONSUMER"}},
+		}
+	})
+	apps := fakeApps("deployment")
+	apps[0].Actions[0].Name = "inspect"
+	apps[0].Actions[1].Name = "apply"
+	f.connectWithApps("linux-151", apps)
+	ref := testRef("linux-151", "deployment")
+	for token, canApply := range map[string]bool{"read-token": false, "secret-consumer": true} {
+		catalog := f.must("GET", workspaceCatalogPath, token, nil, 200)
+		if !strings.Contains(catalog.raw, ref) || !strings.Contains(catalog.raw, `"inspect"`) || strings.Contains(catalog.raw, `"apply"`) != canApply {
+			t.Fatalf("wrong action list for canApply=%v", canApply)
+		}
+	}
+	f.must("POST", "/api/v1/exec", "read-token", map[string]any{
+		"instance_ref": ref, "action": "apply", "arguments": map[string]any{},
+		"expected_source": Source{Channel: "linux-151", App: "deployment", Action: "apply"},
+	}, 404)
+}
+
 func TestNoSyntheticServiceOrImplicitAuthorization(t *testing.T) {
 	f := testFixture(t, nil)
 	f.connectWithApps("linux-151", fakeApps("unapproved"))

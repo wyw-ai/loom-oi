@@ -147,11 +147,14 @@ input_schema:
 | `input` | 本地输入对象；不能覆盖 runtime、启动 config 或可信 context |
 | `context.access_identity` | OIS 提供的非空可信访问身份 |
 | `context.instance_ref` | OIS 提供的非空实例引用 |
+| `context.ois_instance_id` | 可选。OIC 从本次调用所在连接取得的已核验 OIS 部署 ID。连接未固定 `instance_id` 或本机直接调用时省略 |
 | `error.code` | 稳定错误码字符串 |
 | `error.message` | 错误说明 |
 | `error.details` | 可选对象，例如绑定字段或已写入输入字节数 |
 
 内部 `invoke.input` 包装是传输结构，Agent 调用 Tool 仍直接提供其业务参数。OIS—OIC 的 `app/action` 固定来源由 OIC 查表转换成此处的 `handler`，不是直接透传一个用户可选择的程序入口。
+
+需要区分 OIS 部署的应用应同时核对 `ois_instance_id`、`instance_ref` 和完整的 `access_identity`。主连接与附加连接均使用各自固定的部署 ID。OIC 在建立连接时核对该 ID，忽略调用帧或业务参数对部署身份的声明。附加连接原有的身份前缀保持不变。若授权依赖部署 ID，字段缺失时应用应拒绝调用。可用[本机发布预检](cli.md#local-publication)核对预计值。
 
 一次命令调用的本地帧示例：
 

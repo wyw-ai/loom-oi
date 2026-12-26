@@ -68,7 +68,7 @@ func TestWorkerProcess(t *testing.T) {
 				result.ResultFormat = protocol.FormatContent
 				send(result)
 			case "echo":
-				send(protocol.ResultFrame(f.CallID, map[string]any{"pid": os.Getpid(), "input": f.Input, "config": config, "token": os.Getenv("OIC_TEST_TOKEN"), "extra_secret": os.Getenv("OIC_OTHER_SECRET"), "idempotency_key": f.Context.IdempotencyKey}))
+				send(protocol.ResultFrame(f.CallID, map[string]any{"pid": os.Getpid(), "input": f.Input, "config": config, "token": os.Getenv("OIC_TEST_TOKEN"), "extra_secret": os.Getenv("OIC_OTHER_SECRET"), "idempotency_key": f.Context.IdempotencyKey, "context": f.Context}))
 			case "wait":
 			case "echo_exit":
 				send(protocol.ResultFrame(f.CallID, map[string]any{"output": "final result"}))
@@ -167,6 +167,21 @@ func eventually(t *testing.T, fn func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition did not become true")
+}
+
+func TestLocalInvokeOmitsDeploymentIdentity(t *testing.T) {
+	h, path, _ := newFixture(t, nil)
+	if _, err := h.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	request := fixtureFrame("local", "echo")
+	for _, claim := range []string{"one", "two"} {
+		request.Context.OISInstanceID = claim
+		result := resultMap(t, h.Invoke(t.Context(), request))
+		if _, ok := result["context"].(map[string]any)["ois_instance_id"]; ok {
+			t.Fatal("local call claimed an OIS identity")
+		}
+	}
 }
 
 func TestHostForwardsServiceIdempotencyKeyToWorker(t *testing.T) {

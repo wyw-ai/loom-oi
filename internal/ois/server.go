@@ -377,7 +377,7 @@ func authorizeAccess(id string, access Access, bearer string, secure bool) (stri
 	if access.CredentialEnv == "" {
 		return "anonymous:" + id, nil
 	}
-	return "consumer:" + id + ":" + access.CredentialEnv, nil
+	return protocol.ConsumerIdentity(access.CredentialEnv, id), nil
 }
 
 func duration(ms int) time.Duration { return time.Duration(ms) * time.Millisecond }

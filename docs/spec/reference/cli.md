@@ -57,7 +57,7 @@ oic --config oic.yaml app-management enable --connection default --expect-host "
 
 已有工具能在目标 Host 上以获准的身份进行软件准备，并可访问对应 OIC 的本机控制端时，可通过该工具执行下列命令。只获准读文件、运行受限任务或消费其他实例时，应先请设备所有者补齐授权。容器内进程只能操作获准的文件、运行时和控制端。不得自行开放管理接口或更换目标连接。
 
-1. 在设备上核对 `oic --config oic.yaml connections` 和 `oic --config oic.yaml packages`。有现成实例先查 `oic app inspect`。普通实例可在安装前预估将使用的 `instance_ref`。若应用自身还要维护访问白名单，提供消费目录返回的本配对 `grant_id`，参考 `expected_identity` 和实际应用契约准备私有配置。多连接下身份可能带连接前缀。不得传入访问令牌代替 ID。
+1. 在设备上核对 `oic --config oic.yaml connections` 和 `oic --config oic.yaml packages`。有现成实例先查 `oic app inspect`。普通实例可在安装前预估 `instance_ref`。若应用还要维护访问白名单，配对消费者用 `--grant-id` 指定消费目录返回的本配对 ID，静态消费者用 `--consumer-env` 指定 OIS 的 `instance_grants[].access.credential_env` 变量名。两个选项互斥，均不得传入令牌值。
 2. 以下展示首次安装一个单 App。`--dry-run` 可以暂存制品和安装计划，不启动实例。核准来源和摘要后执行安装，读取真实登记。`--input` 是实例配置本身。敏感项用受保护的引用。包已安装但无实例时改用 `oic run "$PKG" --name "$APP" --input @instance.json`，已存在的实例不重复创建。Bundle 使用清单中声明的实例和安装参数。
 
 ```sh
@@ -67,9 +67,17 @@ oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --in
 oic --config oic.yaml app publication "$APP" --connection default --grant-id "$GRANT"
 ```
 
+静态消费者的预检示例中，`OI_WORKBENCH_TOKEN` 是变量名。OIC 不读取变量值。
+
+```sh
+oic --config oic.yaml --json --non-interactive app publication "$APP" --package "$PKG" --connection default --consumer-env OI_WORKBENCH_TOKEN
+```
+
+结果根对象的 `instance_id` 是所选连接配置的 OIS 部署 ID，未固定时为空字符串。连接成功核验后，Worker 收到的[调用上下文](app-runtime.md)中对应字段为 `context.ois_instance_id`。普通实例的 `expected_identity` 对应完整的 `context.access_identity`，静态消费者在主连接上为 `consumer:<instance_ref>:<credential_env>`，附加连接还包含连接前缀。准备白名单时保留完整身份。省略两个身份选项时不返回 `expected_identity`。
+
 `app publication` 是运行中 OIC 提供的本机只读诊断。它只读取当前安装、连接和登记回执，不发起远程调用。`registered` 表示所选连接确认当前实例快照，`published` 表示 OIS 回执含预期的普通实例引用。`authorization: unknown` 表示本机未核验消费者。按 `next` 检查连接、实例健康或发布策略。受邀设备、项目实例和设备受托应用按原有发布规则操作。不要通过本机安装替代其消费授权。
 
-3. 从原消费连接刷新目录。已有普通实例自动发布但该配对不可见时，由 OIS 管理员按[增量授权流程](ois-api.md#extend-grant)核对主体。把上一步确认后的 `scope` 对象单独保存为 `scope.json`。以下使用 OIS 管理员环境，核准前只执行预演。
+3. 从原消费连接刷新目录。静态消费者由管理员核对 `instance_grants`。已有普通实例自动发布但该配对不可见时，由 OIS 管理员按[增量授权流程](ois-api.md#extend-grant)核对主体。把上一步确认后的 `scope` 对象单独保存为 `scope.json`。以下使用 OIS 管理员环境，核准前只执行预演。
 
 ```sh
 ois --config ois.yaml describe grants "$GRANT"

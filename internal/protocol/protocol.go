@@ -8,11 +8,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 )
 
 const Version = 1
 const MCPVersion = "2025-11-25"
 const MaxFrameBytes = 1 << 20
+
+var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// ValidIdentifier checks the OIS identifier syntax, including credential aliases.
+func ValidIdentifier(s string) bool { return identifier.MatchString(s) }
 
 type Error struct {
 	Code    string         `json:"code"`
@@ -54,6 +60,8 @@ type Context struct {
 	BindingRevision string             `json:"binding_revision,omitempty"`
 	ActionRevision  string             `json:"action_revision,omitempty"`
 	AccessIdentity  string             `json:"access_identity"`
+	// Only OIC can populate the deployment ID from a verified connection.
+	OISInstanceID string `json:"ois_instance_id,omitempty"`
 	// V1 worker ABI field. The value is the selected instance reference.
 	// There is no separate virtual endpoint, fallback or second field.
 	InstanceRef    string `json:"instance_ref"`
@@ -104,6 +112,8 @@ func AutomaticInstanceRef(channel, host, app, pkg string) string {
 }
 
 func PairingIdentity(grant, ref string) string { return "paired:" + grant + ":" + ref }
+
+func ConsumerIdentity(env, ref string) string { return "consumer:" + ref + ":" + env }
 
 // A device instance cannot pick or shadow a deployment-wide instance reference.
 func DeviceInstanceRef(host, instance string) string {
