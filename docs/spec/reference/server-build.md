@@ -19,7 +19,11 @@ python3 -B -m ci.build_registry --out ../registry
 | 制品 | 内容和核验 |
 | --- | --- |
 | `ois` | 独立二进制，dependencies 记录固定的 loom-core 提交。用 `ois version --json` 离线核对两个内嵌提交 |
-| `registry-server.zip` | 仅含 `app.yaml` 和可执行的 `runtime/oiapp-registry`，版本为 `ci-<完整提交>`。工作进程依赖本仓协议，dependencies 为空。构建校验清单和平台，再用隔离的 OIC 测试实际服务包 |
+| `registry-server.zip` | 仅含 `app.yaml` 和可执行的 `runtime/oiapp-registry`，版本为 `ci-<完整提交>`。dependencies 的 data-contract 记录索引读写代码的最近提交。构建校验清单和平台，再用隔离的 OIC 测试实际服务包 |
+
+Registry 使用完整 Git 历史。构建从触发提交运行 `git log -1 --format=%H <完整提交> -- apps/registry/cmd/worker`，将结果写入 `source.json` 的 `dependencies.data-contract`。该目录包含 [releases.json 的字段定义和读写逻辑](../../../apps/registry/cmd/worker/main.go)。浅克隆或无法取得完整提交时拒绝构建。若以后把存储实现拆到其他位置，须同步调整历史查询和测试。
+
+站点将签收的代码依据和已审核版本比较。只改打包和导出清单时保持原有依据，修改读写实现后需重新评估旧索引、迁移和回滚。历史提交只能追溯读写代码，不能单独证明任意两个版本的数据兼容性。
 
 Registry 主服务复用[普通包的构建程序](../../../ci/registry_pack.py)。服务端 `app.yaml` 展开所有共享结构，用固定键序的 UTF-8 JSON 编码，避免 YAML 锚点或引用导致严格导入器拒收。服务清单仅额外导出已定义的 `deprecate_package`。工作进程仍校验调用身份和发布者归属。站点自己的索引、状态目录、凭据和发布者授权均不进入制品。普通设备包继续使用[原清单](../../../apps/registry/app.yaml)。
 

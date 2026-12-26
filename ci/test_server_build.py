@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,12 +13,49 @@ import yaml
 from ci import build, build_registry
 
 
+class DataContractTest(unittest.TestCase):
+    def test_use_worker_history_at_event_and_reject_shallow_or_missing_history(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tree = home / "source"
+        tree.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=ci@example.invalid",
+                 "-c", "commit.gpgSign=false", *args], cwd=tree, text=True
+            ).strip()
+
+        def change(path, content):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf8")
+            git("add", ".")
+            git("commit", "-q", "-m", content)
+            return git("rev-parse", "HEAD")
+
+        git("init", "--quiet", "--object-format=sha1")
+        worker = tree / "apps/registry/cmd/worker/main.go"
+        initial = change(tree / "README.md", "initial")
+        original = change(worker, "original")
+        event = change(tree / "apps/registry/app.yaml", "metadata")
+        newer = change(worker.parent / "index.go", "new schema")
+        self.assertEqual(build_registry.data_contract(tree, event), original)
+        self.assertEqual(build_registry.data_contract(tree, newer), newer)
+        for revision in (initial, "HEAD", event[:12]):
+            with self.assertRaises(ValueError):
+                build_registry.data_contract(tree, revision)
+        shallow = home / "shallow"
+        git("clone", "--quiet", "--no-local", "--depth=1", str(tree), str(shallow))
+        with self.assertRaises(ValueError):
+            build_registry.data_contract(shallow, newer)
+
+
 class ServiceBuildTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.sha = "a" * 40
         self.enterContext(patch.dict(os.environ, GITHUB_SHA=self.sha))
         self.enterContext(patch("ci.build_registry.clean_commit", return_value=self.sha))
+        self.contract = self.enterContext(patch("ci.build_registry.data_contract", return_value="b" * 40))
         self.descriptor = (build.ROOT / "apps/registry/app.yaml").read_bytes()
         self.binary = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
         self.files = self.enterContext(patch("ci.build_registry.app_files"))
@@ -38,7 +76,7 @@ class ServiceBuildTest(unittest.TestCase):
             self.assertEqual((target / "SHA256SUMS").read_text(), f"{digest}  {name}\n")
             self.assertEqual(json.loads((target / "source.json").read_text()), dict(
                 schema=1, repository=build.REPOSITORY, commit=self.sha, artifact=name, sha256=digest,
-                size=len(copies[-1]), platform="linux/amd64", dependencies={}))
+                size=len(copies[-1]), platform="linux/amd64", dependencies={"data-contract": "b" * 40}))
             with zipfile.ZipFile(target / name) as z:
                 self.assertEqual(z.namelist(), ["app.yaml", build_registry.WORKER])
                 self.assertEqual(z.read(build_registry.WORKER), self.binary)
@@ -51,6 +89,7 @@ class ServiceBuildTest(unittest.TestCase):
                 self.assertEqual(yaml.safe_load(payload), expected)
         self.assertEqual(copies[0], copies[1])
         self.files.assert_called_with(build.ROOT, "registry", "linux", self.sha, "ci-" + self.sha)
+        self.contract.assert_called_with(build.ROOT, self.sha)
 
     def test_expand_aliases_in_service_only(self):
         template = yaml.safe_load(self.descriptor)
@@ -82,4 +121,5 @@ class ServiceBuildTest(unittest.TestCase):
     def test_reject_wrong_event(self):
         with patch.dict(os.environ, GITHUB_SHA="b" * 40), self.assertRaises(SystemExit):
             build_registry.main(self.home / "wrong")
+        self.contract.assert_not_called()
         self.files.assert_not_called()

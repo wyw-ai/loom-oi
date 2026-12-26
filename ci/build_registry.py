@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 from tempfile import TemporaryDirectory
 
 import yaml
@@ -12,10 +14,26 @@ from ci.registry_pack import Descriptor, app_files, write_release
 
 ARTIFACT = "registry-server.zip"
 WORKER = "runtime/oiapp-registry"
+INDEX_SOURCES = "apps/registry/cmd/worker"
 DEVICE_ACTIONS = {
     "search_packages", "get_package", "list_versions", "resolve_package",
     "search_bundles", "get_bundle", "publish_package", "publish_bundle",
 }
+
+
+def data_contract(root, commit):
+    """Identify the last change to the code reading and writing releases.json."""
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", *args], cwd=root, text=True
+        ).strip()
+
+    if not re.fullmatch("[0-9a-f]{40}", commit) or git("rev-parse", "--is-shallow-repository") != "false":
+        raise ValueError("Registry requires the full history of the triggering commit")
+    revision = git("log", "-1", "--format=%H", commit, "--", INDEX_SOURCES)
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Registry index source history missing")
+    return revision
 
 
 def server_descriptor(original):
@@ -50,12 +68,13 @@ def main(out):
     commit = clean_commit(ROOT)
     if os.environ.get("GITHUB_SHA", commit) != commit:
         raise SystemExit("Source commit differs from the triggering revision")
+    dependencies = {"data-contract": data_contract(ROOT, commit)}
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as temporary:
         archive = package(Path(temporary), commit)
         if clean_commit(ROOT) != commit:
             raise SystemExit("Source changed during the build")
-        publish_files(out, archive, commit, {})
+        publish_files(out, archive, commit, dependencies)
 
 
 if __name__ == "__main__":
