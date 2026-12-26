@@ -1,5 +1,7 @@
 # loom-oi 项目规范
 
+OIS 服务端独立交付见[更新目标](goals/packages.md#server-update)和[构建、版本追溯及交付](reference/server-build.md)。
+
 以[概念](concepts/model.md)、[系统架构](architecture/system.md)和[调用与事件流](architecture/host-events.md)为开发入口。下表区分本仓代码与目标验收。源码和测试用例能说明实现范围，跨平台、跨仓和多副本测试须另核对实际结果。首版 beta 的交付记录仅覆盖当时场景。
 
 **实例发布与授权。** 工作区按运行实例发布，按主体和实例成员授权。可参考[设备与项目集成测试](../../internal/integration/managed_workspace_test.go)和[按身份分配目录测试](../../internal/integration/subject_workspace_test.go)。[目标与验收](goals/service.md#instance-acceptance) · [实例发布契约](reference/service.md#instance-publication) · [项目绑定与双视图](reference/ra-workspaces.md#ra-selection)。旧版示例或历史报告里的 Service 与 vMCP 只说明切换前行为，不能作为新版接入或验收依据。

@@ -25,6 +25,7 @@ import (
 
 var commands = []string{"init", "start", "stop", "restart", "status", "logs", "doctor", "version", "help", "get", "describe", "apply", "delete", "invite", "approve", "reject", "revoke", "trace", "migrate-device-subject"}
 var writable = []string{"channels", "subscriptions"}
+var buildCommit, coreCommit string
 var resources = []string{"hosts", "channels", "apps", "actions", "events", "subscriptions", "app-subscriptions", "grants", "pairings", "requests", "instances", "replicas"}
 
 type options struct {
@@ -132,7 +133,12 @@ All commands support --json. Pass --input - to read from stdin.`)
 		if b, ok := debug.ReadBuildInfo(); ok {
 			version = b.Main.Version
 		}
-		return write(map[string]any{"product": "ois", "version": version, "protocol": protocol.Version})
+		info := map[string]any{"product": "ois", "version": version, "protocol": protocol.Version}
+		if buildCommit != "" {
+			info["commit"] = buildCommit
+			info["loom-core"] = coreCommit
+		}
+		return write(info)
 	case "init":
 		created, err := ois.Initialize(o.config)
 		if err != nil {

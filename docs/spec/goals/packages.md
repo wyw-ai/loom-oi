@@ -1,5 +1,10 @@
 # 独立部署、远程管理和应用交付
 
+<a id="server-update"></a>
+## 服务端独立更新
+
+OIS 发布可单独验证的 Linux amd64 服务端制品，保留构建时本仓和 Loom Core 的提交、制品摘要和平台。验收时用仅获准操作 DevOps 的空白 Agent 查询真实上游、确认目标环境和版本差异、预览更新并跟踪两份副本的实际版本及健康。更新不依赖开发者工作区或 SSH。运行中的旧版本及回滚来源保持可查。更新期间须核对现有设备能继续接入、授权保持原范围，其他服务不随之更新。见[服务器构建与交付](../reference/server-build.md)。
+
 下面按[自动发布目标](../reference/service.md#instance-publication)验收，现行安装器仍有 Service 配置。
 
 **交付目标与验收。** 已有[设备管理集成测试](../../../internal/integration/device_management_test.go)，当前命令见 [CLI](../reference/cli.md)。Windows 与 RA 联验须另行核对。这里定义脚本、Compose、内置管理入口和实例发布完成后的行为。[部署规则](../architecture/system.md#deployment) · [安装时序](../architecture/system.md#distribution) · [管理契约](../reference/packages.md)
