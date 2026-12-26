@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/registry*.yml
+      - ci/registry_scope.py
       - apps/**
       - '!apps/**/tests/**'
       - '!apps/**/*_test.go'
@@ -33,13 +34,32 @@ on:
 permissions: {}
 
 jobs:
+  scope:
+    if: github.repository == 'wyw-ai/loom-oi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      targets: ${{ steps.scope.outputs.targets }}
+      packages: ${{ steps.scope.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B -m unittest ci.test_registry_scope
+      - id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python3 -B ci/registry_scope.py >> "$GITHUB_OUTPUT"
+
   registry:
-    if: github.repository_owner == 'wyw-ai' && github.ref == 'refs/heads/main'
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
         # Keep native Browser and Windows Code Mode builds independent.
-        target: ${{ fromJSON(github.repository == 'wyw-ai/loom-oi' && '["packages","linux","windows","windows-code-mode"]' || '["packages"]') }}
+        target: ${{ fromJSON(needs.scope.outputs.targets) }}
     # The called workflow narrows this permission to its upload job.
     permissions:
       contents: read
@@ -47,3 +67,4 @@ jobs:
     uses: wyw-ai/loom-devops-use/.github/workflows/registry-build.yml@main
     with:
       target: ${{ matrix.target }}
+      packages: ${{ needs.scope.outputs.packages }}
