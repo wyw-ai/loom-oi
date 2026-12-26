@@ -94,7 +94,16 @@ python scripts/build-workspace.py --os windows --arch amd64 --device-archive --r
 
 [当前安装器](../../../internal/oic/artifact.go)要求远程请求的最终来源与目标机批准的 SHA-256 匹配，含从 Registry 解析出的地址。可由本机管理员预先执行 `oic trust <source> --sha256 <digest>`。在请求中填入摘要或拥有查包权限均不能自行批准该来源。新来源须重新核实。
 
-通过 Registry 分发时，发布者先把平台产物交给 File Store，核对回执后，向 Registry 提交清单与产物引用。Registry 校验发布范围、版本、平台和引用，Bundle 发布时固定可复现的清单及其子包来源。同一发布者、源、类型、名称、版本和平台下，重交相同内容返回原记录，不能用不同字节覆盖已发布版本。废弃标志供选择和升级时提示，不改变已安装实例。
+<a id="registry-delivery"></a>
+### 发布包与重组 Bundle
+
+1. 发行方按平台和架构构建独立 ZIP。通过 File Store 或站点获准的制品存储提供可核验的下载地址与文件引用。包的构建记录由发行方保管，Registry 维护分发索引。使用 DevOps 时，发布预览应显示确定的候选、目标仓库与依赖变化，提交时重新核对。构建完成不等于已经上架。
+2. 重组由发行方根据已发布组合的成员关系发起。只替换本次获准更新的子包，其他成员复用原版本和摘要。保留组合的输入、管理实例与委托设置，生成新的 Bundle 版本。发行方须核对归档内的成员内容和清单，不能仅改索引或在设备安装时重新解析最新子包。
+3. 先用 `publish_package` 登记目标 Registry 尚缺的应用，再用 `publish_bundle` 提交新组合。每个 `manifest.packages[]` 固定 `publisher`、`name`、`version`、`sha256`。平台、架构取自组合清单。各子包可用不同版本。成员必须在同一 Registry 有匹配记录且包名唯一。缺失或不匹配时，Registry 拒绝本次组合发布。已完成的单包发布仍可查询。
+4. [Registry 实现](../../../apps/registry/cmd/worker/main.go)逐项核验发布身份、下载来源、长度和摘要。源、发布者、类型、名称、版本、平台与架构共同确定记录。重交相同的清单和制品引用返回既有记录，冲突时另发新版本。多项发布分别确认，响应丢失时先按原坐标查回执。发行方还须以获准读取的身份核对可见性和可下载性。
+5. [OIC 安装器](../../../internal/oic/install.go)校验实际 Bundle 归档及各子包清单，预览使用固定版本。预览中的包摘要可能是外层 Bundle 的摘要，核对子包独立 ZIP 请读取 Registry 的组合清单。上架和废弃都不改变已有实例。显式升级须检查共享成员、实例占用和原委托范围，见[升级实现](../../../internal/oic/upgrade.go)。
+
+离线复核可运行 [OIC 测试](../../../internal/oic/distribution_test.go)。设置 `OIC_TEST_DISTRIBUTION_ARCHIVE` 为本机平台 Workspace Bundle ZIP 绝对路径，`OIC_TEST_DISTRIBUTION_SHA256` 为独立取得的 SHA-256，在仓库根目录运行 `go test ./internal/oic -run 'Test(MixedVersionBundleUpgrade|WorkspaceDistributionPreview)$' -count=1 -v`。前者验证升级时共享成员保持不变，后者只在隔离状态目录生成计划，未提供制品时跳过。将日志中的组合与成员版本同目标仓库记录核对。
 
 跨环境推荐将发行源作为独立的只读连接。目标 Host 按已核验的源 OIS 身份、Registry Service 和凭据引用通过 HTTPS 查包，无需把本机管理入口注册到源 OIS、让业务 OIS 共享 Redis 或给消费者安装权。隔离网可选本地镜像或离线交付。源不可用只影响依赖它的查询和下载，不中断已装实例。
 
@@ -173,7 +182,7 @@ oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-
 | `deprecate_package` | `name, version` | 标记指定版本废弃，保留历史身份 |
 | `search_bundles` | `keyword` | 搜索可用安装组合 |
 | `get_bundle` | `name, version?` | 获取清单、输入、包列表和初始化声明 |
-| `publish_bundle` | `manifest` | 发布一版可解析的组合清单 |
+| `publish_bundle` | `manifest, artifact_ref?` | 组合制品引用可放在清单内或顶层。子包须已在同源同平台上架 |
 
 <a id="oic-management"></a>
 

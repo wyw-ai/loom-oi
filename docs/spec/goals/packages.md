@@ -5,6 +5,18 @@
 
 OIS 发布可单独验证的 Linux amd64 服务端制品，保留构建时本仓和 Loom Core 的提交、制品摘要和平台。验收时用仅获准操作 DevOps 的空白 Agent 查询真实上游、确认目标环境和版本差异、预览更新并跟踪两份副本的实际版本及健康。更新不依赖开发者工作区或 SSH。运行中的旧版本及回滚来源保持可查。更新期间须核对现有设备能继续接入、授权保持原范围，其他服务不随之更新。见[服务器构建与交付](../reference/server-build.md)。
 
+<a id="registry-delivery"></a>
+## OIApp 与 Bundle 发布到 Registry
+
+OI 可独立构建、分发和安装。站点选择 DevOps 编排时，同一仓库的各个包可独立发布。每个目标 Registry、平台和架构都应能追溯到固定源码提交、构建记录、制品摘要、Bundle 成员版本与分发回执。设备安装、实例发布和消费授权分别确认。见[分发边界](../architecture/system.md#registry-delivery)和[分发契约](../reference/packages.md#registry-delivery)。
+
+| 验收 | 通过条件 |
+| --- | --- |
+| 新建空白 Agent，只授权 DevOps，要求更新 filesystem 并发布到 Polaris-B Registry | Agent 可看到受影响的 Workspace Bundle、平台、待发布版本与保留成员，确认后再发布。无需设备管理、开发者工作区或 SSH 权限 |
+| 核对发布结果 | 逐平台查询新包和新组合，核对 filesystem 的新版本和摘要。workspace、shell、skills 沿用原有版本和摘要。旧 Bundle 的成员不变。隔离 OIC 可按新组合预览安装 |
+| 权限不足、子包缺失、摘要冲突或平台构建失败 | 受影响组合不能上架。保留已成功项和失败原因，重试不得覆盖既有版本或重复部署 |
+| 对照设备状态 | 发布前后核对已有设备的安装版本、实例状态和授权，无自动升级、重启或新增权限。设备显式安装或升级另行预览、批准和验收 |
+
 下面按[自动发布目标](../reference/service.md#instance-publication)验收，现行安装器仍有 Service 配置。
 
 **交付目标与验收。** 已有[设备管理集成测试](../../../internal/integration/device_management_test.go)，当前命令见 [CLI](../reference/cli.md)。Windows 与 RA 联验须另行核对。这里定义脚本、Compose、内置管理入口和实例发布完成后的行为。[部署规则](../architecture/system.md#deployment) · [安装时序](../architecture/system.md#distribution) · [管理契约](../reference/packages.md)

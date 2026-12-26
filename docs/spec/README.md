@@ -16,6 +16,7 @@ OIS 服务端独立交付见[更新目标](goals/packages.md#server-update)和[�
 | RA 的临时调查可以调用哪些工具 | [受限调查的目标和验收](reference/ois-access.md#context-scope) | 按真实委托限制读取、返回和失效后的再次调用。派生与接回由 RA 管理 |
 | 让 Agent 管工作表、共写文稿和找回交付件 | [协作目标](../goal-shaping/current/work-data/design.md) · [五个 App 的 Action](reference/work-data.md#actions) · [配乐联验](goals/work-data.md#music) | `sql-use` 与 `obsidian` 的目标设计，以及和 Filesystem、File Store、memory-use 的分工。维护方另见[原件到期与恢复](reference/oiapps/file-store.md#retention) |
 | 从空设备开始部署、管理和使用 | [独立部署与脚本、Compose 初始化](architecture/system.md#deployment) · [Windows 首次接入到 Browser 打开网页](goals/packages.md#windows) · [应用交付时序](architecture/system.md#distribution) | [发行脚本与 Compose](../../scripts/standalone)用于独立部署，组合部署另验 |
+| 构建 OIApp、重组 Bundle 并发布到 Registry | [分发验收](goals/packages.md#registry-delivery) · [职责边界](architecture/system.md#registry-delivery) · [分发契约与离线核对](reference/packages.md#registry-delivery) | 按平台固定成员，分开核对分发回执与设备状态 |
 | 配置设备和安装应用 | [内置 oic 与可选 Registry](reference/packages.md) · [Bundle](reference/packages.md#bundle) · [接入与管理命令](reference/cli.md#target) | [本机和受权远程管理](../../internal/oic/management.go)与[可选分发源](../../internal/integration/registry_test.go) |
 | 判断新应用和部署逻辑应放在哪个仓库 | [跨仓分工目标](reference/repository.md#跨仓分工目标) | 官方基础应用、通用集合与 DevOps 的职责。迁出前的源码位置见同页工程目录 |
 | 让 App 自动发布，向不同调用者开放不同成员 | [实例发布与授权](reference/service.md#instance-publication) · [通用能力边界](principles/design.md) | 现行[托管发布](../../internal/ois/publications.go)待移除，保留[实例管理](../../internal/oic/instances.go)与来源核验 |

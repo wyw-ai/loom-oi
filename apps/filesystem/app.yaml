@@ -124,7 +124,7 @@ actions:
       additionalProperties: false
 
   read_file:
-    description: 分页读取根内 UTF-8 文本，保留换行。可编辑文件返回内容 revision，可用 cursor 继续读取。
+    description: 分页读 UTF-8 文本，保留换行。续读时沿用 path，将 next_cursor 传给 cursor，省略 start_line。非空 revision 对应整个文件。
     input_schema:
       type: object
       properties:
@@ -229,7 +229,7 @@ actions:
               required: [expected_revision]
 
   edit_file:
-    description: 在指定 revision 的同一原文上作一组精确替换。全部匹配唯一且区间互不重叠后提交。
+    description: 用 read_file 返回的 revision 填写 expected_revision。所有替换均匹配同一份原文，匹配唯一且互不重叠才提交。
     input_schema:
       type: object
       properties:

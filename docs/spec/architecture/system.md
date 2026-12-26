@@ -61,6 +61,13 @@ OIS 核对已登记实例及其来源绑定。OIC 主动向 OIS 建立 WS/WSS �
 
 独立 OIC 可在另一台设备上后加入，不需要数据库或 Redis 地址。容器只能管理所获挂载和运行环境。部署验收先用普通客户端完成独立链路，再进行[跨仓联验](../goals/packages.md#windows)。
 
+<a id="registry-delivery"></a>
+## 分发与设备运行的边界
+
+发行方可直接调用 Registry，也可通过 DevOps 编排构建、检查受影响的组合和跟踪各目标的[分发回执](../reference/packages.md#registry-delivery)。Registry 是可选 OIApp，接收不可变的包与组合记录，无须连接 DevOps 才能被搜索或使用。OIS 按授权供设备发现和读取来源，OIC 在目标机处理安装计划。仅分发不要求部署环境、运行副本或域名。部署 Registry 自身是独立的运行操作。
+
+分发只改变获准查询的版本集合。发行方不能以分发权限修改目标设备，读取目录的消费者也不因此获准调用新能力。已安装版本随原计划保留，直至设备另行确认升级。没有 Registry 时仍可离线安装独立包或完整 Bundle。
+
 <a id="distribution"></a>
 
 ## 从设备管理到应用可用
