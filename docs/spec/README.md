@@ -1,6 +1,6 @@
 # loom-oi 项目规范
 
-OIS 服务端独立交付见[更新目标](goals/packages.md#server-update)和[构建、版本追溯及交付](reference/server-build.md)。
+OIS 与 Registry 主服务共用一次主干构建，各自签收、更新和回滚。见[更新目标](goals/packages.md#server-update)、[构建与来源核验](reference/server-build.md)和[设备分发边界](architecture/system.md#registry-delivery)。
 
 以[概念](concepts/model.md)、[系统架构](architecture/system.md)和[调用与事件流](architecture/host-events.md)为开发入口。下表区分本仓代码与目标验收。源码和测试用例能说明实现范围，跨平台、跨仓和多副本测试须另核对实际结果。首版 beta 的交付记录仅覆盖当时场景。
 

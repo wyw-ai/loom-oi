@@ -34,6 +34,20 @@ def build(staging, commit):
     return binary
 
 
+def publish_files(out, binary, commit, dependencies):
+    """Write one self-contained, independently receipted CI artifact."""
+    with binary.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    source = dict(schema=1, repository=REPOSITORY, commit=commit, artifact=binary.name,
+                  sha256=digest, size=binary.stat().st_size, platform="linux/amd64",
+                  dependencies=dependencies)
+    out.mkdir()
+    binary.replace(out / binary.name)
+    (out / "SHA256SUMS").write_bytes(f"{digest}  {binary.name}\n".encode("ascii"))
+    (out / "source.json").write_bytes((json.dumps(source, sort_keys=True) + "\n").encode())
+    print(json.dumps(source))
+
+
 def main(out):
     commit = clean_commit(ROOT)
     if os.environ.get("GITHUB_SHA", commit) != commit:
@@ -50,15 +64,7 @@ def main(out):
             raise SystemExit("Expected an amd64 Linux binary")
         if commit.encode() not in data or CORE.encode() not in data:
             raise SystemExit("Build metadata missing")
-        digest = hashlib.sha256(data).hexdigest()
-        source = dict(schema=1, repository=REPOSITORY, commit=commit, artifact=ARTIFACT,
-                      sha256=digest, size=len(data), platform="linux/amd64",
-                      dependencies={"loom-core": CORE})
-        out.mkdir()
-        binary.replace(out / ARTIFACT)
-        (out / "SHA256SUMS").write_bytes(f"{digest}  {ARTIFACT}\n".encode("ascii"))
-        (out / "source.json").write_bytes((json.dumps(source, sort_keys=True) + "\n").encode())
-        print(json.dumps(source))
+        publish_files(out, binary, commit, {"loom-core": CORE})
 
 
 if __name__ == "__main__":

@@ -1,0 +1,71 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import yaml
+
+from ci import build, build_registry
+
+
+class ServiceBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.sha = "a" * 40
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=self.sha))
+        self.enterContext(patch("ci.build_registry.clean_commit", return_value=self.sha))
+        self.descriptor = (build.ROOT / "apps/registry/app.yaml").read_bytes()
+        self.binary = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
+        self.files = self.enterContext(patch("ci.build_registry.app_files"))
+        self.files.side_effect = lambda *args: ({
+            "app.yaml": (self.descriptor, 0o644),
+            build_registry.WORKER: (self.binary, 0o755),
+        }, {})
+
+    def test_deterministic_server_only_archive(self):
+        copies = []
+        for folder in ("first", "second"):
+            target = self.home / folder
+            build_registry.main(target)
+            name = "registry-server.zip"
+            self.assertEqual({f.name for f in target.iterdir()}, {name, "source.json", "SHA256SUMS"})
+            copies.append((target / name).read_bytes())
+            digest = hashlib.sha256(copies[-1]).hexdigest()
+            self.assertEqual((target / "SHA256SUMS").read_text(), f"{digest}  {name}\n")
+            self.assertEqual(json.loads((target / "source.json").read_text()), dict(
+                schema=1, repository=build.REPOSITORY, commit=self.sha, artifact=name, sha256=digest,
+                size=len(copies[-1]), platform="linux/amd64", dependencies={}))
+            with zipfile.ZipFile(target / name) as z:
+                self.assertEqual(z.namelist(), ["app.yaml", build_registry.WORKER])
+                self.assertEqual(z.read(build_registry.WORKER), self.binary)
+                self.assertEqual([x.external_attr >> 16 for x in z.infolist()], [0o100644, 0o100755])
+                expected = yaml.safe_load(self.descriptor)
+                self.assertNotIn("deprecate_package", expected["exports"]["actions"])
+                expected["exports"]["actions"].append("deprecate_package")
+                self.assertEqual(yaml.safe_load(z.read("app.yaml")), expected)
+        self.assertEqual(copies[0], copies[1])
+        self.files.assert_called_with(build.ROOT, "registry", "linux", self.sha, "ci-" + self.sha)
+
+    def test_reject_unknown_exports_missing_action_or_unexpected_payload(self):
+        for before, after in [(b"publish_bundle]", b"publish_bundle, other]"),
+                              (b"deprecate_package:", b"something_else:"),
+                              (b"./runtime/oiapp-registry", b"./other")]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                build_registry.server_descriptor(self.descriptor.replace(before, after))
+        self.binary = b"not a worker"
+        with self.assertRaises(ValueError):
+            build_registry.main(self.home / "invalid")
+        self.files.side_effect = None
+        self.files.return_value = ({"data/state": (b"state", 0o600)}, {})
+        with self.assertRaises(ValueError):
+            build_registry.main(self.home / "invalid")
+        self.assertFalse((self.home / "invalid").exists())
+
+    def test_reject_wrong_event(self):
+        with patch.dict(os.environ, GITHUB_SHA="b" * 40), self.assertRaises(SystemExit):
+            build_registry.main(self.home / "wrong")
+        self.files.assert_not_called()

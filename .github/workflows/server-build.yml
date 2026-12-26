@@ -2,7 +2,7 @@ name: Build Linux server
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -31,7 +31,11 @@ jobs:
         with:
           go-version: '1.26.3'
           cache: false
-      - name: Build and validate package
+      - uses: actions/setup-python@6d4fd22b20465ccc0f735447658e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install PyYAML==6.0.3
+      - name: Build and validate OIS
         run: |
           python3 -B loom-oi/ci/build.py --out dist
           cd dist
@@ -43,13 +47,33 @@ jobs:
           path: dist/
           if-no-files-found: error
           overwrite: true
+      - name: Build and validate the Registry server archive
+        working-directory: loom-oi
+        run: |
+          python3 -B -m unittest ci.test_server_build
+          python3 -B -m ci.build_registry --out ../registry
+          (cd ../registry && sha256sum -c SHA256SUMS)
+          unzip -q ../registry/registry-server.zip -d "$RUNNER_TEMP/registry-service"
+          OIC_TEST_REGISTRY_APP="$RUNNER_TEMP/registry-service/app.yaml" \
+            go test -count=1 -timeout=120s -run '^TestDeviceOptionalRegistry$' ./internal/integration
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: registry-server-linux-amd64-${{ github.sha }}
+          path: registry/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   deliver:
     needs: build
     if: >-
       vars.LOOM_SERVER_DELIVERY == 'true' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/gateway-management') &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [server, registry-server]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
@@ -61,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: server-linux-amd64-${{ github.sha }}
+          name: ${{ matrix.package }}-linux-amd64-${{ github.sha }}
           path: dist
       - run: cd dist && sha256sum -c SHA256SUMS
       - name: Deliver candidate to the authorized site
