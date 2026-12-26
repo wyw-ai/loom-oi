@@ -46,9 +46,23 @@ class ServiceBuildTest(unittest.TestCase):
                 expected = yaml.safe_load(self.descriptor)
                 self.assertNotIn("deprecate_package", expected["exports"]["actions"])
                 expected["exports"]["actions"].append("deprecate_package")
-                self.assertEqual(yaml.safe_load(z.read("app.yaml")), expected)
+                payload = z.read("app.yaml")
+                self.assertEqual(json.loads(payload), expected)
+                self.assertEqual(yaml.safe_load(payload), expected)
         self.assertEqual(copies[0], copies[1])
         self.files.assert_called_with(build.ROOT, "registry", "linux", self.sha, "ci-" + self.sha)
+
+    def test_expand_aliases_in_service_only(self):
+        template = yaml.safe_load(self.descriptor)
+        original = template["actions"]
+        self.assertIs(original["search_packages"]["input_schema"], original["search_bundles"]["input_schema"])
+        payload = build_registry.server_descriptor(self.descriptor)
+        self.assertFalse(any(isinstance(e, yaml.AliasEvent) or getattr(e, "anchor", None)
+                             for e in yaml.parse(payload)))
+        equivalent = yaml.safe_dump(template, sort_keys=True).encode()
+        self.assertEqual(payload, build_registry.server_descriptor(equivalent))
+        self.assertEqual(json.loads(payload)["actions"], original)
+        self.assertNotIn("deprecate_package", template["exports"]["actions"])
 
     def test_reject_unknown_exports_missing_action_or_unexpected_payload(self):
         for before, after in [(b"publish_bundle]", b"publish_bundle, other]"),

@@ -21,7 +21,7 @@ python3 -B -m ci.build_registry --out ../registry
 | `ois` | 独立二进制，dependencies 记录固定的 loom-core 提交。用 `ois version --json` 离线核对两个内嵌提交 |
 | `registry-server.zip` | 仅含 `app.yaml` 和可执行的 `runtime/oiapp-registry`，版本为 `ci-<完整提交>`。工作进程依赖本仓协议，dependencies 为空。构建校验清单和平台，再用隔离的 OIC 测试实际服务包 |
 
-Registry 主服务复用[普通包的构建程序](../../../ci/registry_pack.py)。服务清单仅额外导出已定义的 `deprecate_package`。工作进程仍校验调用身份和发布者归属。站点自己的索引、状态目录、凭据和发布者授权均不进入制品。普通设备包继续使用[原清单](../../../apps/registry/app.yaml)。
+Registry 主服务复用[普通包的构建程序](../../../ci/registry_pack.py)。服务端 `app.yaml` 展开所有共享结构，用固定键序的 UTF-8 JSON 编码，避免 YAML 锚点或引用导致严格导入器拒收。服务清单仅额外导出已定义的 `deprecate_package`。工作进程仍校验调用身份和发布者归属。站点自己的索引、状态目录、凭据和发布者授权均不进入制品。普通设备包继续使用[原清单](../../../apps/registry/app.yaml)。
 
 ## 自动交付
 

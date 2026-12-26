@@ -1,5 +1,6 @@
 """Build the server Registry from the ordinary worker without publishing a device app."""
 import argparse
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from tempfile import TemporaryDirectory
 import yaml
 
 from ci.build import ROOT, clean_commit, publish_files
-from ci.registry_pack import Descriptor, app_files, dump, write_release
+from ci.registry_pack import Descriptor, app_files, write_release
 
 ARTIFACT = "registry-server.zip"
 WORKER = "runtime/oiapp-registry"
@@ -26,7 +27,9 @@ def server_descriptor(original):
         raise ValueError("Registry contract changed, review the service exports")
     # This export remains subject to the site's publisher and caller grants.
     actions.append("deprecate_package")
-    return dump(doc, original)
+    # DevOps rejects YAML aliases. Expand shared schemas into deterministic
+    # JSON so the archive can also be read by a strict, JSON-only importer.
+    return (json.dumps(doc, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
 def package(staging, commit):
