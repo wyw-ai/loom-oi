@@ -17,7 +17,9 @@ class RegistryScopeTest(unittest.TestCase):
                       "scripts/workspace/bundle.yaml", "apps/shell/app.yaml", "unknown"]:
             with self.subTest(other=other):
                 self.assertEqual(select(["apps/filesystem/app.yaml", other]), [])
-        self.assertEqual(select([".github/workflows/registry.yml"]), [])
+        self.assertEqual(select([".github/workflows/registry.yml"]), ["filesystem"])
+        self.assertEqual(select(["ci/registry_pack.py", "ci/send.py"]), ["filesystem"])
+        self.assertEqual(select(["ci/send.py", "apps/browser/app.yaml"]), [])
         self.assertEqual(choose("workflow_dispatch", "a" * 40, "b" * 40), [])
         self.assertEqual(choose("push", "", "b" * 40), [])
 

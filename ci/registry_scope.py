@@ -12,16 +12,24 @@ FULL = ["packages", "linux", "windows", "windows-code-mode"]
 
 def select(paths):
     selected = set()
+    pipeline = False
     for path in paths:
+        if path.startswith(("ci/registry_", "ci/test_registry_")) or path in {
+            ".github/workflows/registry.yml", "ci/send.py",
+        }:
+            pipeline = True
+            continue
         if path.startswith(("docs/", "ci/", "cmd/ois/")) or path in {
-            ".github/workflows/server-build.yml", ".github/workflows/registry.yml",
+            ".github/workflows/server-build.yml",
         } or path.endswith("_test.go"):
             continue
         parts = path.split("/", 2)
         if len(parts) != 3 or parts[0] != "apps" or parts[1] not in MANAGED:
             return []
         selected.add(parts[1])
-    return sorted(selected)
+    # Exercise the delivery path on pipeline changes without publishing
+    # unrelated native packages. Only approval-gated candidates are uploaded.
+    return sorted(MANAGED if pipeline else selected)
 
 
 def choose(event, before, after):
