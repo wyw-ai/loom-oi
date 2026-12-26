@@ -11,6 +11,7 @@ import (
 
 func TestAppCredentialsPerInstance(t *testing.T) {
 	t.Setenv("APP_CRED_REDIS", "redis://"+miniredis.RunT(t).Addr())
+	t.Setenv("APP_CRED_DB", replicaDatabase(t))
 	t.Setenv("APP_FIRST", "secret-first")
 	t.Setenv("APP_SECOND", "secret-second")
 	t.Setenv("SERVICE_FIRST", "secret-first")
@@ -21,7 +22,7 @@ func TestAppCredentialsPerInstance(t *testing.T) {
 		Credentials: map[string]string{first: "APP_FIRST", second: "APP_SECOND"},
 	}
 	f := testFixture(t, func(cfg *Config) {
-		cfg.Core = &CoreConfig{Realm: protocol.ID("cred_"), Endpoint: "ois", RedisURLEnv: "APP_CRED_REDIS"}
+		cfg.Core = &CoreConfig{Realm: protocol.ID("cred_"), Endpoint: "ois", RedisURLEnv: "APP_CRED_REDIS", DatabaseEnv: "APP_CRED_DB"}
 		ch := cfg.Channels["linux-151"]
 		ch.AppConsumers = map[string]AppConsumer{"rules": scope, "oic": scope}
 		cfg.Channels["linux-151"] = ch

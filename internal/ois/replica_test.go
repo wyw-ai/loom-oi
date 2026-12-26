@@ -23,7 +23,9 @@ func replicaDatabase(t *testing.T) string {
 	if address == "" {
 		// Replicas have independent connection pools. Acquire SQLite's write
 		// lock at BEGIN so a read-to-write upgrade cannot skip busy_timeout.
-		return filepath.Join(t.TempDir(), "shared.db") + "?_txlock=immediate"
+		// Keep the file and transactional boundaries, but don't put a disk
+		// flush for every commit on the ACK deadline in these protocol tests.
+		return filepath.Join(t.TempDir(), "shared.db") + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	}
 	db, err := sql.Open("pgx", address)
 	if err != nil {
