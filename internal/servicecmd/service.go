@@ -280,6 +280,11 @@ func request(c control, path string, body any) ([]byte, error) {
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	if path == "/manage" {
 		client.Timeout = 4 * time.Minute
+		// Rollout time scales with the replica count. Each launch and drain
+		// has its own deadline. Closing the CLI still cancels the request.
+		if m, ok := body.(managementRequest); ok && m.Action == "rollout_instance" {
+			client.Timeout = 0
+		}
 	}
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)

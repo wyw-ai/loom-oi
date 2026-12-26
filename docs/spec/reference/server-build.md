@@ -21,11 +21,43 @@ python3 -B -m ci.build_registry --out ../registry
 | `ois` | 独立二进制，dependencies 记录固定的 loom-core 提交。用 `ois version --json` 离线核对两个内嵌提交 |
 | `registry-server.zip` | 仅含 `app.yaml` 和可执行的 `runtime/oiapp-registry`，版本为 `ci-<完整提交>`。dependencies 的 data-contract 记录索引读写代码的最近提交。构建校验清单和平台，再用隔离的 OIC 测试实际服务包 |
 
-Registry 使用完整 Git 历史。构建从触发提交运行 `git log -1 --format=%H <完整提交> -- apps/registry/cmd/worker`，将结果写入 `source.json` 的 `dependencies.data-contract`。该目录包含 [releases.json 的字段定义和读写逻辑](../../../apps/registry/cmd/worker/main.go)。浅克隆或无法取得完整提交时拒绝构建。若以后把存储实现拆到其他位置，须同步调整历史查询和测试。
+Registry 使用完整 Git 历史。构建从触发提交运行 `git log -1 --format=%H <完整提交> -- apps/registry/cmd/worker`，将结果写入 `source.json` 的 `dependencies.data-contract`。该目录包含[发布字段和本机文件](../../../apps/registry/cmd/worker/main.go)、[共享索引](../../../apps/registry/cmd/worker/postgres.go)和[迁移程序](../../../apps/registry/cmd/worker/migration.go)。浅克隆或无法取得完整提交时拒绝构建。若以后把存储实现拆到其他位置，须同步调整历史查询和测试。
 
 站点将签收的代码依据和已审核版本比较。只改打包和导出清单时保持原有依据，修改读写实现后需重新评估旧索引、迁移和回滚。历史提交只能追溯读写代码，不能单独证明任意两个版本的数据兼容性。
 
 Registry 主服务复用[普通包的构建程序](../../../ci/registry_pack.py)。服务端 `app.yaml` 展开所有共享结构，用固定键序的 UTF-8 JSON 编码，避免 YAML 锚点或引用导致严格导入器拒收。服务清单仅额外导出已定义的 `deprecate_package`。工作进程仍校验调用身份和发布者归属。站点自己的索引、状态目录、凭据和发布者授权均不进入制品。普通设备包继续使用[原清单](../../../apps/registry/app.yaml)。
+
+<a id="registry-storage"></a>
+## Registry 持久化与多副本
+
+[OIC 管理的副本](service.md#replicas)共用一个实例身份、一份授权和同一份服务配置。每个进程在就绪前连接数据库并检查索引。应用的制品仍由已批准的文件源保管，Registry 保存清单、摘要、文件引用和弃用状态。设备发现和解析仍走现有 OIS 通道，无需更换设备上的应用。
+
+保留原有 `source`、`artifact_origins`、`publishers`。在实例配置中选择一种存储方式。
+
+| 运行方式 | 配置与约束 |
+| --- | --- |
+| 单机文件 | `state_dir` 为专用绝对路径。只供一个普通进程使用。托管副本收到 `LOOM_OIC_REPLICA_ID` 后拒绝此模式 |
+| 共享索引 | `postgres_dsn_file` 为受限的绝对文件路径，保存 Registry 专用库的 PostgreSQL 连接串。各副本读取相同配置，服务账户可创建和使用库内的 `loom_registry` schema。数据库不可达时停止就绪或返回错误，不改用本机文件 |
+
+### 发布一致性
+
+来源内以种类、名称、发布者、版本、平台和架构组成不可变版本键。查询直接读取已提交数据，游标按版本键的 C 排序规则跨副本使用。不同页之间发生的新写入不提供跨页快照保证。
+
+制品下载和摘要核验在事务外完成。短事务锁定来源行，重查版本键和 Bundle 所有成员的发布者、版本、平台、架构及摘要，再提交发布或弃用。相同版本和内容重试会返回既有记录，保留弃用状态。内容不同返回 `RELEASE_CONFLICT`。已弃用成员可供历史 Bundle 查询，禁止新 Bundle 引入。写入进程中断后先查询该精确版本，结果未确认时只允许用相同内容重试。
+
+### 从文件索引切换
+
+1. 暂停旧来源的发布和弃用，等待在途写入完成。保留旧服务、配置和 `releases.json` 备份，记录备份摘要。旧目录在切换前仍可供原实例查询。
+2. 在站点使用受核准的 Registry 服务包执行迁移。下面的 `SOURCE` 应取现有来源名，`INDEX` 和 `DSN_FILE` 均指向绝对路径。
+
+   ```sh
+   runtime/oiapp-registry migrate --source "$SOURCE" --index "$INDEX" --postgres-dsn-file "$DSN_FILE"
+   ```
+
+3. 迁移仅接受空目标。程序检查重复键、字段、制品引用和历史 Bundle 固定成员，保留历史弃用状态。导入、逐项回读和登记原文件 SHA-256 在同一事务完成。核对输出的 `source`、`releases`、`sha256`。重复同一份文件返回 `already_imported`，不会覆盖新数据。原文件保持不变，程序不会下载制品、复制凭据或扩大授权。
+4. 将存储配置从 `state_dir` 切到 `postgres_dsn_file`，核对实例、原来源、查询、下载和权限后再恢复写入。首次迁移期间不允许双写。恢复写入前可切回冻结的原索引。产生新写入后，程序回滚须选择能读取当前 PostgreSQL 数据的版本，避免用旧文件覆盖新发布。
+
+CI 用[三进程测试](../../../ci/test_registry_replicas.py)在临时 PostgreSQL 上启动归档内的实际 worker，覆盖失败回退、重复迁移、重复与冲突发布、并发读写、进程中断、替换和跨副本翻页。这项测试直接调用 worker 协议。OIC 流量切换、整台机器故障和数据库可用性需要分别验收。
 
 ## 自动交付
 

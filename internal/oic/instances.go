@@ -16,6 +16,7 @@ import (
 )
 
 type deviceInstance struct {
+	Rollout         *replicaPolicy        `json:"rollout,omitempty"`
 	DeviceInstallID string                `json:"device_install_id,omitempty"`
 	DevicePublisher string                `json:"device_publisher,omitempty"`
 	Delegation      *InstanceManagerGrant `json:"delegation,omitempty"`
@@ -36,7 +37,14 @@ func (h *Host) instanceView(i deviceInstance) map[string]any {
 	out := map[string]any{"owner": i.Owner, "name": i.Name, "instance_id": i.Name, "package": i.Package, "revision": i.Revision, "autostart": i.Desired, "ready": false, "registered": false, "published": false, "exports": i.Exports, "device_app": i.DevicePublisher != ""}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if i.Rollout != nil {
+		out["replicas"], out["ready_replicas"] = i.Rollout.Replicas, 0
+		out["rollout"] = i.Rollout
+	}
 	if a := h.apps[i.Name]; a != nil {
+		if a.pool != nil {
+			out["ready_replicas"] = a.pool.ready()
+		}
 		s := statusOf(a)
 
 		out["ready"] = s.Ready
@@ -280,6 +288,9 @@ func (h *Host) startDevice(ctx context.Context, i deviceInstance) (any, error) {
 			return nil, err
 		}
 	}
+	if i.Rollout != nil {
+		return h.activatePool(ctx, i, spec, settings, p.Tree, nil)
+	}
 	a, err := h.startApp(ctx, spec, settings, i.Name)
 	if err != nil {
 		return nil, err
@@ -360,7 +371,11 @@ func (h *Host) restoreInstances() {
 			if _, err := h.startDevice(h.ctx, i); err != nil {
 				h.mu.Lock()
 				h.lastError = fmt.Sprintf("restore %s: %v", id, err)
+				failure := h.lastError
 				h.mu.Unlock()
+				if i.Rollout != nil {
+					go h.retryPoolRestore(id, i.Revision, failure)
+				}
 			}
 		}
 	}

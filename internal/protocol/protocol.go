@@ -167,6 +167,7 @@ type EventInfo struct {
 // Frame is an envelope, not a schema for application results. Application
 // payloads remain opaque to the two generic hosts.
 type Frame struct {
+	HTTPPort             int               `json:"http_port,omitempty"` // optional loopback backend advertised by a pooled Worker
 	DeviceRegistry       *DeviceRegistry   `json:"device_registry,omitempty"`
 	OperationID          string            `json:"operation_id,omitempty"`
 	ControllerGeneration int64             `json:"controller_generation,omitempty"`

@@ -15,6 +15,18 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    services:
+      registry-postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: registry_ci
+          POSTGRES_DB: registry_ci
+          POSTGRES_PASSWORD: registry_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U registry_ci -d registry_ci"
+          --health-interval 2s --health-timeout 4s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,6 +69,18 @@ jobs:
           unzip -q ../registry/registry-server.zip -d "$RUNNER_TEMP/registry-service"
           OIC_TEST_REGISTRY_APP="$RUNNER_TEMP/registry-service/app.yaml" \
             go test -count=1 -timeout=120s -run '^TestDeviceOptionalRegistry$' ./internal/integration
+      - name: Verify the packaged Registry with a shared index and three processes
+        working-directory: loom-oi
+        env:
+          PGPORT: ${{ job.services.registry-postgres.ports[5432] }}
+        run: |
+          go test -count=1 ./apps/registry/cmd/worker
+          umask 077
+          export LOOM_REGISTRY_TEST_DSN_FILE="$RUNNER_TEMP/registry-ci.dsn"
+          export LOOM_REGISTRY_TEST_WORKER="$RUNNER_TEMP/registry-service/runtime/oiapp-registry"
+          trap 'rm -f "$LOOM_REGISTRY_TEST_DSN_FILE"' EXIT
+          printf 'postgresql://registry_ci:registry_ci@127.0.0.1:%s/registry_ci?sslmode=disable' "$PGPORT" > "$LOOM_REGISTRY_TEST_DSN_FILE"
+          python3 -B -m unittest -v ci.test_registry_replicas
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: registry-server-linux-amd64-${{ github.sha }}

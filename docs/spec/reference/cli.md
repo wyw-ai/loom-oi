@@ -4,6 +4,20 @@
 
 配置字段见[配置参考](configuration.md)，App 定义与 worker 协议见 [App runtime](app-runtime.md)，命令执行参数见[终端 Actions](terminal-actions.md)。
 
+<a id="rollout"></a>
+
+## 扩缩容与滚动更新
+
+新建实例时先运行 `oic install <清单>` 安装包，再用 `oic app create <包名> --name <实例> --input -` 写入配置并保持停止状态。已有独占端口的实例须先规划首次接管。
+
+向 `oic app rollout <实例> <绝对路径/app.yaml> --input - --dry-run` 提供策略 JSON，核对返回的实例、来源和摘要。在同一命令中将 `--dry-run` 替换为 `--sha256 <已核准摘要> --revision <previous_revision>` 执行。若实例修订变化，重新检查目标和策略。自动化应核对主机、通道、`instance_exports` 和目标 `revision`。可使用当前包调整数量，或选择已核对的旧包进行回退。首次建立 HTTP 池时先停止独占端口的旧实例。原包滚动重启可在策略里填写唯一的 `restart_id`。重试使用同一操作号，扩缩容省略该值可复用就绪成员。
+
+```json
+{"replicas":3,"max_unavailable":0,"max_surge":1,"min_ready_seconds":1,"drain_timeout":30}
+```
+
+可选的 `http_port` 指定稳定本机端口。启用后不能在线更换。副本数为正整数。最大额外副本和最大不可用数不能同时为零，必须保留至少一个可用副本。按安全上限逐个换代。用 `oic app inspect <实例>` 核对 `replicas` 和 `ready_replicas`，再查 `oic inspect <包名>` 对照摘要与实例。控制连接中断先复核原实例和包，不自动重复提交。见[实例代际](service.md#replicas)。
+
 <a id="current"></a>
 
 <a id="device-join"></a>
@@ -69,7 +83,7 @@ oic [--config <path>] unload <app-code>
 
 - 停止 OIS 会关闭 HTTP/HTTPS 监听和 OIC 通道，已接受而未返回的调用可能以 `CALL_RESULT_UNKNOWN` 结束。它不等同于停止远端 OIC 或终端 App 中的执行。
 - 停止 OIC 会取消宿主调用、关闭 worker 并回收其托管进程；保留 App 加载记录。再次启动重载 App，但旧命令 `session_id` 不恢复。
-- OIC 通道断开后会重连并重新登记；worker 崩溃后不会自动重启。
+- OIC 通道断开后会重连并重新登记。独立加载进程退出需要人工处理，已启用[副本池](#rollout)的实例自动补足进程。
 
 ## 安装与本机开发加载的区别
 

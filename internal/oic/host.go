@@ -19,17 +19,19 @@ import (
 )
 
 type AppStatus struct {
-	App          string                `json:"app"`
-	Package      string                `json:"package,omitempty"`
-	WorkspaceID  string                `json:"workspace_id,omitempty"`
-	Path         string                `json:"path"`
-	Ready        bool                  `json:"ready"`
-	Registered   bool                  `json:"registered"`
-	Registration string                `json:"registration"`
-	Error        string                `json:"error,omitempty"`
-	Actions      []protocol.ActionInfo `json:"actions"`
-	Events       []protocol.EventInfo  `json:"events,omitempty"`
-	RuntimeCount int                   `json:"runtime_count"`
+	App           string                `json:"app"`
+	Package       string                `json:"package,omitempty"`
+	WorkspaceID   string                `json:"workspace_id,omitempty"`
+	Path          string                `json:"path"`
+	Ready         bool                  `json:"ready"`
+	Registered    bool                  `json:"registered"`
+	Registration  string                `json:"registration"`
+	Error         string                `json:"error,omitempty"`
+	Actions       []protocol.ActionInfo `json:"actions"`
+	Events        []protocol.EventInfo  `json:"events,omitempty"`
+	RuntimeCount  int                   `json:"runtime_count"`
+	Replicas      int                   `json:"replicas,omitempty"`
+	ReadyReplicas int                   `json:"ready_replicas,omitempty"`
 }
 
 type Status struct {
@@ -42,6 +44,7 @@ type Status struct {
 }
 
 type loadedApp struct {
+	pool            *workerPool
 	devicePublisher string
 	deviceRevision  string
 	deviceBinding   string
@@ -204,16 +207,29 @@ func statusOf(a *loadedApp) AppStatus {
 	if s.Registered {
 		s.Registration = "registered"
 	}
-	for _, w := range a.workers {
-		if !w.alive.Load() {
+	if a.pool != nil {
+		s.Replicas = len(a.pool.members)
+		s.ReadyReplicas = a.pool.ready()
+		if s.ReadyReplicas == 0 {
 			s.Ready = false
-			if s.Error == "" {
-				s.Error = "worker is unavailable"
+			s.Error = "no healthy replica"
+		}
+	} else {
+		for _, w := range a.workers {
+			if !w.alive.Load() {
+				s.Ready = false
+				if s.Error == "" {
+					s.Error = "worker is unavailable"
+				}
+				break
 			}
 		}
 	}
 	for name, action := range a.spec.definition.Actions {
 		w := a.workers[a.spec.actionRuntime[name]]
+		if a.pool != nil {
+			w = a.pool.pick(name, nil, false)
+		}
 		ready := a.management || a.manager != nil || (w != nil && w.alive.Load())
 		if !ready {
 			s.Ready = false
@@ -273,6 +289,9 @@ func (h *Host) Load(path string) (AppStatus, error) {
 }
 
 func stopApp(a *loadedApp) error {
+	if a.pool != nil {
+		a.pool.close()
+	}
 	var err error
 	for _, w := range a.workers {
 		err = errors.Join(err, w.close(context.Background()))
@@ -493,6 +512,9 @@ func (h *Host) Close(ctx context.Context) error {
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	for _, a := range apps {
+		if a.pool != nil {
+			a.pool.close()
+		}
 		for _, w := range a.workers {
 			wg.Add(1)
 			go func(w *worker) {
@@ -727,6 +749,14 @@ func (h *Host) invoke(ctx context.Context, f protocol.Frame, formats []string) p
 		return workerError(f.CallID, "CAPACITY_EXCEEDED", "too many in-flight calls")
 	}
 	w := a.workers[workerKey]
+	if a.pool != nil {
+		pin, _ := ctx.Value(workerPin{}).(*worker)
+		w = a.pool.pick(f.Action, pin, true)
+		if w == nil {
+			h.mu.Unlock()
+			return workerError(f.CallID, "APP_UNAVAILABLE", "no eligible replica")
+		}
+	}
 	if expected, ok := ctx.Value(workerPin{}).(*worker); ok && expected != w {
 		h.mu.Unlock()
 		return workerError(f.CallID, "FORBIDDEN", "bound worker has changed")

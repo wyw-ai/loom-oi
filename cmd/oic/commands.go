@@ -268,6 +268,8 @@ oic upgrade <name> [source] [--dry-run | --restart] [--sha256 digest] [--version
 oic upgrade bundle:<id> [source] --set key=value ... [--version <version|latest>] (--dry-run | --sha256 digest --approve-delegation approval [--restart])
 oic run <package> [--name instance] [--set key=value]...
 oic app inspect|start|stop|restart|configure|remove|logs <instance>
+oic app create <package> --name <instance> [--input JSON]
+oic app rollout <instance> <absolute app.yaml> --input <policy JSON> (--dry-run | --sha256 digest [--revision previous])
 oic validate <app.yaml> | reload <instance> | test <instance.action> --input <JSON>
 oic doctor | logs | version | autostart enable|disable
 oic config get|update | registries | registry add <name> <url> | registry remove <name>
@@ -443,6 +445,32 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		}
 		return c.manage("start_instance", map[string]any{"instance_id": name}, out)
 	case "app":
+		if len(a) == 3 && a[1] == "create" {
+			if e = c.validateFlags("--name", "--input", "--set"); e != nil {
+				return e
+			}
+			if f["--name"] == "" {
+				return errors.New("app create requires --name")
+			}
+			body, err := c.body()
+			if err != nil {
+				return err
+			}
+			return c.manage("create_instance", map[string]any{"package": a[2], "name": f["--name"], "config": body}, out)
+		}
+		if len(a) == 4 && a[1] == "rollout" {
+			if e = c.validateFlags("--input", "--dry-run", "--sha256", "--revision"); e != nil {
+				return e
+			}
+			if f["--input"] == "" || (f["--dry-run"] == "") == (f["--sha256"] == "") {
+				return errors.New("rollout requires --input and either --dry-run or --sha256")
+			}
+			body, err := c.body()
+			if err != nil {
+				return err
+			}
+			return c.manage("rollout_instance", map[string]any{"instance_id": a[2], "source": a[3], "policy": body, "dry_run": f["--dry-run"] != "", "sha256": f["--sha256"], "expected_revision": f["--revision"]}, out)
+		}
 		if len(a) != 3 {
 			return errors.New("app requires an operation and instance ID")
 		}

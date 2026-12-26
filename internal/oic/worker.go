@@ -20,6 +20,7 @@ import (
 )
 
 type worker struct {
+	httpPort      int
 	identity      string
 	host          *Host
 	active        chan struct{}
@@ -59,6 +60,9 @@ func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[s
 	cmd := exec.Command(program, command[1:]...)
 	cmd.Dir = dir
 	cmd.Env = workerEnvironment(forbiddenEnv)
+	if rid, _ := ctx.Value(replicaKey{}).(string); rid != "" {
+		cmd.Env = append(cmd.Env, "LOOM_OIC_REPLICA_ID="+rid)
+	}
 	childIn, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -168,6 +172,7 @@ func startWorker(ctx context.Context, spec runtimeSpec, dir string, config map[s
 				return nil, fmt.Errorf("worker does not support required result format %s", format)
 			}
 		}
+		w.httpPort = frame.HTTPPort
 		w.handlers = map[string]bool{}
 		w.workspaceRole, _ = frame.Config["workspace_role"].(string)
 		w.scopeProtocol, _ = frame.Config["scope_protocol"].(string)

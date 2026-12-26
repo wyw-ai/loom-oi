@@ -22,7 +22,7 @@ DEVICE_ACTIONS = {
 
 
 def data_contract(root, commit):
-    """Identify the last change to the code reading and writing releases.json."""
+    """Identify the last change to the Registry index, schema and migration implementation."""
     def git(*args):
         return subprocess.check_output(
             ["git", "--no-replace-objects", *args], cwd=root, text=True

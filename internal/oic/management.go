@@ -285,6 +285,11 @@ func (h *Host) LocalManage(ctx context.Context, action string, input map[string]
 		return h.consumer(ctx, verb, input)
 	}
 	switch action {
+	case "rollout_instance":
+		h.lifecycle.Lock()
+		defer h.lifecycle.Unlock()
+		defer h.collectArtifacts()
+		return h.rolloutInstance(ctx, input)
 	case "inspect_instance":
 		return h.inspectInstance(str(input, "instance_id"))
 	case "doctor":

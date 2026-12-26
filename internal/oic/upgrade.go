@@ -68,6 +68,11 @@ func (h *Host) uninstall(actor, name string) (any, error) {
 	return map[string]any{"uninstalled": name}, h.change(func(d *deviceState) { delete(d.Packages, name); d.dropReceipts(name, "") })
 }
 func (h *Host) upgrade(ctx context.Context, actor, name string, in map[string]any) (any, error) {
+	for _, instance := range h.device.Instances {
+		if instance.Package == name && instance.Rollout != nil {
+			return nil, errors.New("use app rollout to update a replicated instance")
+		}
+	}
 	restart := in["restart"] == true
 	preview := in["dry_run"] == true
 	if restart && preview {

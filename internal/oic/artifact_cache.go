@@ -121,6 +121,11 @@ func (h *Host) collectArtifacts() {
 	h.mu.RLock()
 	for _, app := range h.apps {
 		keepPath(app.spec.path)
+		if app.pool != nil {
+			for _, m := range app.pool.members {
+				keepPath(m.group.spec.path)
+			}
+		}
 	}
 	for _, record := range h.records {
 		keepPath(record.Path)

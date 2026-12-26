@@ -86,6 +86,12 @@ func (h *Host) handleWorkerRequest(ctx context.Context, w *worker, f protocol.Fr
 			h.mu.RUnlock()
 			return workerError(f.CallID, "FORBIDDEN", "inactive App")
 		}
+		if app != "" && f.ParentCallID == "" && f.OperationID == "" && h.apps[app].pool != nil {
+			if m := h.apps[app].pool.memberOf(w); m == nil || m.draining {
+				h.mu.RUnlock()
+				return workerError(f.CallID, "APP_UNAVAILABLE", "replica is draining")
+			}
+		}
 		// ready precedes publication, and a restored App can start before
 		// the first connection. Never replay a request once sent.
 		if waitsForRegistration(f) && h.awaitingRegistrationLocked(app, f.Connection) {
@@ -240,6 +246,15 @@ func (h *Host) dispatchEvent(parent context.Context, peer *connection, f protoco
 			if w.identity == f.WorkerID {
 				target = w
 				break
+			}
+		}
+		if target != nil && app.pool != nil {
+			m := app.pool.memberOf(target)
+			if m == nil || !m.ready() {
+				target = nil
+			} else {
+				m.events.Add(1)
+				defer m.events.Add(-1)
 			}
 		}
 	}

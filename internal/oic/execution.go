@@ -97,6 +97,14 @@ func (h *Host) pinnedWorker(p *connection, app, action string, ids []string) *wo
 	if a == nil || !p.profile.allows(app, action) || h.peers[p.profile.Name] != p || p.confirmed[app] != (appSnapshot{a, a.publication}) {
 		return nil
 	}
+	if a.pool != nil {
+		for _, m := range a.pool.members {
+			if w := m.action(action); w != nil && slices.Contains(ids, w.identity) {
+				return w
+			}
+		}
+		return nil
+	}
 	w := a.workers[a.spec.actionRuntime[action]]
 	if w == nil || !w.alive.Load() || !slices.Contains(ids, w.identity) {
 		return nil

@@ -1,4 +1,4 @@
-// Registry is an optional OIApp. Its read-only Service is separate from
+// Registry is an optional OIApp. Its read-only interface is separate from
 // publication and never forwards an issuer credential to an artifact origin.
 package main
 
@@ -27,10 +27,11 @@ import (
 )
 
 type config struct {
-	StateDir   string            `json:"state_dir"`
-	Source     string            `json:"source"`
-	Origins    []string          `json:"artifact_origins"`
-	Publishers map[string]string `json:"publishers"`
+	PostgresDSNFile string            `json:"postgres_dsn_file"`
+	StateDir        string            `json:"state_dir"`
+	Source          string            `json:"source"`
+	Origins         []string          `json:"artifact_origins"`
+	Publishers      map[string]string `json:"publishers"`
 }
 type ref struct {
 	Store  string `json:"store"`
@@ -62,6 +63,7 @@ type catalog struct {
 	cfg      config
 	path     string
 	releases []release
+	pg       *pgIndex
 }
 
 var tag = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.+-]{0,126}$")
@@ -79,7 +81,20 @@ func decode(raw any, target any) error {
 	return d.Decode(target)
 }
 func open(cfg config) (*catalog, error) {
-	if !tag.MatchString(cfg.Source) || !filepath.IsAbs(cfg.StateDir) {
+	if !tag.MatchString(cfg.Source) || (cfg.PostgresDSNFile == "") == (cfg.StateDir == "") {
+		return nil, errors.New("provide source and exactly one of postgres_dsn_file or state_dir")
+	}
+	if cfg.PostgresDSNFile != "" {
+		pg, err := openPG(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &catalog{cfg: cfg, pg: pg}, nil
+	}
+	if os.Getenv("LOOM_OIC_REPLICA_ID") != "" {
+		return nil, errors.New("Registry replicas require a shared postgres_dsn_file")
+	}
+	if !filepath.IsAbs(cfg.StateDir) {
 		return nil, errors.New("provide source and an absolute private state_dir")
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
@@ -120,16 +135,26 @@ func (c *catalog) save(next []release) error {
 	c.releases = next
 	return nil
 }
-func (c *catalog) verify(ctx context.Context, a artifact) error {
+func validateRef(a artifact, allowedOrigins []string) error {
 	u, err := url.Parse(a.URL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) || !slices.Contains(c.cfg.Origins, u.Scheme+"://"+u.Host) {
+		(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) || (allowedOrigins != nil && !slices.Contains(allowedOrigins, u.Scheme+"://"+u.Host)) {
 		return errors.New("artifact requires an approved downloadable HTTPS origin")
 	}
 	r := a.Ref
 	if !tag.MatchString(r.Store) || r.FileID == "" || len(r.FileID) > 256 || r.Size < 1 || r.Size > 1<<30 || !digest.MatchString(r.SHA256) {
 		return errors.New("invalid file_ref")
 	}
+	return nil
+}
+func (c *catalog) verify(ctx context.Context, a artifact) error {
+	if len(c.cfg.Origins) == 0 {
+		return errors.New("no artifact origins approved")
+	}
+	if err := validateRef(a, c.cfg.Origins); err != nil {
+		return err
+	}
+	r := a.Ref
 	req, err := http.NewRequestWithContext(ctx, "GET", a.URL, nil)
 	if err != nil {
 		return err
@@ -161,28 +186,48 @@ func (c *catalog) describe(r release, full bool) map[string]any {
 	return out
 }
 
+func (c *catalog) repeat(item, prior release) (any, error) {
+	item.Deprecated = prior.Deprecated
+	a, _ := json.Marshal(item)
+	b, _ := json.Marshal(prior)
+	if !bytes.Equal(a, b) {
+		return nil, protocol.Err("RELEASE_CONFLICT", "published versions are immutable")
+	}
+	return c.describe(prior, false), nil
+}
+
+func validatePins(item release, lookup func(string) (release, bool, error), historical bool) error {
+	if item.Kind != "bundle" {
+		return nil
+	}
+	children, _ := item.Manifest["packages"].([]any)
+	if len(children) == 0 {
+		return errors.New("missing pinned bundle packages")
+	}
+	names := map[string]bool{}
+	for _, v := range children {
+		entry, _ := v.(map[string]any)
+		pin := release{Kind: "app", Name: str(entry, "name"), Version: str(entry, "version"), Publisher: str(entry, "publisher"), Platform: item.Platform, Arch: item.Arch}
+		if !tag.MatchString(pin.Name) || !tag.MatchString(pin.Publisher) || !tag.MatchString(pin.Version) || names[pin.Name] {
+			return errors.New("unresolved or duplicate bundle member")
+		}
+		dep, ok, err := lookup(pin.key())
+		if err != nil {
+			return err
+		}
+		if !ok || dep.Artifact.Ref.SHA256 != str(entry, "sha256") || (!historical && dep.Deprecated) {
+			return errors.New("unresolved or deprecated bundle member")
+		}
+		names[pin.Name] = true
+	}
+	return nil
+}
+
 func (c *catalog) publish(ctx context.Context, publisher, kind string, in map[string]any) (any, error) {
 	manifest, _ := in["manifest"].(map[string]any)
 	item := release{Kind: kind, Publisher: publisher, Name: str(manifest, "name"), Version: str(manifest, "version"), Platform: str(manifest, "platform"), Arch: str(manifest, "arch"), Manifest: manifest}
 	if !tag.MatchString(item.Name) || !tag.MatchString(item.Version) || !tag.MatchString(item.Platform) || !tag.MatchString(item.Arch) || str(manifest, "publisher") != "" && str(manifest, "publisher") != publisher {
 		return nil, protocol.Err("INVALID_ARGUMENT", "expected name, version, platform, arch and matching publisher")
-	}
-	if kind == "bundle" {
-		children, _ := manifest["packages"].([]any)
-		if len(children) == 0 {
-			return nil, errors.New("missing pinned bundle packages")
-		}
-		names := map[string]bool{}
-		for _, v := range children {
-			entry, _ := v.(map[string]any)
-			name := str(entry, "name")
-			if names[name] || !slices.ContainsFunc(c.releases, func(r release) bool {
-				return r.Kind == "app" && r.Name == name && r.Version == str(entry, "version") && r.Publisher == str(entry, "publisher") && r.Artifact.Ref.SHA256 == str(entry, "sha256") && r.Platform == item.Platform && r.Arch == item.Arch
-			}) {
-				return nil, errors.New("unresolved or duplicate bundle member")
-			}
-			names[name] = true
-		}
 	}
 	target := in["artifact_ref"]
 	if target == nil {
@@ -191,17 +236,22 @@ func (c *catalog) publish(ctx context.Context, publisher, kind string, in map[st
 	if err := decode(target, &item.Artifact); err != nil {
 		return nil, errors.New("invalid artifact reference")
 	}
-	for _, existing := range c.releases {
-		if existing.key() != item.key() {
-			continue
+	if c.pg != nil {
+		return c.publishPG(ctx, item)
+	}
+	find := func(key string) (release, bool, error) {
+		for _, v := range c.releases {
+			if v.key() == key {
+				return v, true, nil
+			}
 		}
-		item.Deprecated = existing.Deprecated
-		a, _ := json.Marshal(item)
-		b, _ := json.Marshal(existing)
-		if !bytes.Equal(a, b) {
-			return nil, protocol.Err("RELEASE_CONFLICT", "published versions are immutable")
-		}
-		return c.describe(existing, false), nil
+		return release{}, false, nil
+	}
+	if prior, ok, _ := find(item.key()); ok {
+		return c.repeat(item, prior)
+	}
+	if err := validatePins(item, find, false); err != nil {
+		return nil, err
 	}
 	if err := c.verify(ctx, item.Artifact); err != nil {
 		return nil, err
@@ -230,6 +280,9 @@ func (c *catalog) call(ctx context.Context, f protocol.Frame) (any, error) {
 		}
 		if kind == "" {
 			kind = "app"
+		}
+		if c.pg != nil {
+			return c.pg.deprecate(ctx, kind, publisher, str(in, "name"), str(in, "version"))
 		}
 		next := slices.Clone(c.releases)
 		var n int
@@ -266,7 +319,23 @@ func (c *catalog) call(ctx context.Context, f protocol.Frame) (any, error) {
 	var first release
 	next := ""
 	list := action == "list_versions" || action == "search_packages" || action == "search_bundles"
-	for _, r := range c.releases {
+	releases := c.releases
+	if c.pg != nil {
+		var err error
+		cursor := ""
+		if list {
+			cursor = after
+		}
+		count := 100
+		if list {
+			count = limit
+		}
+		releases, err = c.pg.selectRows(ctx, kind, in, keyword, cursor, count)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, r := range releases {
 		if kind != "" && r.Kind != kind || r.key() <= after && list || !strings.Contains(strings.ToLower(r.Name), keyword) {
 			continue
 		}
@@ -310,6 +379,9 @@ func (c *catalog) call(ctx context.Context, f protocol.Frame) (any, error) {
 }
 
 func run() error {
+	if len(os.Args) > 1 {
+		return migrationCommand(os.Args[1:])
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(nil, protocol.MaxFrameBytes)
 	var f protocol.Frame
@@ -324,6 +396,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if c.pg != nil {
+		defer c.pg.pool.Close()
+	}
 	enc := json.NewEncoder(os.Stdout)
 	if err := enc.Encode(protocol.Frame{Type: "ready", Protocol: 1, Handlers: handlers}); err != nil {
 		return err
@@ -336,7 +411,9 @@ func run() error {
 		if req.Type != "invoke" {
 			continue
 		}
-		value, err := c.call(context.Background(), req)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		value, err := c.call(ctx, req)
+		cancel()
 		reply := protocol.ResultFrame(req.CallID, value)
 		if err != nil {
 			var failure *protocol.Error
