@@ -8,10 +8,11 @@ import json
 import os
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 PROFILES = {
     "code-mode": ("list_programs", {}, "items"),
@@ -55,24 +56,17 @@ def business_status(app, result):
     return {"ok": True, "app": app}
 
 
-def check(options):
-    token = os.environ.get(options.token_env, "").strip()
-    if not token:
-        raise ProbeError("token_missing", env=options.token_env)
-    action, arguments, _ = PROFILES[options.app]
-    body = json.dumps({
-        "service": options.service or ("workspace-manager" if options.app == "workspace" else options.app),
-        "action": action, "arguments": arguments,
-        "expected_source": {"channel": options.source_channel, "app": options.app, "action": action},
-    }).encode()
-    request = urllib.request.Request(
-        options.ois_url.rstrip("/") + "/api/v1/exec", body,
-        {"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST",
+def request(opener, options, token, deadline, path, body=None):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ProbeError("probe_timeout")
+    req = urllib.request.Request(
+        options.ois_url.rstrip("/") + path,
+        json.dumps(body).encode() if body is not None else None,
+        {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
-    context = ssl.create_default_context(cafile=options.ca_file) if options.ca_file else None
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect, urllib.request.HTTPSHandler(context=context))
     try:
-        with opener.open(request, timeout=options.timeout) as response:
+        with opener.open(req, timeout=remaining) as response:
             reply = json.loads(response.read(1024 * 1024))
     except urllib.error.HTTPError as error:
         raise ProbeError("ois_rejected", http=error.code) from None
@@ -81,6 +75,73 @@ def check(options):
     if not isinstance(reply, dict) or reply.get("error"):
         error = reply.get("error") if isinstance(reply, dict) else None
         raise ProbeError("ois_error", ois_code=error.get("code") if isinstance(error, dict) else None)
+    return reply
+
+
+def resolve(fetch, options, action):
+    cursor = ""
+    seen = set()
+    while True:
+        params = {"limit": 50}
+        if cursor:
+            params["cursor"] = cursor
+        page = fetch("/api/v1/consumer/instances?" + urlencode(params))
+        rows = page.get("instances")
+        if not isinstance(rows, list):
+            raise ProbeError("invalid_catalog")
+        matches = [r for r in rows if isinstance(r, dict) and r.get("id") == options.instance_ref]
+        if matches:
+            if len(matches) != 1:
+                raise ProbeError("ambiguous_instance")
+            break
+        cursor = page.get("next_cursor")
+        if not cursor:
+            raise ProbeError("instance_not_found")
+        if not isinstance(cursor, str) or cursor in seen:
+            raise ProbeError("invalid_catalog")
+        seen.add(cursor)
+
+    row = matches[0]
+    if row.get("ready") is not True:
+        raise ProbeError("instance_not_ready")
+    members = row.get("actions")
+    if not isinstance(members, list):
+        raise ProbeError("invalid_catalog")
+    entries = [m for m in members if isinstance(m, dict) and m.get("name") == action]
+    if len(entries) != 1:
+        raise ProbeError("action_unavailable")
+    member = entries[0]
+    src = member.get("source")
+    revision = row.get("revision", "")
+    # A Workspace action belongs to a child package and its actual worker
+    # instance. Neither identifier can be inferred from the manager name.
+    if (
+        not isinstance(src, dict) or src.get("channel") != options.source_channel
+        or not isinstance(src.get("app"), str) or not src["app"].strip()
+        or src.get("action") != action or member.get("package") != options.app
+        or not isinstance(revision, str)
+    ):
+        raise ProbeError("source_mismatch")
+    return {k: src[k] for k in ("channel", "app", "action")}, revision
+
+
+def check(options):
+    token = os.environ.get(options.token_env, "").strip()
+    if not token:
+        raise ProbeError("token_missing", env=options.token_env)
+    action, arguments, _ = PROFILES[options.app]
+    context = ssl.create_default_context(cafile=options.ca_file) if options.ca_file else None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect, urllib.request.HTTPSHandler(context=context))
+    deadline = time.monotonic() + options.timeout
+
+    def fetch(path, body=None):
+        return request(opener, options, token, deadline, path, body)
+
+    source, revision = resolve(fetch, options, action)
+    reply = fetch("/api/v1/exec", {
+        "instance_ref": options.instance_ref, "action": action, "arguments": arguments,
+        "expected_source": source, "expected_revision": revision,
+    })
     return business_status(options.app, reply.get("result"))
 
 
@@ -124,7 +185,7 @@ def build_parser():
     parser.add_argument("--ois-url", default=os.environ.get("PROBE_OIS_URL"))
     parser.add_argument("--ca-file", default=os.environ.get("PROBE_CA_FILE"))
     parser.add_argument("--token-env", default=os.environ.get("PROBE_TOKEN_ENV", "PROBE_TOKEN"))
-    parser.add_argument("--service", default=os.environ.get("PROBE_SERVICE"))
+    parser.add_argument("--instance-ref", default=os.environ.get("PROBE_INSTANCE_REF"))
     parser.add_argument("--source-channel", default=os.environ.get("PROBE_SOURCE_CHANNEL"))
     parser.add_argument("--timeout", type=float, default=10.0)
     return parser
@@ -132,8 +193,8 @@ def build_parser():
 
 def main():
     options = build_parser().parse_args()
-    if not options.app or not options.ois_url or not options.source_channel:
-        raise SystemExit("--app, --ois-url and --source-channel are required")
+    if options.app not in PROFILES or not options.ois_url or not options.source_channel or not options.instance_ref:
+        raise SystemExit("--app, --ois-url, --instance-ref and --source-channel are required")
     validate_origin(options.ois_url)
     if options.serve:
         serve(options.serve, options).serve_forever()

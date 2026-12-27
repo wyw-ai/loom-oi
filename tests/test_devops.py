@@ -138,12 +138,21 @@ class FakeOis(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.server.reads.append((self.path, self.headers.get("Authorization")))
+        if self.server.pages:
+            return self.send_json(self.server.pages.pop(0))
+        self.send_json({"instances": [instance(app) for app in probe.PROFILES]})
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append((self.path, self.headers.get("Authorization"), body))
         reply = self.server.reply
         if reply is None:
-            reply = {"result": RESULTS[body["expected_source"]["app"]]}
+            reply = {"result": RESULTS[body["instance_ref"].removeprefix("ref-")]}
+        self.send_json(reply)
+
+    def send_json(self, reply):
         payload = json.dumps(reply).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
@@ -151,10 +160,20 @@ class FakeOis(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
+def instance(app):
+    action = probe.PROFILES[app][0]
+    worker = "workspace-manager" if app == "workspace" else "wi_" + app
+    return {"id": "ref-" + app, "ready": True, "revision": "rev-" + app,
+            "actions": [{"name": action, "package": app,
+                         "source": {"channel": "test-oic", "app": worker, "action": action}}]}
+
+
 class ProbeTests(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOis)
         self.server.requests = []
+        self.server.reads = []
+        self.server.pages = []
         self.server.reply = None
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
@@ -164,7 +183,8 @@ class ProbeTests(unittest.TestCase):
         self.server.server_close()
 
     def options(self, app):
-        return probe.build_parser().parse_args(["--once", "--app", app, "--ois-url", self.origin, "--source-channel", "test-oic"])
+        return probe.build_parser().parse_args(["--once", "--app", app, "--ois-url", self.origin,
+                                                "--instance-ref", "ref-" + app, "--source-channel", "test-oic"])
 
     def test_every_profile_is_source_bound(self):
         for app in probe.PROFILES:
@@ -174,9 +194,43 @@ class ProbeTests(unittest.TestCase):
             action, arguments, _ = probe.PROFILES[app]
             self.assertEqual((path, authorization), ("/api/v1/exec", "Bearer test-secret"))
             self.assertEqual(body["arguments"], arguments)
-            self.assertEqual(body["expected_source"], {"channel": "test-oic", "app": app, "action": action})
-            self.assertEqual(body["service"], "workspace-manager" if app == "workspace" else app)
+            self.assertEqual(self.server.reads[-1], ("/api/v1/consumer/instances?limit=50", "Bearer test-secret"))
+            self.assertEqual(body["expected_source"], instance(app)["actions"][0]["source"])
+            self.assertEqual(body["instance_ref"], "ref-" + app)
+            self.assertEqual(body["expected_revision"], "rev-" + app)
+            self.assertNotIn("service", body)
         self.assertEqual(self.server.requests[-1][2]["arguments"]["cmd"], ":")
+
+    @mock.patch.dict(os.environ, {"PROBE_TOKEN": "test-secret"})
+    def test_resolves_the_exact_target_across_pages(self):
+        wrong = dict(instance("shell"), id="other-shell")
+        right = instance("shell")
+        del right["revision"]
+        self.server.pages = [{"instances": [wrong], "next_cursor": "next-page"}, {"instances": [right]}]
+        probe.check(self.options("shell"))
+        self.assertIn("cursor=next-page", self.server.reads[-1][0])
+        self.assertEqual(len(self.server.requests), 1)
+        self.assertEqual(self.server.requests[0][2]["expected_revision"], "")
+
+    @mock.patch.dict(os.environ, {"PROBE_TOKEN": "test-secret"})
+    def test_missing_and_mismatched_bindings_never_execute(self):
+        row = instance("shell")
+        member = row["actions"][0]
+        for rows, code in (
+            ([], "instance_not_found"),
+            ([row, row], "ambiguous_instance"),
+            ([dict(row, ready=False)], "instance_not_ready"),
+            ([dict(row, actions=[member, member])], "action_unavailable"),
+            ([dict(row, actions=[dict(member, package="other")])], "source_mismatch"),
+            ([dict(row, actions=[dict(member, source=dict(member["source"], channel="other"))])], "source_mismatch"),
+            ([dict(row, actions=[dict(member, source=dict(member["source"], action="other"))])], "source_mismatch"),
+        ):
+            with self.subTest(rows=rows):
+                self.server.pages = [{"instances": rows}]
+                with self.assertRaises(probe.ProbeError) as caught:
+                    probe.check(self.options("shell"))
+                self.assertEqual(caught.exception.code, code)
+        self.assertFalse(self.server.requests)
 
     def test_degraded_and_protocol_failures(self):
         for app, result in (("filesystem", {}), ("shell", {"session_id": "unfinished"}), ("code-mode", {"items": None})):
