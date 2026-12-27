@@ -2,8 +2,9 @@ use anyhow::{Result, ensure};
 use mlua::{ChunkMode, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, VmState};
 use serde_json::{Value, json};
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -14,6 +15,45 @@ pub struct Execution {
     pub call: Call,
     pub cancelled: Arc<AtomicBool>,
     pub tools: Vec<Value>,
+}
+
+const PARALLEL_IN_FLIGHT: usize = 4;
+
+fn run_parallel(
+    batch: Vec<(usize, String, Value)>,
+    call: &Call,
+    cancelled: &AtomicBool,
+    until: Instant,
+) -> mlua::Result<Vec<Value>> {
+    let len = batch.len();
+    let mut results = vec![Value::Null; len];
+    // Each worker takes a call and its unique output slot together. Release
+    // the queue before calling the host so a slow child cannot stall its peers.
+    let queue = Mutex::new(batch.into_iter().zip(&mut results));
+    std::thread::scope(|scope| {
+        for _ in 0..len.min(PARALLEL_IN_FLIGHT) {
+            scope.spawn(|| {
+                loop {
+                    let next = queue.lock().unwrap().next();
+                    let Some(((n, id, args), slot)) = next else {
+                        break;
+                    };
+                    if cancelled.load(Ordering::Acquire) || Instant::now() >= until {
+                        break;
+                    }
+                    *slot = match catch_unwind(AssertUnwindSafe(|| call(n, id, args))) {
+                        Ok(Ok(value)) => value,
+                        Ok(Err(error)) => json!({"error":error.to_string()}),
+                        Err(_) => json!({"error":"child interrupted"}),
+                    };
+                }
+            });
+        }
+    });
+    if cancelled.load(Ordering::Acquire) || Instant::now() >= until {
+        return Err(mlua::Error::runtime("program cancelled or expired"));
+    }
+    Ok(results)
 }
 
 fn arguments(lua: &Lua, t: Option<Table>) -> mlua::Result<Value> {
@@ -85,6 +125,13 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
     )?;
     let cancelled = run.cancelled.clone();
     let caller = run.call;
+    let names: std::collections::HashSet<String> = run
+        .tools
+        .iter()
+        .flat_map(|t| [t["name"].as_str(), t["id"].as_str()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
     tools.set(
         "parallel",
         lua.create_function(move |lua, (list, rest): (Table, mlua::MultiValue)| {
@@ -92,7 +139,7 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
             // stops at the first hole. Validate the entire batch before dispatch.
             let invalid = || {
                 mlua::Error::runtime(
-                    "tools.parallel expects one non-empty array of {id, args} entries",
+                    "tools.parallel expects one non-empty array of {id, args} entries. Set id to the exact tool name from tools.search. Repeat the same id for different arguments. No separate name field.",
                 )
             };
             let len = list.raw_len();
@@ -110,33 +157,24 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
             let mut batch = Vec::new();
             for index in 1..=len {
                 let item: Table = list.raw_get(index).map_err(|_| invalid())?;
+                let mlua::Value::String(id) = item.raw_get("id")? else {
+                    return Err(invalid());
+                };
+                let id = id.to_str()?.to_owned();
+                if id.is_empty() || item.contains_key("name")? || (!names.is_empty() && !names.contains(&id)) {
+                    return Err(invalid());
+                }
                 let n = count.fetch_add(1, Ordering::Relaxed);
                 if n >= 64 || cancelled.load(Ordering::Acquire) || Instant::now() > until {
                     return Err(mlua::Error::runtime("parallel call limit"));
                 }
                 batch.push((
                     n,
-                    item.get::<String>("id")?,
+                    id,
                     arguments(lua, item.get("args")?)?,
                 ));
             }
-            let results = std::thread::scope(|scope| {
-                let workers = batch
-                    .into_iter()
-                    .map(|(n, id, args)| {
-                        let call = caller.clone();
-                        scope.spawn(move || call(n, id, args))
-                    })
-                    .collect::<Vec<_>>();
-                workers
-                    .into_iter()
-                    .map(|w| match w.join() {
-                        Ok(Ok(v)) => v,
-                        Ok(Err(e)) => json!({"error":e.to_string()}),
-                        Err(_) => json!({"error":"child interrupted"}),
-                    })
-                    .collect::<Vec<_>>()
-            });
+            let results = run_parallel(batch, &caller, &cancelled, until)?;
             lua.to_value(&results)
         })?,
     )?;
@@ -187,10 +225,27 @@ mod tests {
     use super::*;
     fn fixture() -> Execution {
         Execution {
-            tools: vec![json!({"id":"read"})],
+            tools: vec![
+                json!({"id":"read"}),
+                json!({"name":"x"}),
+                json!({"name":"y"}),
+            ],
             cancelled: Arc::default(),
             call: Arc::new(|n, name, args| Ok(json!([n, name, args]))),
         }
+    }
+    #[test]
+    fn unicode_slices_use_code_point_boundaries() -> Result<()> {
+        let text = "界🤗".repeat(300);
+        let input = json!({"text": text});
+        let bad = execute("return input.text:sub(1, 400)", &input, fixture()).unwrap_err();
+        assert!(bad.to_string().contains("byte array"));
+        let slice = "local s=input.text local i,j=utf8.offset(s,1),utf8.offset(s,501) return i and s:sub(i,j and j-1 or -1) or ''";
+        assert_eq!(execute(slice, &input, fixture())?, "界🤗".repeat(250));
+        for short in ["", "消息"] {
+            assert_eq!(execute(slice, &json!({"text":short}), fixture())?, short);
+        }
+        Ok(())
     }
     #[test]
     fn restricted_and_bounded() {
@@ -213,6 +268,9 @@ mod tests {
             "return tools.parallel({{id='x'}}, {id='y'})",
             "return tools.parallel({{id='x'}, [3]={id='y'}})",
             "return tools.parallel({{id='x'}, other={id='y'}})",
+            "return tools.parallel({{id='x'}, {id='alias',name='read'}})",
+            "return tools.parallel({{id='read'}, {id='missing'}})",
+            "return tools.parallel({{id='x'}, {id='y',name='x'}})",
         ] {
             let mut exec = fixture();
             exec.call = Arc::new(|_, _, _| panic!("invalid batch dispatched"));
@@ -220,8 +278,130 @@ mod tests {
             assert!(err.to_string().contains("tools.parallel expects"), "{err}");
         }
     }
+
+    const READ_PAGES: &str = r#"
+        local batch = {}
+        for i = 1, input.pages do
+            batch[i] = {id = 'read', args = {page = i}}
+        end
+        return tools.parallel(batch)
+    "#;
+
+    #[test]
+    fn large_parallel_batches_refill_one_slot_and_keep_input_order() -> Result<()> {
+        use std::sync::mpsc;
+        for pages in [13, 16] {
+            let mut exec = fixture();
+            let (started, calls) = mpsc::channel();
+            let active = AtomicUsize::new(0);
+            let peak = Arc::new(AtomicUsize::new(0));
+            let observed = peak.clone();
+            exec.call = Arc::new(move |n, name, args| {
+                let (release, wait) = mpsc::channel::<()>();
+                observed.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                started.send((n, release))?;
+                wait.recv_timeout(Duration::from_secs(5))?;
+                active.fetch_sub(1, Ordering::SeqCst);
+                ensure!(pages != 16 || n != 5, "refused");
+                Ok(json!([n, name, args["page"]]))
+            });
+            let run =
+                std::thread::spawn(move || execute(READ_PAGES, &json!({"pages":pages}), exec));
+            let next = || calls.recv_timeout(Duration::from_secs(3));
+            let mut held = (0..4).map(|_| next()).collect::<Result<Vec<_>, _>>()?;
+            held.sort_by_key(|(n, _)| *n);
+            assert_eq!(
+                held.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+                [0, 1, 2, 3]
+            );
+            // Keep three slow calls in flight while one slot drains the queue.
+            // A fixed-size wave scheduler would deadlock here.
+            for expected in 4..pages {
+                held.pop().unwrap().1.send(())?;
+                let call = next()?;
+                assert_eq!(call.0, expected);
+                held.push(call);
+            }
+            for (_, release) in held.into_iter().rev() {
+                release.send(())?;
+            }
+            let results = run.join().unwrap()?;
+            let mut expected: Vec<_> = (0..pages).map(|n| json!([n, "read", n + 1])).collect();
+            if pages == 16 {
+                expected[5] = json!({"error":"refused"});
+            }
+            assert_eq!(results, Value::Array(expected));
+            assert_eq!(peak.load(Ordering::SeqCst), 4);
+            assert!(calls.try_recv().is_err(), "duplicate dispatch");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_stops_queued_calls_on_cancellation_or_expiry() {
+        let mut exec = fixture();
+        let cancel = exec.cancelled.clone();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let count = sent.clone();
+        exec.call = Arc::new(move |_, _, _| {
+            cancel.store(true, Ordering::Release);
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(json!(true))
+        });
+        let err = execute(READ_PAGES, &json!({"pages":16}), exec).unwrap_err();
+        assert!(err.to_string().contains("cancelled"), "{err}");
+        assert!((1..=4).contains(&sent.load(Ordering::Relaxed)));
+
+        let count = sent.clone();
+        let caller: Call = Arc::new(move |_, _, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(json!(true))
+        });
+        sent.store(0, Ordering::Relaxed);
+        let expired = Instant::now();
+        let batch = vec![(0, "read".to_owned(), json!({}))];
+        assert!(run_parallel(batch, &caller, &AtomicBool::new(false), expired).is_err());
+        assert_eq!(sent.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn parallel_rejects_oversize_or_over_budget_batches_atomically() {
+        for (prefix, pages) in [
+            ("", 17),
+            ("for i = 1, 49 do tools.call('read', {}) end ", 16),
+        ] {
+            let sent = Arc::new(AtomicUsize::new(0));
+            let count = sent.clone();
+            let mut exec = fixture();
+            exec.call = Arc::new(move |_, _, _| {
+                count.fetch_add(1, Ordering::Relaxed);
+                Ok(json!(true))
+            });
+            let err = execute(
+                &format!("{prefix}{READ_PAGES}"),
+                &json!({"pages":pages}),
+                exec,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("parallel call limit"), "{err}");
+            assert_eq!(
+                sent.load(Ordering::Relaxed),
+                if prefix.is_empty() { 0 } else { 49 }
+            );
+        }
+    }
+
     #[test]
     fn ordered_parallel() -> Result<()> {
+        let repeated = execute(
+            "return tools.parallel({{id='read',args={page=1}},{id='read',args={page=2}}})",
+            &json!({}),
+            fixture(),
+        )?;
+        assert_eq!(
+            repeated,
+            json!([[0,"read",{"page":1}],[1,"read",{"page":2}]])
+        );
         let out = execute(
             "return tools.parallel({{id='x',args={path=input.name}},{id='y'}})",
             &json!({"name":"一"}),

@@ -46,6 +46,8 @@ type nativeRuntime struct {
 	wg          sync.WaitGroup
 }
 
+const nativeWorkerCount = 4
+
 func (n *nativeRuntime) stop() { n.cancel(); n.wg.Wait(); n.closeClient(); n.store.DB.Close() }
 func (n *nativeRuntime) background(fn func(context.Context)) {
 	n.wg.Add(1)
@@ -112,7 +114,7 @@ func (s *Server) startNative() error {
 	n.background(n.presence)
 	n.background(s.processReplays)
 	n.background(s.maintainEventHistory)
-	s.nativeWorkers = 4
+	s.nativeWorkers = nativeWorkerCount
 	for range s.nativeWorkers {
 		n.background(s.processNative)
 	}
@@ -303,29 +305,54 @@ func (s *Server) executorLocked(bearer string) map[string]any {
 	}
 	return executor
 }
+
+// A delegated invocation can wait for its caller to submit another ordinary
+// invocation through this very same OIS. Keep the normal dispatch capacity
+// available while these parents are in flight. Never block a dispatch worker
+// waiting for a parent slot: its next claim might be the child we need.
+func (s *Server) reserveNativeParentLocked() bool {
+	if s.nativeParents >= nativeWorkerCount {
+		return false
+	}
+	s.nativeParents++
+	if !s.draining && s.nativeWorkers < nativeWorkerCount+s.nativeParents {
+		s.nativeWorkers++
+		s.native.background(s.processNative)
+	}
+	return true
+}
+
+func (s *Server) releaseNativeParent() {
+	s.mu.Lock()
+	s.nativeParents--
+	s.mu.Unlock()
+}
+
 func (s *Server) processNative(ctx context.Context) {
 	n := s.native
-	defer func() { s.mu.Lock(); s.nativeWorkers--; s.mu.Unlock() }()
-	for ctx.Err() == nil {
-		s.mu.RLock()
-		stop := s.draining || s.closed
-		s.mu.RUnlock()
-		if stop {
+	for {
+		// Retire surplus workers only between claims, after the final receipt
+		// is durable. Update the count atomically with the retirement check.
+		s.mu.Lock()
+		if s.draining || s.closed || ctx.Err() != nil || s.nativeWorkers > nativeWorkerCount+s.nativeParents {
+			s.nativeWorkers--
+			s.mu.Unlock()
 			return
 		}
+		s.mu.Unlock()
 		w, err := n.store.Claim(ctx, n.instance, duration(s.cfg.Server.RequestTimeoutMS)+10*time.Second)
 		if err != nil {
 			pause(ctx, 40*time.Millisecond)
 			continue
 		}
 		s.mu.RLock()
-		stop = s.draining || s.closed
+		stop := s.draining || s.closed
 		s.mu.RUnlock()
 		if stop && !w.Uncertain {
 			// A claim can race shutdown. Only pre-dispatch work can go
 			// back to the queue for a different replica.
 			_ = n.store.Relinquish(ctx, w)
-			return
+			continue
 		}
 		id, res := s.executeNative(ctx, w)
 		if id != "" && res.err != nil && res.err.Code == "CALL_RESULT_UNKNOWN" && workerDelivery(w.Command) && time.Now().Before(*w.Command.Deadline) {

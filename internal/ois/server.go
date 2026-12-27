@@ -47,6 +47,7 @@ type Server struct {
 	workspaceDirty    bool
 	draining          bool
 	nativeWorkers     int
+	nativeParents     int
 	httpCalls         int
 	closed            bool
 	mux               *http.ServeMux
