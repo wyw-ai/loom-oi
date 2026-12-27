@@ -1,5 +1,13 @@
 # OIApp 分发、Bundle 与包管理
 
+## 应用商店与设备安装
+
+[loom-app-center](https://github.com/wyw-ai/loom-app-center) 中的软件源提供可选项，Registry 提供 OIApp 和 Bundle 制品。套件描述一起安装的应用或工具包。Bundle 保留自身版本、成员锁定与设备安装回执。
+
+由 DevOps 按环境和节点选择获准的适配器。涉及 OIApp 时仍按既有流程校验目标 OIC、来源、平台、版本和本机委托，安装后回读运行状态与实例发布结果。仅连接 OIS、目录中可见或成功下载均不能证明能力已就绪。
+
+验收覆盖 Windows 构建机新增 build-use、已有实例复用及未授权时阻塞。确认同步和移除软件源后，已安装的应用、设备委托和既有连接保持原状。
+
 **目标变更，待实现。** 按[实例发布契约](service.md#instance-publication)，启动并登记实例后自动发布。安装计划展示实际成员、来源、作用范围与权限差额。只装包不启动、只配对不授权，管理权和使用权分开。目标移除 `service` 声明、安装参数与托管申请，Registry 发现改用受信只读实例及获准查询操作，不通过 Service ID 选源。
 
 **现行实现。** 以下安装参数和命令按当前版本核对。[设备管理接口](../../../internal/oic/management.go) · [安装器](../../../internal/oic/install.go) · [CLI](cli.md) · [目标时序](../architecture/system.md#distribution) · [新版联验](../goals/packages.md)
