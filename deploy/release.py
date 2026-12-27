@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REGULAR = ("code-mode", "file-store", "filesystem", "shell", "skills")
 APPS = REGULAR + ("workspace",)
 BUNDLE_MEMBERS = ("filesystem", "shell", "skills", "workspace")
-MARKER = "__PACKAGE_SHA256__"
 
 
 def read(path):
@@ -131,14 +130,37 @@ def archive(entries):
 
 
 def render_manifest(app, digest):
-    text = (ROOT / "deploy" / app / "deployment.yaml").read_text(encoding="utf-8")
-    if text.count(MARKER) != 1:
-        raise ValueError("deployment template must contain one package digest placeholder")
-    document = json.loads(text.replace(MARKER, digest))
-    expected = "bundle:workspace" if app == "workspace" else app
-    if document["project"] != app or document["artifacts"]["app"]["package"] != expected or document["artifacts"]["app"]["version"] != digest:
-        raise ValueError("invalid rendered deployment")
-    return (json.dumps(document, indent=2) + "\n").encode()
+    """Resolve the repository description into an immutable OIC execution plan."""
+    package = "bundle:workspace" if app == "workspace" else app
+    source = {
+        "workspace": "scripts/workspace/bundle.yaml",
+        "shell": "apps/shell/app.yaml.tmpl",
+    }.get(app, f"apps/{app}/app.yaml")
+    path = ROOT / "deploy" / app / "deployment.yaml"
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
+    unit = manifest["units"]["app"]
+    directory = manifest["dependencies"][unit["bindings"]["directory"]]
+    host = manifest["dependencies"][unit["bindings"]["host"]]
+    if (manifest["version"] != 2 or manifest["project"] != app
+            or set(manifest["units"]) != {"app"} or unit["oiapp"]["file"] != source
+            or unit["ready"] != ["health"]
+            or directory["share"] != "loom.oi/server" or "ois" not in directory["capabilities"]
+            or "oic" not in host["capabilities"]
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise ValueError("mismatched application, source or package digest")
+    ready = unit["ready"]
+    document = {
+        "version": 1, "project": app,
+        "artifacts": {"app": {"kind": "oiapp", "package": package, "source": "offline", "version": digest}},
+        "units": {"app": {"provider": "oic", "artifact": "app", "ready": ready}},
+        "maintenance": {"verify": ready, **manifest["maintenance"]},
+    }
+    deployment = {
+        "path": path.relative_to(ROOT).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
+        "definition": manifest,
+    }
+    return (json.dumps(document, indent=2) + "\n").encode(), deployment
 
 
 def provenance():
@@ -175,8 +197,10 @@ def build(app, output, input_root=ROOT / "dist/devops-input"):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / name).read_bytes())
         (source / "deploy").mkdir()
-        (source / "deploy/deployment.json").write_bytes(render_manifest(app, digest))
+        execution, deployment = render_manifest(app, digest)
+        (source / "deploy/deployment.json").write_bytes(execution)
         release = {
+            "deployment": deployment,
             "app": app, "package": info["name"], "version": info["version"],
             "platform": "linux", "arch": "amd64", "sha256": digest, "package_file": filename,
             "service": info["service"], "entries": sorted(name for name, _, _ in entries),

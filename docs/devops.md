@@ -1,6 +1,8 @@
 # Base OIApp DevOps delivery
 
-The base `code-mode`, `file-store`, `filesystem`, `shell`, `skills` and `workspace` Apps have independent v1 deployment templates. The first five are ordinary single-package OIC units. Workspace is deliberately a `bundle:workspace` artifact containing Workspace, Filesystem, Shell and Skills; it is not flattened into a single App or an independent deployment of its delegated children.
+The base `code-mode`, `file-store`, `filesystem`, `shell`, `skills` and `workspace` Apps have independent v2 application definitions. The first five are ordinary single-package OIC units. Workspace is deliberately a `bundle:workspace` artifact containing Workspace, Filesystem, Shell and Skills; it is not flattened into a single App or an independent deployment of its delegated children.
+
+[Deployment boundaries](spec/reference/application-deployment.md) cover shared OIS and host selection. The release builder reads each v2 definition in JSON-compatible YAML and checks the project, source file and readiness contract. It writes that definition, path and SHA-256 to `source/RELEASE.json` and produces `source/deploy/deployment.json` as a fixed v1 execution plan for the offline OIC provider. The package digest belongs to the plan. Only the source definition is authored in the repository.
 
 ## Reproducible build
 

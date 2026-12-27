@@ -91,6 +91,15 @@ class ReleaseTests(unittest.TestCase):
                         manifest = archive.read("app.yaml").decode()
                         declared = release.action_names(manifest)
                         self.assertIn("\nexports:\n  actions: [" + ", ".join(declared) + "]\n", manifest)
+                record = json.loads((Path(first["snapshot"]) / "RELEASE.json").read_text(encoding="utf-8"))
+                deployment = record["deployment"]
+                source = (ROOT / deployment["path"]).read_bytes()
+                self.assertEqual(deployment["sha256"], hashlib.sha256(source).hexdigest())
+                self.assertEqual(deployment["definition"], json.loads(source))
+                self.assertEqual(deployment["definition"]["project"], first["app"])
+                definition = deployment["definition"]
+                ref = definition["units"]["app"]["bindings"]["directory"]
+                self.assertEqual(definition["dependencies"][ref]["share"], "loom.oi/server")
                 document = json.loads((Path(first["snapshot"]) / "deploy/deployment.json").read_text())
                 self.assertEqual(document["artifacts"]["app"]["version"], first["sha256"])
                 if sdk:

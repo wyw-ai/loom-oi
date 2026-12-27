@@ -1,0 +1,13 @@
+version: 2
+project: registry
+units:
+  index:
+    oiapp: {file: apps/registry/app.yaml}
+    bindings: {directory: directory, host: client}
+dependencies:
+  directory: {kind: deployment, capabilities: [ois], share: loom.oi/server}
+  client: {kind: deployment, project: oic, capabilities: [oic]}
+provides:
+  registry: {unit: index, capabilities: [registry]}
+inputs: [registry_binary, index_storage, registry_access]
+maintenance: {on_failure: rollback}

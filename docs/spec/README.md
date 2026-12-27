@@ -1,5 +1,7 @@
 # loom-oi 项目规范
 
+[应用部署与共享依赖](reference/application-deployment.md)
+
 OIS 可由 DevOps [按固定提交离线编译或从同一提交的 Release 取件](reference/server-build.md#ois-official)。主干 CI 同时构建 OIS 与 Registry 主服务，两项服务各自签收、更新和回滚。见[更新目标](goals/packages.md#server-update)和[设备分发边界](architecture/system.md#registry-delivery)。
 
 按需扩容一份本机实例并让新旧 Worker 分批交接时，先读[多副本验收](goals/service.md#replicas)与[实例代际](reference/service.md#replicas)，再查[本机命令](reference/cli.md#rollout)。共享发布索引见[Registry 持久化与多副本](reference/server-build.md#registry-storage)。

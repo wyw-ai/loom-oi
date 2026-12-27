@@ -84,3 +84,9 @@ RA 不启动额外 OIC 或代理 worker 即可读取设备文件，并让获准�
 等 Hansion 回复接口设计。无关消息不唤醒。在线漏掉最后一次通知也会核对原历史。执行 Host 更换或恰逢到点复查时，同一答复仍只交给原事项一次。换程序、撤权、暂停或撤销后可解释当时使用的版本、覆盖缺口及实际收件情况。独立订阅继续运行。[跨仓验收](../../../spec/goals/host-events.md#hansion-reply)
 
 [标准接入协议](../../../spec/reference/ois-access.md) · [交付目标与验收用例](../../../spec/goals/host-events.md) · [组件与数据流](../../../spec/architecture/host-events.md) · [清单及运行协议](../../../spec/reference/app-events.md)
+
+## 应用部署与共享依赖
+
+OIS、OIC、Registry 可从同一仓库独立接入和发布。使用同一套 Loom 的消费者复用一个逻辑 OIS，安装不改变授权对象、设备上的包或既有数据。使用者仍可单独运行 OI。
+
+[应用部署约定](../../../spec/reference/application-deployment.md)

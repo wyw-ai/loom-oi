@@ -1,1 +1,8 @@
-{"version":1,"project":"skills","artifacts":{"app":{"kind":"oiapp","package":"skills","source":"offline","version":"__PACKAGE_SHA256__"}},"units":{"app":{"provider":"oic","artifact":"app","ready":["health"]}},"maintenance":{"verify":["health"],"on_failure":"rollback"}}
+{
+  "version": 2,
+  "project": "skills",
+  "units": {"app": {"oiapp": {"file": "apps/skills/app.yaml"}, "bindings": {"directory": "directory", "host": "client"}, "ready": ["health"]}},
+  "dependencies": {"directory": {"kind": "deployment", "capabilities": ["ois"], "share": "loom.oi/server"}, "client": {"kind": "deployment", "project": "oic", "capabilities": ["oic"]}},
+  "inputs": ["linux_amd64_package", "instance_config"],
+  "maintenance": {"on_failure": "rollback"}
+}
