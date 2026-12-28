@@ -3,6 +3,7 @@ package ois
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -13,7 +14,8 @@ import (
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
-func TestNativeExec(t *testing.T) {
+func nativePeer(t *testing.T, timeoutMS int) (*fixture, func(wire.Envelope), func() wire.Envelope) {
+	t.Helper()
 	url := os.Getenv("LOOM_TEST_REDIS_URL")
 	if url == "" {
 		url = "redis://" + miniredis.RunT(t).Addr()
@@ -22,24 +24,22 @@ func TestNativeExec(t *testing.T) {
 	t.Setenv("TEST_OIS_KEY", "test-key-not-a-credential")
 	realm := protocol.ID("test_")
 	f := testFixture(t, func(cfg *Config) {
+		cfg.Server.RequestTimeoutMS = timeoutMS
 		ch := cfg.Channels["windows-local"]
 		ch.DelegateActions = []string{"powershell.exec_command"}
 		cfg.Channels["windows-local"] = ch
 		cfg.Core = &CoreConfig{Realm: realm, Endpoint: "ois", RedisURLEnv: "TEST_OIS_REDIS", Peers: map[string]CorePeer{"sender": {KeyEnv: "TEST_OIS_KEY", ConsumerTokenEnv: "OIS_TEST_CONSUMER"}}}
 	})
-	c := f.connect("windows-local")
-	target := f.connect("linux-151")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	client, err := transport.Client(url)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	defer client.Close()
+	t.Cleanup(func() { cancel(); client.Close() })
 	in := transport.Stream{Client: client, Route: wire.Route{Realm: realm, From: "sender", To: "ois"}, Secret: []byte(os.Getenv("TEST_OIS_KEY"))}
 	out := transport.Stream{Client: client, Route: in.Route.Reverse(), Secret: in.Secret}
 	inbox := make(chan transport.Delivery, 8)
-	defer cancel()
 	go func() {
 		err := out.Receive(ctx, "reader", time.Second, func(ctx context.Context, d transport.Delivery) error { inbox <- d; return nil })
 		if ctx.Err() == nil {
@@ -59,13 +59,25 @@ func TestNativeExec(t *testing.T) {
 			return wire.Envelope{}
 		}
 	}
-	deadline := time.Now().UTC().Add(5 * time.Second)
-	cmd := wire.Envelope{V: 1, Realm: realm, From: "sender", To: "ois", Kind: "command", Type: "oi.invoke", SchemaVersion: 1, MessageID: "first", RequestID: "read", CreatedAt: time.Now().UTC(), Deadline: &deadline, RoutingKey: "channel:windows-local", Payload: json.RawMessage(`{"instance_ref":"` + testRef("windows-local", "powershell") + `","action":"exec_command","arguments":{"cmd":"read"},"expected_source":{"channel":"windows-local","app":"powershell","action":"exec_command"}}`)}
-	send := func() {
+	send := func(cmd wire.Envelope) {
 		t.Helper()
 		if err := in.Send(ctx, cmd); err != nil {
 			t.Fatal(err)
 		}
+	}
+	return f, send, receive
+}
+
+func TestNativeExec(t *testing.T) {
+	f, submit, receive := nativePeer(t, 2000)
+	c := f.connect("windows-local")
+	target := f.connect("linux-151")
+	realm := f.s.cfg.Core.Realm
+	deadline := time.Now().UTC().Add(5 * time.Second)
+	cmd := wire.Envelope{V: 1, Realm: realm, From: "sender", To: "ois", Kind: "command", Type: "oi.invoke", SchemaVersion: 1, MessageID: "first", RequestID: "read", CreatedAt: time.Now().UTC(), Deadline: &deadline, RoutingKey: "channel:windows-local", Payload: json.RawMessage(`{"instance_ref":"` + testRef("windows-local", "powershell") + `","action":"exec_command","arguments":{"cmd":"read"},"expected_source":{"channel":"windows-local","app":"powershell","action":"exec_command"}}`)}
+	send := func() {
+		t.Helper()
+		submit(cmd)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(cmd.Payload, &payload); err != nil {
@@ -114,9 +126,7 @@ func TestNativeExec(t *testing.T) {
 		t.Fatalf("bad delegate body: %s", delegate.Payload)
 	}
 	childPayload, _ := json.Marshal(map[string]any{"ok": true})
-	if err := in.Send(ctx, nativeReply(delegate, delegate.RequestID, outcome{result: childPayload})); err != nil {
-		t.Fatal(err)
-	}
+	submit(nativeReply(delegate, delegate.RequestID, outcome{result: childPayload}))
 	if reply := readTestFrame(t, c); reply.Type != "request_result" || reply.CallID != child.CallID || string(reply.Result) != string(childPayload) {
 		t.Fatalf("child response %+v", reply)
 	}
@@ -232,6 +242,96 @@ func TestNativeExec(t *testing.T) {
 	if !seen["long"] || !seen["lookup"] {
 		t.Fatalf("bad control replies %+v", seen)
 	}
+}
+
+func TestNativeDelegatesLeaveRoomForCallbackInvocations(t *testing.T) {
+	t.Setenv("LOOM_TEST_REDIS_URL", "")
+	f, submit, receive := nativePeer(t, 6000)
+	executor := f.connect("windows-local")
+	target := f.connect("linux-151")
+	deadline := time.Now().UTC().Add(7 * time.Second)
+	send := func(id string, body map[string]any) {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		submit(wire.Envelope{
+			V: 1, Realm: f.s.cfg.Core.Realm, From: "sender", To: "ois", Kind: "command",
+			Type: "oi.invoke", SchemaVersion: 1, MessageID: "msg_" + id, RequestID: id,
+			CreatedAt: time.Now().UTC(), Deadline: &deadline, Payload: payload,
+			RoutingKey: "channel:" + body["expected_source"].(Source).Channel,
+		})
+	}
+	parent := testExec("windows_exec_command", map[string]any{})
+	parent["tools"] = []protocol.ToolDescriptor{{Name: "read", InputSchema: map[string]any{"type": "object"}}}
+	// Hold every parent open until each real caller callback has arrived. The
+	// consumer's ensuing invocation needs the same OIS to dispatch another App.
+	var parents []string
+	var callbacks []wire.Envelope
+	for i := range nativeWorkerCount {
+		id := fmt.Sprintf("parent%d", i)
+		send(id, parent)
+		frame := readTestFrame(t, executor)
+		if frame.Type != "invoke" || frame.Context.Tools == nil {
+			t.Fatalf("parent not dispatched: %+v", frame)
+		}
+		parents = append(parents, frame.CallID)
+		if err := executor.WriteJSON(protocol.Frame{
+			Type: "request", App: "powershell", Target: "caller", Action: "read",
+			CallID: "request_" + id, ParentCallID: frame.CallID, ChildID: "child_" + id, Input: map[string]any{},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		callback := receive()
+		if callback.Type != "oi.delegate" {
+			t.Fatalf("expected callback, got %+v", callback)
+		}
+		callbacks = append(callbacks, callback)
+	}
+	for i, callback := range callbacks {
+		id := fmt.Sprintf("read%d", i)
+		send(id, testExec("linux_exec_command", map[string]any{"cmd": id}))
+		frame := readTestFrame(t, target)
+		if frame.Type != "invoke" || frame.Input["cmd"] != id {
+			t.Fatalf("wrong child: %+v", frame)
+		}
+		if err := target.WriteJSON(protocol.ResultFrame(frame.CallID, map[string]any{"read": id})); err != nil {
+			t.Fatal(err)
+		}
+		child := receive()
+		if child.RequestID != id || child.Status != "succeeded" {
+			t.Fatalf("child did not complete: %+v", child)
+		}
+		submit(nativeReply(callback, callback.RequestID, outcome{result: child.Payload}))
+		if result := readTestFrame(t, executor); result.Type != "request_result" || result.Error != nil {
+			t.Fatalf("callback did not complete: %+v", result)
+		}
+	}
+	// A declared delegator can call back even without a tool directory. Refuse
+	// it before delivery at capacity, rather than spending a reserved slot.
+	send("overflow", testExec("windows_exec_command", map[string]any{}))
+	overflow := receive()
+	var rejected struct {
+		Error *protocol.Error `json:"error"`
+	}
+	if overflow.RequestID != "overflow" || overflow.Status != "rejected" || json.Unmarshal(overflow.Payload, &rejected) != nil ||
+		rejected.Error == nil || rejected.Error.Code != "CAPACITY_EXCEEDED" {
+		t.Fatalf("unexpected over-capacity response: %s %s", overflow.Status, overflow.Payload)
+	}
+	for i, call := range parents {
+		if err := executor.WriteJSON(protocol.ResultFrame(call, true)); err != nil {
+			t.Fatal(err)
+		}
+		if reply := receive(); reply.RequestID != fmt.Sprintf("parent%d", i) || reply.Status != "succeeded" {
+			t.Fatalf("parent did not complete: %+v", reply)
+		}
+	}
+	awaitCondition(t, func() bool {
+		f.s.mu.RLock()
+		defer f.s.mu.RUnlock()
+		return f.s.nativeParents == 0 && f.s.nativeWorkers == nativeWorkerCount
+	})
 }
 
 func TestCallerChoicePreservesOriginalBusinessInput(t *testing.T) {

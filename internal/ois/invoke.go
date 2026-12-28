@@ -105,7 +105,9 @@ func (s *Server) invoke(ctx context.Context, instanceRef, name string, arguments
 		return "", outcome{err: protocol.Err("CHANNEL_UNAVAILABLE", "server is closing")}
 	}
 	tools, _ := ctx.Value(delegatedToolsKey{}).(*[]protocol.ToolDescriptor)
-	if tools != nil && (parentFrom(ctx) == nil || !slices.Contains(s.state.Channels[source.Channel].DelegateActions, source.App+"."+source.Action) || s.sdkPeerLocked(source.Channel) != "") {
+	parent := parentFrom(ctx)
+	delegates := parent != nil && slices.Contains(s.state.Channels[source.Channel].DelegateActions, source.App+"."+source.Action)
+	if tools != nil && (!delegates || s.sdkPeerLocked(source.Channel) != "") {
 		s.mu.Unlock()
 		return "", outcome{err: protocol.Err("FORBIDDEN", "tool discovery requires an authorized delegated executor")}
 	}
@@ -149,8 +151,15 @@ func (s *Server) invoke(ctx context.Context, instanceRef, name string, arguments
 		s.mu.Unlock()
 		return "", outcome{err: protocol.Err("CANCELLED", "call cancelled before delivery")}
 	}
+	if delegates {
+		if !s.reserveNativeParentLocked() {
+			s.mu.Unlock()
+			return "", outcome{err: protocol.Err("CAPACITY_EXCEEDED", "too many delegated invocations; call was not delivered")}
+		}
+		defer s.releaseNativeParent()
+	}
 	id := protocol.ID("call_")
-	p := &pendingCall{conn: c, source: source, native: parentFrom(ctx), format: action.ResultFormat, done: make(chan outcome, 1)}
+	p := &pendingCall{conn: c, source: source, native: parent, format: action.ResultFormat, done: make(chan outcome, 1)}
 	frame := protocol.Frame{Type: "invoke", CallID: id, App: source.App, Action: source.Action, Input: arguments, Context: protocol.Context{AccessIdentity: identity, InstanceRef: instanceRef}}
 	if grantErr := s.bindExecutionLocked(ctx, instanceRef, name, bearer, secure, svc.Access.CredentialEnv, source, &frame); grantErr != nil {
 		s.mu.Unlock()
