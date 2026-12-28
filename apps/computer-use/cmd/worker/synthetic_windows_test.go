@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -121,7 +122,7 @@ func TestDesktopReadOnlyDoesNotLockControl(t *testing.T) {
 }
 
 func TestSandboxNeverCapturesPhysicalDesktop(t *testing.T) {
-	for _, surface := range []string{"sandbox", "sandbox-vision", "sandbox-desktop"} {
+	for _, surface := range []string{"sandbox", "sandbox-vision", "sandbox-desktop", "sandbox-discovery"} {
 		in, out := new(bytes.Buffer), new(bytes.Buffer)
 		e := json.NewEncoder(in)
 		e.Encode(map[string]any{"type": "start", "protocol": 1, "config": map[string]any{"output_root": t.TempDir(), "action_surface": surface}})
@@ -132,5 +133,37 @@ func TestSandboxNeverCapturesPhysicalDesktop(t *testing.T) {
 		if !bytes.Contains(out.Bytes(), []byte("CONTROL_DENIED")) {
 			t.Fatal(out.String())
 		}
+	}
+}
+
+func TestDiscoverySceneAndInstanceScope(t *testing.T) {
+	d, f := deviceFixture(t, 3*time.Second)
+	if err := d.configureDiscovery("lesson-one"); err == nil {
+		t.Fatal("accepted a discovery scene on another surface")
+	}
+	d.mode = "sandbox-discovery"
+	if err := d.configureDiscovery("unknown"); err == nil {
+		t.Fatal("accepted an unknown scene")
+	}
+	if err := d.configureDiscovery("lesson-one"); err != nil {
+		t.Fatal(err)
+	}
+	f.Context.Grant.Surface, f.Input["surface_id"] = d.mode, d.mode
+	other := f
+	other.Context.InstanceRef = "unrelated-device"
+	deny(t, d, other)
+	first := invokeOK(t, d, f)
+	if len(first) != 10 || len(first["samples"].([][]int)) != 40 {
+		t.Fatal("unexpected observation dimensions or additional scene metadata")
+	}
+	step := desktopProposal(f, first, map[string]any{"keys": []any{"w"}})
+	invokeOK(t, d, step)
+	f.Handler = "stop_input"
+	invokeOK(t, d, f)
+	f.Handler = "capture_surface"
+	f.Context.Grant.Operation, f.Input["operation_id"] = "next", "next"
+	reset := invokeOK(t, d, f)
+	if reset["observed_after_step"] != int64(0) || !reflect.DeepEqual(first["samples"], reset["samples"]) {
+		t.Fatal("next operation inherited the previous position or clock")
 	}
 }

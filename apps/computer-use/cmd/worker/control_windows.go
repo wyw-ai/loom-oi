@@ -35,14 +35,15 @@ type executionGrant struct {
 }
 
 type device struct {
-	mu         sync.Mutex
-	root       *os.Root
-	mode       string
-	capture    func() (*image.RGBA, error)
-	operations map[string]*operation
-	exclusive  *operation
-	screen     desktop
-	x, y       int
+	mu               sync.Mutex
+	root             *os.Root
+	mode             string
+	capture          func() (*image.RGBA, error)
+	operations       map[string]*operation
+	exclusive        *operation
+	screen           desktop
+	initialDiscovery discoveryStage
+	x, y             int
 }
 
 type operation struct {
@@ -60,14 +61,15 @@ type operation struct {
 	steps, sent, released               int64
 	lastHash                            [32]byte
 	stage                               visualStage
+	discovery                           discoveryStage
 }
 
 func (d *device) virtualInput() bool {
-	return d.mode == "sandbox" || d.mode == "sandbox-vision" || d.mode == "sandbox-desktop"
+	return d.mode == "sandbox" || d.mode == "sandbox-vision" || d.mode == "sandbox-desktop" || d.mode == "sandbox-discovery"
 }
 
 func newDevice(root *os.Root, mode string, capture func() (*image.RGBA, error)) (*device, error) {
-	if mode != "" && mode != "sandbox" && mode != "sandbox-vision" && mode != "sandbox-desktop" && mode != "desktop-readonly" {
+	if mode != "" && mode != "sandbox" && mode != "sandbox-vision" && mode != "sandbox-desktop" && mode != "sandbox-discovery" && mode != "desktop-readonly" {
 		return nil, errors.New("invalid action_surface")
 	}
 	if mode != "" {
@@ -223,7 +225,7 @@ func (d *device) invoke(f frame) (map[string]any, error) {
 		if err := d.reserve(g.Operation); err != nil {
 			return nil, err
 		}
-		o = &operation{actor: actor, grant: g}
+		o = &operation{actor: actor, grant: g, discovery: d.initialDiscovery}
 		d.operations[g.Operation] = o
 		if !stopping {
 			d.beginDesktop()
@@ -324,6 +326,10 @@ func (d *device) invoke(f frame) (map[string]any, error) {
 	// All mutable state here belongs to synthetic devices.
 	if d.mode == "sandbox-desktop" {
 		d.screen.apply(stepInput)
+	} else if d.mode == "sandbox-discovery" {
+		if !o.discovery.advance(stepInput.keys[0]) {
+			return nil, deny
+		}
 	} else if d.mode == "sandbox-vision" {
 		if !o.stage.advance(stepInput.keys[0]) {
 			return nil, deny
@@ -378,6 +384,8 @@ func (d *device) sample(o *operation) ([][]int, error) {
 		return d.screen.sample(), nil
 	case "sandbox-vision":
 		return o.stage.sample(), nil
+	case "sandbox-discovery":
+		return o.discovery.sample(), nil
 	case "sandbox":
 		samples := make([][]int, 8)
 		for i := range samples {

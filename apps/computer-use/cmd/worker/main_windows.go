@@ -22,6 +22,7 @@ type frame struct {
 		OutputRoot    string         `json:"output_root"`
 		ActionSurface string         `json:"action_surface"`
 		SandboxEvents []desktopEvent `json:"sandbox_events"`
+		SandboxScene  string         `json:"sandbox_scene"`
 	} `json:"config"`
 	OperationID string         `json:"operation_id"`
 	Generation  int64          `json:"controller_generation"`
@@ -131,6 +132,9 @@ func serve(input io.Reader, output io.Writer, capture func() (*image.RGBA, error
 		return err
 	}
 	defer device.close()
+	if err := device.configureDiscovery(start.Config.SandboxScene); err != nil {
+		return err
+	}
 	if err := device.configureEvents(start.Config.SandboxEvents); err != nil {
 		return err
 	}

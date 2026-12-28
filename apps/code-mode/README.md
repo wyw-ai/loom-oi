@@ -62,6 +62,49 @@ return results
 
 在 OI 根目录指定两个 worker 绝对路径，运行 `go test -count=1 -run '^TestExecutionWorkersDesktop$' -v ./internal/integration`。该测试通过一个 OIS 分别连接一个或两个本机 OIC，验证变更布局后重新定位、观察授权、撤销、失焦和设备回执。测试只接入模拟设备。
 
+### 从连续示范发现目标
+
+在 Windows 上运行 `python -B tests/continuous_worker.py Discovery -v`。两个隔离的 [sandbox-discovery](../computer-use/README.md#连续示范) 进程各演示一次从不同方向接近目标的操作。测试器负责提交示范按键、核对设备步骤号并停止示范。它把每段 7 帧、6 步的记录交给 [discovery.lua](examples/discovery.lua)。输入中没有标注框、对象名称、预定灰度值或按键含义。
+
+1. 用 `execute` 传入 `input.demonstrations` 数组。每段的 `frames` 按序提供 `samples,frame_ref,frame_seq,observed_after_step`，`steps` 提供 `key,frame_ref,step_seq`。一帧对应一次单键，最后一帧核实末次位移。程序拒绝重复帧、缺失动作、互相矛盾的按键效果和缺少不同起始视角的示范。
+2. 程序从灰度直方图分开前景与底色，以图块四个区域的平均亮度识别候选。用图块宽度归一化位置，以多数图块的位移估算镜头运动，检查哪个图块跟随示范按键移动。两次接近后都要有唯一且相同的最近目标和一致的停靠距离。结果只含目标、受控图案、按键效果、距离、反例和样本计数。
+3. 保存同一程序修订，用返回值作 `settings`，以 `test_program` 回放，再发布并把返回值用作 `start_program.input`。新进程复测时不传示范帧。每步先排除占用的位置及会越过停靠距离的输入，再比较剩余动作的距离收益和转向成本。目标丢失或重影时不输入，重现后先用连续两帧确认。预测位移未发生时报告 `effect unconfirmed` 并停下，直到收到新意图。新增反例只在当前意图内积累。发送 `intent.pause=true` 后继续观察，需要终止则撤权或调用 `stop_program` 并核对设备释放。
+4. 在 OI 根目录设置 `LOOM_TEST_CODE_MODE` 和 `LOOM_TEST_COMPUTER_USE` 为构建产物绝对路径，执行 `go test -count=1 -v -run '^TestExecutionWorkersDiscovery$' ./internal/integration`。这会在同一个 OIC 及同机两个 OIC 的配置下分别运行示范、学习、回放、发布、控制、暂停与撤销。[联验入口](../../internal/integration/discovery_execution_test.go)
+
+2026-12-28 按 `instance_ref` 授权复测。同一 OIC 和双 OIC 均在第 19 帧核实 7 步移动，从启动返回到进度核对约 0.85 秒。两个复测视角均在目标首次移动前后保持一格距离。单独在首步仍按住时撤权，设备报告 `held_at_stop`、`fenced` 和 `release_confirmed`，总输入为一步。计时包括轮询与分帧等待。本例使用手写 Lua、测试器示范、高对比方形图案、主要为静止背景的模拟画面。尚未验证模型自编识别器、自然画面、真人示范或物理异机控制。
+
+### 让本地模型改写选步程序
+
+在本目录先运行离线重放。它用已有的选步函数、Go 模拟设备和 Rust Code Mode 核对两份修订及三段轨迹，无须模型。每次重放都要指定新输出目录。
+
+```powershell
+python -B tests/discovery_author.py --replay tests/fixtures/discovery-qwen --output "$env:TEMP/selector-fixture"
+```
+
+如需生成新策略，另行准备本机 GGUF 和 llama.cpp。Windows 试验只启动隔离的模拟设备。模型进程只绑定本机回环地址，使用 CPU 和独立的短期凭据。
+
+```powershell
+$model = '../../../loom-one/data/local-inference'
+python -B tests/discovery_author.py --gguf "$model/Qwen3.5-9B-Q4_K_M.gguf" --server "$model/llama/llama-server.exe" --output "$env:TEMP/selector-trial"
+python -B tests/discovery_author.py --replay "$env:TEMP/selector-trial" --output "$env:TEMP/selector-replay"
+```
+
+[试验器](tests/discovery_author.py) 只把选步函数的输入契约、示范得出的移动向量和当前需求交给模型。模型独立编写 `choose(view)` 的函数体。手写控制器负责发现图案、核对预期位移、排除碰撞或越过停靠距离的候选。没有可行动作时直接停下。每份语法有效的草稿都保存成新的代码修订，先在无副作用的 `test_program` 中换键名回放，回放合格后才发布到模拟设备。离线试跑失败时提供实际偏移和失败动作，每阶段最多三次生成。
+
+首次需求偏好水平靠近。第一版实际运行后逐帧重放，用设备执行的按键逐个核对回放。第二次要求在纵向移动的目标侧边停靠，模型获得第一版源码和回放记录。修订后先在同一起点复核，再在未参与生成的另一视角测试同一修订。模型最后阅读三份运行记录并评审。程序断言单独检查失去目标、重新保持距离、输入步数、帧与动作对应关系和松键。测试器负责将候选送审、发布到隔离模拟器和收回执行权。输出的 `generation-*`、`failure-*`、`revision-*`、`trial-*`、`holdout.json` 和 `review.json` 分开记录生成、失败、源码与摘要、逐帧核对、复测和评审。重放使用已记录的函数体重新执行，跳过推理。
+
+2026-12-16 在本机 CPU 上运行 Qwen3.5-9B Q4_K_M。最初三轮共九份草稿因位移符号、候选顺序或停靠条件未通过试跑。改为控制器先筛掉不可行动作后，模型依据两次需求写出下列修订。示范用脚本输入，修改需求明确说明了目标纵向移动和改变靠近顺序。此处验证了模型按要求编程、读取回放和修改策略，未验证其能独立发现需求、编写整套感知程序或自主部署。
+
+| 运行 | 步数 | 第 16 到 20 帧 | 核对 |
+| --- | --- | --- | --- |
+| 第一版 `f9943462` | 6 | 重合后持续丢失目标 | 设备确认释放 |
+| 修订版 `0afaea3b` | 7 | 先发现位移，第 17 帧追一步，末三帧保持距离 | 设备确认释放 |
+| 反向起点，仍用 `0afaea3b` | 7 | 方向相反，末三帧保持距离 | 设备确认释放 |
+
+三次都在第 4 到 7 帧遮挡与同形干扰时暂停输入。模型评审只看回放摘要，不能据此独立核实模拟器内部状态。[随附记录](tests/fixtures/discovery-qwen) 保留当时的请求、函数体和评审。
+
+2026-12-28 离线重放时，依赖改用 `instance_ref`，两次保存的修订号依次变为 `7e8888d5`、`593a86fd`。仅替换修订号即可复现历史两份源码记录及三段各 20 帧轨迹的全部摘要。已将 `checks.json` 更新为当前修订对应的 SHA-256，摘要计算用键名排序、无多余空格的 JSON。复测未调用模型。
+
 ### 视觉示教与跟随
 
 在本目录运行 `python -B tests/continuous_worker.py Visual -v`。它启动真实的 Code Mode 和 computer-use 两个工作进程。后者使用独占的 `sandbox-vision` 模拟场景，只有灰度帧和设备回执进入程序。测试驱动器代替 OIC 在两者之间转发，另有 [真实 OIS/OIC 联验](../../internal/integration/visual_execution_test.go)。

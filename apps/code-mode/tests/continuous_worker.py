@@ -172,6 +172,7 @@ class WorkerCase(unittest.TestCase):
             return
         self.assertEqual(packet["type"], "request")
         self.assertEqual(packet["target"], "instance")
+        self.assertEqual(packet["instance_ref"], self.grant["instance_ref"])
         self.assertEqual(packet["operation_id"], self.op)
         name = packet["action"]
         self.assertEqual(packet["expected_source"], DEPS[name]["expected_source"])
@@ -650,6 +651,166 @@ class Visual(WorkerCase):
         self.assertNotIn("keys", replay([], conflict=True))
         self.assertEqual(replay([])["keys"], ["q"])
         self.assertEqual(self.messages, [])
+
+
+class Discovery(WorkerCase):
+    """No annotated regions, key directions, palette or class IDs in controller input."""
+    surface = "sandbox-discovery"
+    code = (PROGRAM / "examples/discovery.lua").read_text("utf8")
+
+    def setUp(self):
+        super().setUp()
+        self.grant["keys"] = list("wasd")
+        self.args.update(interval_ms=32, intent={})
+
+    def demonstration(self, scene, keys):
+        root = Path(self.root) / scene
+        root.mkdir()
+        teacher = Worker(self.device, dict(output_root=str(root), action_surface=self.surface, sandbox_scene=scene))
+        grant = dict(self.grant, operation_id=uuid.uuid4().hex)
+
+        def invoke(action, **args):
+            args.update({k: grant[k] for k in ("operation_id", "surface_id", "intent_revision", "controller_generation")})
+            teacher.send(dict(type="invoke", handler=action, input=args, call_id=uuid.uuid4().hex,
+                              context=dict(access_identity="demonstrator", instance_ref=grant["instance_ref"], execution_grant=grant)))
+            packet = teacher.next()
+            self.assertEqual(packet["type"], "result", packet.get("error"))
+            return packet["result"]
+
+        frames, steps = [], []
+        try:
+            for i in range(len(keys) + 1):
+                frame = invoke("capture_surface")
+                frames.append({k: frame[k] for k in ("frame_seq", "frame_ref", "observed_after_step", "samples")})
+                if i < len(keys):
+                    receipt = invoke("input_step", keys=[keys[i]], duration_ms=10, step_seq=i + 1,
+                                     layout_rev=frame["layout_rev"], frame_ref=frame["frame_ref"])
+                    self.assertEqual(receipt["step_seq"], i + 1)
+                    steps.append(dict(key=keys[i], step_seq=receipt["step_seq"], frame_ref=frame["frame_ref"]))
+            stopped = invoke("stop_input")
+            self.assertTrue(stopped["fenced"] and stopped["release_confirmed"])
+        finally:
+            teacher.close()
+        return dict(frames=frames, steps=steps)
+
+    def lessons(self):
+        return [self.demonstration("lesson-one", "wwdwwd"), self.demonstration("lesson-two", "ssassa")]
+
+    def learn(self, clips, fails=False):
+        return self.call("execute", {"code": self.code, "input": {"demonstrations": clips}}, fails=fails)
+
+    def test_contradictory_and_incomplete_demonstrations(self):
+        first, second = self.lessons()
+        self.learn([first, first], fails=True)
+        first["steps"][1]["key"] = "d"
+        self.learn([first, second], fails=True)
+        first["steps"][1]["key"] = "w"
+        second["frames"][3]["observed_after_step"] = 1
+        self.learn([first, second], fails=True)
+        self.assertFalse(self.messages)
+
+    def test_relabel_keys_and_reject_unconfirmed_effect(self):
+        clips = self.lessons()
+        baseline = self.learn(clips)
+        remap = dict(zip("wasd", "sdwa"))
+        for clip in clips:
+            for step in clip["steps"]:
+                step["key"] = remap[step["key"]]
+        learned = self.learn(clips)
+
+        def vectors(result):
+            return {m["key"]: (m["dx"], m["dy"]) for m in result["moves"]}
+
+        self.assertEqual(vectors(learned), {remap[k]: delta for k, delta in vectors(baseline).items()})
+        # A delivery receipt with an unchanged image must not trigger a retry.
+        state = {}
+        for number in range(1, 5):
+            frame = dict(clips[0]["frames"][0], frame_seq=number, observed_after_step=int(number > 2))
+            replay = dict(observation=frame, settings=learned, state=state, intent={}, step_seq=1)
+            checked = self.call("test_program", dict(id="walk", revision=self.revision, input=replay))
+            proposal = checked["result"]
+            if number == 2:
+                self.assertIn("keys", proposal)
+            elif number > 2:
+                self.assertEqual(proposal["summary"], "effect unconfirmed")
+                self.assertNotIn("keys", proposal)
+            state = proposal["state"]
+        self.assertFalse(self.messages)
+
+    def test_revoke_during_first_movement(self):
+        self.args["input"] = self.learn(self.lessons())
+        self.call("publish_program", {"id": "walk", "revision": self.revision})
+        relay = self.relay
+
+        def revoke(packet):
+            relay(packet)
+            if packet.get("action") == "input_step":
+                event = {"type": "revoke", "operation_id": self.op, "controller_generation": 123}
+                self.screen.send(event)
+                self.lua.send(event)
+
+        self.relay = revoke
+        self.call("start_program", self.args)
+        stopped = self.until(lambda r: r["status"] == "revoked")
+        self.assertTrue(stopped["fenced"] and stopped["release_confirmed"])
+        self.assertEqual(sum(action == "input_step" for action, _ in self.messages), 1)
+        self.assertEqual(stopped["device_steps"], 1)
+        self.assertTrue(stopped["held_at_stop"])
+
+    def follow(self, reverse):
+        clips = self.lessons()
+        learned = self.learn(clips)
+        self.assertEqual(learned["evidence"], {"clips": 2, "frames": 14, "steps": 12})
+        self.assertEqual(len(learned["negatives"]), 3)
+        self.assertEqual(len(learned["moves"]), 4)
+        self.assertNotIn("frame_ref", json.dumps(learned))
+        self.assertNotIn("samples", json.dumps(learned))
+        replay = dict(observation=clips[0]["frames"][0], settings=learned, intent={}, state={}, step_seq=1)
+        checked = self.call("test_program", dict(id="walk", revision=self.revision, input=replay))
+        self.assertEqual(checked["children"], [])
+        self.assertEqual(checked["result"]["summary"], "confirming")
+        self.assertNotIn("keys", checked["result"])
+        del clips, replay
+        self.args["input"] = learned
+        self.call("publish_program", {"id": "walk", "revision": self.revision})
+        self.call("start_program", self.args)
+        state = self.until(lambda r: r["rounds"] >= 19 and r.get("summary") == "holding")
+        # Independent test oracle. These positions and movement rules never
+        # appear in the teaching material or in the controller's settings.
+        x, y = (2, -1) if reverse else (-2, 1)
+        goal_x = -3 if reverse else 3
+        actions = {m["frame_ref"]: m["keys"][0] for name, m in self.messages if name == "input_step"}
+        self.assertEqual(len(actions), 7)
+        for frame in self.observations:
+            t = frame["frame_seq"]
+            if t in (1, 4, 5, 6, 7, 8, 16):
+                self.assertNotIn(frame["frame_ref"], actions)
+            if t == 15:
+                self.assertEqual(abs(x - goal_x) + abs(y - (1 if reverse else -1)), 1)
+            key = actions.get(frame["frame_ref"])
+            x += int(key == "w") - int(key == "s")
+            y += int(key == "d") - int(key == "a")
+        self.assertEqual(abs(x - goal_x) + abs(y), 1)
+        self.assertEqual(state["observed_after_step"], state["steps"])
+        self.assertEqual(state["frame_seq"], state["rounds"])
+        stopped = self.call("stop_program")
+        self.assertTrue(stopped["fenced"] and stopped["release_confirmed"])
+        self.assertEqual(stopped["steps"], 7)
+        self.assertNotIn("samples", json.dumps(stopped))
+        self.assertNotIn("negatives", json.dumps(stopped))
+        view = dict(observation=self.observations[0], settings=learned, intent={}, state={}, step_seq=1)
+        result = self.call("test_program", dict(id="walk", revision=self.revision, input=view))
+        self.assertEqual(len(result["result"]["state"]["negatives"]), 4)
+
+    def test_trial_one(self):
+        self.follow(False)
+
+    def test_trial_two(self):
+        root = Path(self.root) / "second-device"
+        root.mkdir()
+        self.screen = Worker(self.device, dict(output_root=str(root), action_surface=self.surface, sandbox_scene="trial-two"))
+        self.addCleanup(self.screen.close)
+        self.follow(True)
 
 
 if __name__ == "__main__":

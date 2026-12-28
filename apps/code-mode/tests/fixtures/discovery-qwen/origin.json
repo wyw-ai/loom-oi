@@ -1,0 +1,5 @@
+{
+  "mode": "local-cpu",
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "runtime": "llama-server.exe"
+}

@@ -33,6 +33,11 @@ func runExecutionScenario(t *testing.T, remote bool, commands map[string][]strin
 
 func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[string][]string, fixture bool, surface string, meter *placementMeter, watch ...func(*oic.Host, string)) *httptest.Server {
 	t.Helper()
+	return runExecutionApps(t, remote, replicas, commands, fixture, surface, meter, nil, watch...)
+}
+
+func runExecutionApps(t *testing.T, remote, replicas bool, commands map[string][]string, fixture bool, surface string, meter *placementMeter, audio *soundTrial, watch ...func(*oic.Host, string)) *httptest.Server {
+	t.Helper()
 	t.Setenv("OI_EXEC_APP", "device-secret")
 	t.Setenv("OI_EXEC_ORIGIN", "controller-code")
 	t.Setenv("OI_EXEC_TARGET", "device-code")
@@ -57,10 +62,19 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 	if surface == "sandbox-vision" {
 		keys = []string{"w", "a", "s", "d", "q"}
 	}
+	if surface == "sandbox-discovery" {
+		keys = []string{"w", "a", "s", "d"}
+	}
 	grant := func(app, ch string, names []string) executionObject {
 		return executionObject{"app": app, "channel": ch, "access": executionObject{"credential_env": "OI_EXEC_APP"}, "actions": names}
 	}
 	programs := []string{"save_program", "publish_program", "start_program", "update_program", "stop_program", "get_program_state"}
+	if surface == "sandbox-discovery" {
+		programs = append(programs, "execute", "test_program")
+	}
+	if audio != nil {
+		programs = append(programs, "execute")
+	}
 	channels := executionObject{"origin": executionObject{"expected_host_id": "origin", "credential_env": "OI_EXEC_ORIGIN"}}
 	device := "origin"
 	hosts := map[string][]string{"origin": {"code-mode", "computer-use"}}
@@ -78,6 +92,10 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 			"instance_ref": receiver, "start": "start_program", "update": "update_program", "stop": "stop_program", "status": "get_program_state",
 			"surface_id": surface, "actions": targets, "keys": keys, "max_steps": 100, "max_duration_ms": 100, "ttl_ms": 15000, "allow_remote": remote,
 		}},
+	}
+	if audio != nil {
+		hosts[device] = append(hosts[device], "media-use")
+		cfg["instance_grants"] = append(cfg["instance_grants"].([]executionObject), grant("media-use", device, []string{"detect_sound", "get_operation"}))
 	}
 	if surface == "sandbox-desktop" {
 		policy := cfg["execution_policies"].(executionObject)[controller].(executionObject)
@@ -121,6 +139,9 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 		appConfig := executionObject{
 			"code-mode":    executionObject{"state_dir": filepath.Join(root, "programs"), "approved_dependencies": executionObject{"walk": deps}},
 			"computer-use": executionObject{"output_root": filepath.Join(root, "captures"), "action_surface": surface}}
+		if audio != nil && channel == device {
+			appConfig["media-use"] = executionObject{"store": audio.db}
+		}
 		if surface == "sandbox-desktop" {
 			appConfig["computer-use"].(executionObject)["sandbox_events"] = []executionObject{
 				{"event": "relayout", "after_ms": 800}, {"event": "blur", "after_ms": 3200},
@@ -154,7 +175,11 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 				}
 				spec = executionObject{"version": 1, "app": executionObject{"code": app}, "actions": defs}
 			} else {
-				data, e := os.ReadFile(filepath.Join("../../apps", app, "app.yaml"))
+				manifest := filepath.Join("../../apps", app, "app.yaml")
+				if app == "media-use" {
+					manifest = filepath.Join(audio.dir, "app.yaml")
+				}
+				data, e := os.ReadFile(manifest)
 				if e != nil {
 					t.Fatal(e)
 				}
@@ -183,12 +208,17 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 		}
 	}
 	if !fixture {
+		if audio != nil {
+			audio.controller = srv
+		}
 		program := executionObject{"id": "walk", "description": "Move a sandbox pointer", "code": "return {keys={'d'},duration_ms=40}",
 			"dependencies": deps, "schema": executionObject{"input": executionObject{"type": "object"}, "output": executionObject{"type": "object"}}}
 		args := startInput("demo", nil)
-		if meter != nil {
+		if meter != nil || audio != nil {
 			program["code"] = "return {keys={'d'},duration_ms=100}"
 			args["interval_ms"] = 120
+		}
+		if meter != nil {
 			meter.controller = srv
 		}
 		if surface == "sandbox-desktop" {
@@ -216,8 +246,19 @@ func runExecutionTopology(t *testing.T, remote, replicas bool, commands map[stri
 			args["surface_id"], args["interval_ms"], args["input"] = surface, 35, settings
 			args["intent"] = executionObject{"target": "river", "standoff": 1, "reserve": false}
 		}
+		if surface == "sandbox-discovery" {
+			source, err := os.ReadFile("../../apps/code-mode/examples/discovery.lua")
+			if err != nil {
+				t.Fatal(err)
+			}
+			program["code"] = string(source)
+			args["surface_id"], args["interval_ms"] = surface, 35
+		}
 		doc := programAction(t, srv, "save_program", program, 200)
 		args["revision"] = doc["revision"]
+		if surface == "sandbox-discovery" {
+			args["input"] = discoverMovement(t, srv, commands["computer-use"], program["code"], doc["revision"])
+		}
 		programAction(t, srv, "publish_program", executionObject{"id": "walk", "revision": doc["revision"]}, 200)
 		if meter != nil {
 			meter.started = time.Now()
