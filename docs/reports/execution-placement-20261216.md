@@ -34,3 +34,25 @@ go test ./internal/integration -run 'TestExecutionPlacement|TestExecutionWorkers
 ```
 
 [故障试验](../../internal/integration/execution_test.go)在三种部署下覆盖重复意图、过时意图、撤销、同号换参、控制程序异常退出后拒绝旧操作及新操作重新取得独占设备。首次测得控制器异常退出到新操作首步约 253、259、468 毫秒，各 1 次，包括进程重载。尚未验证跨物理机、独立窗口随机标记、异地媒体输入、共同续签、断线补报或全部[联验故障项](../spec/goals/host-events.md#placement-trial)。
+
+## Windows 设备切换 OIS 后的读取验证
+
+2026-12-16 的历史记录中，Windows 测试 OIC 通过 SSH 转发先后连接 Linux 上的 B、C 两个 OIS。会话 `ses_b7ce2dab3bd4458da4fa21b2e4a832ac` 两次读到了设备改写的文件。该记录使用当时的配置。
+
+2026-12-28 在 Windows 本机重新构建 OIS、OIC、filesystem、Code Mode 和 RA，使用独立 PostgreSQL 17、Redis 7、临时文件夹和模型测试替身。两个 OIS 进程共享同一部署身份。两端目录只授予 `filesystem.read_file` 和 `code-mode.execute`。设备首次通过 `oic install --run` 安装并以只读根目录运行 filesystem。RA 从实例目录固定执行器和来源，再从 Agent 的可用能力中选择文件实例的 `read_file`。测试停掉接在 B 的 OIC，等两端目录确认离线，改写文件后重启相同设备并连接 C。
+
+本机会话 `ses_fe8049a13d984bd3b335d75dafcc13d6` 两次核对文件标记均通过，重连前后的实例引用及来源一致。两次运行均核实了 Core 传输、Code Mode 与读取调用的父子关系和文件内容。另一次在同机分进程走 `--paired` 握手，以回环 TCP 代替 SSH 和 Unix 套接字，两次核对也通过。此次未复测 Linux 容器和跨机转发。试验只覆盖显式断开后重连读取，未验证无缝切换、键鼠或跨机媒体。
+
+### 同机复测
+
+指定临时独占的 `LOOM_TEST_POSTGRES_URL`、`LOOM_TEST_REDIS_URL` 和 RA 可执行文件 `LOOM_TEST_BIN`。在仓库根目录运行下列命令，`$bin` 放置新构建的 OIS 和 OIC，另两个路径指向包含平台可执行文件的应用包清单。
+
+```powershell
+python -B scripts/e2e/replica_ra.py --ra ../loom-remote-agent --bin "$bin" --filesystem "$filesystemManifest" --code-mode "$codeModeManifest"
+```
+
+### 跨机复测入口
+
+[Windows 端](../../scripts/e2e/replica_device.py) 需要 `--ra`、`--bin` 和 `--ports B C`，其中二进制目录包含 `oic.exe`、`filesystem.exe` 和 `loom-code-mode.exe`。在 `--` 后传入启动 [Linux 端](../../scripts/e2e/replica_host.py) 的 SSH 命令。将两个本机回环端口分别转到远端私有目录中的 `relay/ois-b.sock` 和 `relay/ois-c.sock`，保留标准输入输出供测试握手。
+
+Linux 端传入 `--ra` 指向 RA 测试目录的上级、`--lock` 指向预加载的 Kit 发行锁、`--private` 指向测试用户拥有的空 0700 目录。容器使用锁中的 runtime、PostgreSQL 和 Redis 镜像。[双副本控制程序](../../scripts/e2e/replica_ra.py) 在容器内启动独立进程，不接入个人 OIC。
