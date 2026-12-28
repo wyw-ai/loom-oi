@@ -6,8 +6,9 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
+import stat
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import mkdtemp
 import uuid
 
 ACTIONS = ["search_notes", "read_note", "create_note", "update_note"]
@@ -30,8 +31,8 @@ def safe(root, name):
     demand(not path.is_absolute() and path.suffix.lower() == ".md" and "\\" not in name and ":" not in name)
     current = root
     for part in path.parts:
-        demand(not part.startswith(".") and part == part.strip(" .") and not os.path.isreserved(part)
-               if hasattr(os.path, "isreserved") else not part.startswith("."))
+        demand(not part.startswith(".") and part == part.strip(" .")
+               and not getattr(os.path, "isreserved", lambda _: False)(part))
         current = current / part
         demand(not current.is_symlink() and not getattr(current, "is_junction", lambda: False)(), "INVALID_PATH")
     demand(current.resolve().is_relative_to(root))
@@ -40,12 +41,12 @@ def safe(root, name):
 
 def read(root, path):
     safe(root, path.relative_to(root).as_posix())
-    stat = path.stat()
-    demand(stat.st_nlink == 1 and stat.st_size <= MAX, "UNSUPPORTED_FILE")
+    info = path.stat()
+    demand(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX, "UNSUPPORTED_FILE")
     raw = path.read_bytes()
     text = raw.decode()
     marker = MARKER.match(text)
-    identity = f"{stat.st_dev}/{stat.st_ino}/{stat.st_ctime_ns}"
+    identity = f"{info.st_dev}/{info.st_ino}/{info.st_ctime_ns}"
     ref = "note-" + marker[1] if marker else "loc-" + digest(identity.encode())
     body = text[marker.end():] if marker else text
     return dict(path=path.relative_to(root).as_posix(), ref=ref, persistent=bool(marker), revision=digest(raw),
@@ -119,21 +120,141 @@ def apply(root, action, a, key):
     demand("<!-- loom-note:" not in body)
     data = (f"<!-- loom-note: {ref} -->\n" + body).encode()
     demand(len(data) <= MAX)
-    with NamedTemporaryFile(dir=path.parent, delete=False, prefix=".writing-") as temp:
-        temp.write(data)
-        temp.flush()
-        os.fsync(temp.fileno())
-    tempname = Path(temp.name)
+    stage = Path(mkdtemp(dir=path.parent, prefix=".loom-write-"))
     try:
-        if new:
-            os.link(tempname, path)
-        else:
-            demand(read(root, path) == n, "CONFLICT")
-            os.replace(tempname, path)
-    finally:
-        tempname.unlink(missing_ok=True)
-    return dict(ref="note-"+ref, persistent=True, revision=digest(data), path=path.relative_to(root).as_posix(),
-                operation_ref=key)
+        with (stage / "next").open("xb") as temp:
+            temp.write(data)
+            temp.flush()
+            os.fsync(temp.fileno())
+        sync_dir(stage)
+        sync_dir(path.parent)
+    except OSError:
+        (stage / "next").unlink(missing_ok=True)
+        stage.rmdir()
+        raise
+    reply = dict(ref="note-"+ref, persistent=True, revision=digest(data), path=path.relative_to(root).as_posix(),
+                 operation_ref=key)
+    return reply, None if new else n["revision"], stage.name
+
+
+def sync_dir(folder):
+    if os.name != "nt":
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def revision(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    demand(stat.S_ISREG(info.st_mode) and info.st_size <= MAX, "UNSUPPORTED_FILE")
+    return digest(path.read_bytes())
+
+
+def journal_paths(root, row):
+    note = safe(root, json.loads(row["reply"])["path"])
+    name = row["stage"]
+    demand(re.fullmatch(r"\.loom-write-[a-z0-9_]+", name), "INVALID_PATH")
+    stage = note.parent / name
+    demand(not stage.is_symlink() and stage.resolve() == stage, "INVALID_PATH")
+    return note, stage / "prior", stage / "next"
+
+
+def restore(note, prior):
+    # Reclaim an interrupted edit only if nobody has installed a new file.
+    # Keep a displaced version for manual reconciliation on any conflict.
+    if not prior.exists():
+        return
+    demand(stat.S_ISREG(prior.lstat().st_mode), "INVALID_PATH")
+    try:
+        os.link(prior, note)
+    except FileExistsError:
+        if not os.path.samefile(note, prior):
+            return
+    prior.unlink()
+    sync_dir(note.parent)
+
+
+def record(c, row, error=None):
+    reply = json.dumps({"error": error}) if error else row["reply"]
+    c.execute("INSERT INTO commits VALUES(?,?,?)", (row["id"], row["fingerprint"], reply))
+    c.execute("DELETE FROM pending WHERE id=?", (row["id"],))
+
+
+def reconcile(c, root, row, publish=False):
+    """Use a commit witness in the Vault, never a second copy of the text in SQLite."""
+    note, prior, staged = journal_paths(root, row)
+    result = json.loads(row["reply"])
+    before = row["before_revision"]
+    after = result["revision"]
+    try:
+        # An exclusive link to our staged inode proves publication. If the
+        # worker died during cleanup, the expected whole-file revision is
+        # sufficient to finish recording an already delivered result.
+        linked = staged.exists() and note.exists() and os.path.samefile(staged, note)
+        delivered = linked or (not staged.exists() and revision(note) == after)
+        if not delivered:
+            if not publish:
+                restore(note, prior)
+                return
+            demand(revision(staged) == after, "COMMIT_UNCONFIRMED")
+            if before is not None:
+                # Recovery itself may have stopped after linking prior back.
+                if prior.exists() and note.exists() and os.path.samefile(prior, note):
+                    restore(note, prior)
+                if not prior.exists():
+                    demand(revision(note) == before, "CONFLICT")
+                    # Claim first, then verify what was actually displaced.
+                    # An editor can save both before and after this rename.
+                    os.rename(note, prior)
+                    sync_dir(prior.parent)
+                    sync_dir(note.parent)
+                demand(revision(prior) == before and prior.stat().st_nlink == 1, "CONFLICT")
+            try:
+                os.link(staged, note)
+            except FileExistsError:
+                raise ValueError("CONFLICT") from None
+            sync_dir(note.parent)
+        if prior.exists():
+            demand(revision(prior) == before, "CONFLICT")
+        staged.unlink(missing_ok=True)
+        demand(revision(note) == after, "COMMIT_UNCONFIRMED")
+        prior.unlink(missing_ok=True)
+        if staged.parent.exists():
+            staged.parent.rmdir()
+        sync_dir(note.parent)
+        record(c, row)
+        return result
+    except ValueError as exc:
+        restore(note, prior)
+        # No retry may replay a rejected append, even if a later edit
+        # happens to restore the exact input revision. A conflicting
+        # displaced file stays in the hidden directory for its author.
+        staged.unlink(missing_ok=True)
+        if not prior.exists() and staged.parent.exists():
+            staged.parent.rmdir()
+        code = str(exc)
+        record(c, row, code)
+        if publish:
+            c.execute("COMMIT")
+            raise
+    except OSError:
+        restore(note, prior)
+        raise
+
+
+def committed(c, key, sig):
+    row = c.execute("SELECT fingerprint,reply FROM commits WHERE id=?", (key,)).fetchone()
+    if row:
+        demand(row["fingerprint"] == sig, "CONFLICT")
+        result = json.loads(row["reply"])
+        if "error" in result:
+            raise ValueError(result["error"])
+        return result
 
 
 def execute(config, frame):
@@ -141,6 +262,7 @@ def execute(config, frame):
     action = frame["handler"]
     identity = ctx["access_identity"]
     instance_ref = ctx["instance_ref"]
+    demand(isinstance(identity, str) and identity and isinstance(instance_ref, str) and instance_ref, "ACCESS_DENIED")
     grants = [g for g in config["allowed_callers"] if identity == g["identity"] and instance_ref == g["instance_ref"]]
     demand(len(grants) == 1 and action in ACTIONS and action in grants[0]["actions"], "ACCESS_DENIED")
     root = Path(config["vault"]).resolve(strict=True)
@@ -150,15 +272,34 @@ def execute(config, frame):
     args = frame["input"]
     sig = digest(json.dumps([action, args], sort_keys=True).encode())
     with closing(sqlite3.connect(db, timeout=4, isolation_level=None)) as c:
+        c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE IF NOT EXISTS commits (id TEXT PRIMARY KEY, fingerprint TEXT, reply TEXT)")
+        c.execute("""CREATE TABLE IF NOT EXISTS pending (
+            id TEXT PRIMARY KEY, vault TEXT, fingerprint TEXT, reply TEXT, before_revision TEXT, stage TEXT)""")
         c.execute("BEGIN IMMEDIATE")
-        existing = c.execute("SELECT fingerprint,reply FROM commits WHERE id=?", (key,)).fetchone()
+        existing = committed(c, key, sig)
         if existing:
-            demand(existing[0] == sig, "CONFLICT")
-            return json.loads(existing[1])
-        result = apply(root, action, args, key)
-        if action in ("create_note", "update_note"):
-            c.execute("INSERT INTO commits VALUES(?,?,?)", (key, sig, json.dumps(result)))
+            return existing
+        # Other callers can repair interrupted publication or restore the
+        # displaced version. They cannot authorize a fresh write for it.
+        for row in c.execute("SELECT * FROM pending WHERE vault=? AND id<>?", (str(root), key)).fetchall():
+            reconcile(c, root, row)
+        row = c.execute("SELECT * FROM pending WHERE id=?", (key,)).fetchone()
+        if row is None:
+            plan = apply(root, action, args, key)
+            if action not in ("create_note", "update_note"):
+                c.execute("COMMIT")
+                return plan
+            result, before, stage = plan
+            c.execute("INSERT INTO pending VALUES(?,?,?,?,?,?)", (key, str(root), sig, json.dumps(result), before, stage))
+            c.execute("COMMIT")
+            c.execute("BEGIN IMMEDIATE")
+            existing = committed(c, key, sig)
+            if existing:
+                return existing
+            row = c.execute("SELECT * FROM pending WHERE id=?", (key,)).fetchone()
+        demand(row is not None and row["fingerprint"] == sig, "CONFLICT")
+        result = reconcile(c, root, row, publish=True)
         c.execute("COMMIT")
         return result
 
