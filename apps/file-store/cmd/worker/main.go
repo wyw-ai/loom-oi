@@ -45,7 +45,7 @@ func classify(err error) *failure {
 	}
 }
 
-func serve(input io.Reader, output io.Writer) error {
+func serve(input io.Reader, output io.Writer, maintenance bool) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 32768), 1<<20)
 	if !scanner.Scan() {
@@ -59,21 +59,34 @@ func serve(input io.Reader, output io.Writer) error {
 	if err := decode(start.Config, &cfg); err != nil {
 		return err
 	}
+	if maintenance != (cfg.Maintenance != nil) {
+		return errors.New("maintenance requires the maintenance manifest and an explicit grant")
+	}
 	svc, err := openService(cfg)
 	if err != nil {
 		return err
 	}
-	defer svc.root.Close()
+	if svc.root != nil {
+		defer svc.root.Close()
+	}
 	var outputMu sync.Mutex
 	encoder := json.NewEncoder(output)
 	send := func(msg any) { outputMu.Lock(); defer outputMu.Unlock(); _ = encoder.Encode(msg) }
 	reject := func(id string, err error) {
 		send(map[string]any{"type": "error", "call_id": id, "error": classify(err)})
 	}
-	send(map[string]any{"type": "ready", "protocol": 1, "handlers": []string{"put_file", "list_directory", "lookup_file", "get_file"}})
+	handlers := []string{"put_file", "list_directory", "lookup_file", "get_file"}
+	if svc.grant != nil {
+		handlers = maintenanceActions
+	}
+	send(map[string]any{"type": "ready", "protocol": 1, "handlers": handlers})
 	parent, stop := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	defer func() { stop(); wg.Wait() }()
+	if svc.grant != nil && svc.grant.Cleanup {
+		wg.Add(1)
+		go func() { defer wg.Done(); svc.sweepLoop(parent) }()
+	}
 	var mu sync.Mutex
 	calls := map[string]context.CancelFunc{}
 	for scanner.Scan() {
@@ -113,8 +126,7 @@ func serve(input io.Reader, output io.Writer) error {
 			defer wg.Done()
 			defer cancel()
 			defer func() { mu.Lock(); delete(calls, req.ID); mu.Unlock() }()
-			grant := req.Context.InstanceRef
-			val, err := svc.call(ctx, namespace(cfg.Store, grant, req.Context.Identity), req.Handler, req.Input)
+			val, err := svc.call(ctx, namespace(cfg.Store, req.Context.InstanceRef, req.Context.Identity), req.Handler, req.Input)
 			if err != nil {
 				reject(req.ID, err)
 				return
@@ -125,8 +137,21 @@ func serve(input io.Reader, output io.Writer) error {
 	return scanner.Err()
 }
 
+func run(args []string, input io.Reader, output io.Writer) error {
+	if len(args) == 0 {
+		return serve(input, output, false)
+	}
+	if len(args) == 1 && args[0] == "maintenance" {
+		return serve(input, output, true)
+	}
+	if len(args) == 1 && args[0] == "migrate-retention" {
+		return migrateRetention(input, output)
+	}
+	return errors.New("usage: oiapp-file-store [maintenance | migrate-retention]")
+}
+
 func main() {
-	if err := serve(os.Stdin, os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

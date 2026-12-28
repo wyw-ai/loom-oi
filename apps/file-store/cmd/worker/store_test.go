@@ -18,19 +18,40 @@ import (
 
 func fixture(t *testing.T) (*service, *service, string, string) {
 	t.Helper()
+	return fixtureWithPolicy(t, nil)
+}
+
+func fixtureWithPolicy(t *testing.T, policy *retentionPolicy) (*service, *service, string, string) {
+	t.Helper()
 	mount := t.TempDir()
 	handler := &webdav.Handler{Prefix: "/dav", FileSystem: webdav.Dir(mount), LockSystem: webdav.NewMemLS()}
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// x/net/webdav itself does not enforce DELETE If-Match. Emulate a
+		// conditional backend for cleanup tests under the shared writer lock.
+		if etag := r.Header.Get("If-Match"); r.Method == "DELETE" && etag != "" {
+			head := r.Clone(r.Context())
+			head.Method = "HEAD"
+			head.Header.Del("If-Match")
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, head)
+			if res.Code != 200 || res.Header().Get("ETag") != etag {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	makeWorker := func() *service {
-		s, err := openService(config{Store: "shared", Root: t.TempDir(), WebDAVURL: server.URL + "/dav/"})
+		s, err := openService(config{Store: "shared", Root: t.TempDir(), WebDAVURL: server.URL + "/dav/",
+			Retention: policy})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.root.Close() })
 		return s
 	}
-	return makeWorker(), makeWorker(), mount, namespace("shared", "workbench", "consumer")
+	return makeWorker(), makeWorker(), mount, namespace("shared", "inst-files", "consumer")
 }
 
 func TestRaceThenRediscoverAndVerify(t *testing.T) {
@@ -132,7 +153,7 @@ func TestFailedUploadNeverVisible(t *testing.T) {
 		original = http.DefaultTransport
 	}
 	a.dav.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method == "MOVE" {
+		if r.Method == "MOVE" && strings.Contains(r.Header.Get("Destination"), "/files/") {
 			return nil, errors.New("storage interrupted")
 		}
 		return original.RoundTrip(r)
@@ -162,7 +183,7 @@ func TestMoveResponseLostAfterCommit(t *testing.T) {
 	defer cancel()
 	s.dav.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		res, err := http.DefaultTransport.RoundTrip(r)
-		if r.Method == "MOVE" && err == nil {
+		if r.Method == "MOVE" && strings.Contains(r.Header.Get("Destination"), "/files/") && err == nil {
 			res.Body.Close()
 			cancel()
 			return nil, errors.New("lost acknowledgement")

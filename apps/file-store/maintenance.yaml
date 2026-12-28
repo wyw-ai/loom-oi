@@ -1,0 +1,60 @@
+version: 1
+app: {code: file-store-maintenance}
+runtime:
+  command: [./runtime/oiapp-file-store, maintenance]
+actions:
+  list_expiring:
+    description: 在独立维护范围内按期限分页核对即将到期和已处理的原件，不返回正文。
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [before]
+      properties:
+        before: {type: string, minLength: 1}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        cursor: {type: string, minLength: 1, maxLength: 256}
+  extend_retention:
+    description: 在已核准的最晚期限内按修订续留可读原件。
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [file_ref, until, expected_revision, request_id]
+      properties:
+        request_id: {type: string, minLength: 1, maxLength: 128}
+        until: {type: string, minLength: 1}
+        expected_revision: {type: integer, minimum: 1}
+        file_ref:
+          type: object
+          additionalProperties: false
+          required: [store, file_id, size_bytes, sha256]
+          properties:
+            store: {type: string, minLength: 1}
+            file_id: {type: string, minLength: 1, maxLength: 4200}
+            size_bytes: {type: integer, minimum: 0}
+            sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+  revoke_read:
+    description: 按修订停止供读一份原件，清理时间按保留策略另行核对。
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [file_ref, expected_revision, request_id]
+      properties:
+        request_id: {type: string, minLength: 1, maxLength: 128}
+        expected_revision: {type: integer, minimum: 1}
+        file_ref:
+          type: object
+          additionalProperties: false
+          required: [store, file_id, size_bytes, sha256]
+          properties:
+            store: {type: string, minLength: 1}
+            file_id: {type: string, minLength: 1, maxLength: 4200}
+            size_bytes: {type: integer, minimum: 0}
+            sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+  get_operation:
+    description: 按维护请求号查回续留、撤读或提供方清理的操作回执。
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id: {type: string, minLength: 1, maxLength: 128}

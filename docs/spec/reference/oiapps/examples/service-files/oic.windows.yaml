@@ -16,6 +16,8 @@ app_config:
   file-store:
     root: 'C:\oi\exchange'
     store: workbench-files
+    # 新范围可选。已有对象先核对完整引用清单，按 File Store 指南离线迁移。
+    retention: {purpose: workbench, ttl_seconds: 86400, max_seconds: 604800}
     # 此端口通过 SSH 转发到服务端 AList 的 5244。
     webdav_url: http://127.0.0.1:25244/dav/oi/
     username: oi-host-a

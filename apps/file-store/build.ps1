@@ -8,6 +8,8 @@ try {
     $env:GOWORK = "off"
     go build -trimpath -o (Join-Path $runtimeDir "oiapp-file-store.exe") ./cmd/worker
     if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
-    $manifest = (Get-Content -Raw -Encoding UTF8 -LiteralPath "app.yaml").Replace("./runtime/oiapp-file-store]", "./runtime/oiapp-file-store.exe]")
-    [IO.File]::WriteAllText((Join-Path $OutDir "app.yaml"), $manifest, [Text.UTF8Encoding]::new($false))
+    foreach ($name in @("app.yaml", "maintenance.yaml")) {
+        $manifest = (Get-Content -Raw -Encoding UTF8 -LiteralPath $name).Replace("./runtime/oiapp-file-store", "./runtime/oiapp-file-store.exe")
+        [IO.File]::WriteAllText((Join-Path $OutDir $name), $manifest, [Text.UTF8Encoding]::new($false))
+    }
 } finally { Pop-Location }

@@ -25,12 +25,14 @@ import (
 )
 
 type config struct {
-	Root         string `json:"root"`
-	Store        string `json:"store"`
-	WebDAVURL    string `json:"webdav_url"`
-	Username     string `json:"username"`
-	PasswordEnv  string `json:"password_env"`
-	PasswordFile string `json:"password_file"`
+	Root         string            `json:"root"`
+	Store        string            `json:"store"`
+	WebDAVURL    string            `json:"webdav_url"`
+	Username     string            `json:"username"`
+	PasswordEnv  string            `json:"password_env"`
+	PasswordFile string            `json:"password_file"`
+	Retention    *retentionPolicy  `json:"retention,omitempty"`
+	Maintenance  *maintenanceGrant `json:"maintenance"`
 }
 
 type service struct {
@@ -38,6 +40,9 @@ type service struct {
 	store          string
 	dav            dav
 	confirmTimeout time.Duration
+	policy         *retentionPolicy
+	grant          *maintenanceGrant
+	clock          func() time.Time
 }
 
 func openService(c config) (*service, error) {
@@ -45,20 +50,27 @@ func openService(c config) (*service, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("webdav_url must be an HTTP(S) mount URL without credentials, query or fragment")
 	}
-	if c.Store == "" || len(c.Store) > 128 || !filepath.IsAbs(c.Root) {
+	if c.Store == "" || len(c.Store) > 128 || (c.Maintenance == nil && !filepath.IsAbs(c.Root)) {
 		return nil, errors.New("store and an absolute local root are required")
+	}
+	if err := c.validatePolicy(); err != nil {
+		return nil, err
 	}
 	password, err := c.password()
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(c.Root)
-	if err != nil {
-		return nil, err
+	var root *os.Root
+	if c.Maintenance == nil {
+		root, err = os.OpenRoot(c.Root)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// A redirected read could escape the configured mount or forward private input.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &service{root: root, store: c.Store, confirmTimeout: 6 * time.Second, dav: dav{base: u, username: c.Username, password: password, client: client}}, nil
+	return &service{root: root, store: c.Store, confirmTimeout: 6 * time.Second, dav: dav{base: u, username: c.Username, password: password, client: client},
+		policy: c.Retention, grant: c.Maintenance, clock: time.Now}, nil
 }
 
 func (c config) password() (string, error) {
@@ -78,17 +90,19 @@ func (c config) password() (string, error) {
 	if !filepath.IsAbs(c.PasswordFile) {
 		return "", errors.New("password_file must be absolute")
 	}
-	localRoot, err := filepath.EvalSymlinks(c.Root)
-	if err != nil {
-		return "", err
-	}
 	credential, err := filepath.EvalSymlinks(c.PasswordFile)
 	if err != nil {
 		return "", errors.New("unable to resolve password_file")
 	}
-	relative, err := filepath.Rel(localRoot, credential)
-	if err == nil && (relative == "." || filepath.IsLocal(relative)) {
-		return "", errors.New("password_file must be outside the local file root")
+	if c.Maintenance == nil {
+		localRoot, err := filepath.EvalSymlinks(c.Root)
+		if err != nil {
+			return "", err
+		}
+		relative, err := filepath.Rel(localRoot, credential)
+		if err == nil && (relative == "." || filepath.IsLocal(relative)) {
+			return "", errors.New("password_file must be outside the local file root")
+		}
 	}
 	f, err := os.Open(credential)
 	if err != nil {
@@ -113,8 +127,10 @@ type fileRef struct {
 	SHA   string `json:"sha256"`
 }
 type receipt struct {
-	Path string  `json:"store_path"`
-	Ref  fileRef `json:"file_ref"`
+	Path  string  `json:"store_path"`
+	Ref   fileRef `json:"file_ref"`
+	Until string  `json:"readable_until,omitempty"`
+	Rev   int64   `json:"retention_revision,omitempty"`
 }
 
 type failure struct {
@@ -154,8 +170,8 @@ func decode(input json.RawMessage, to any) error {
 	return nil
 }
 
-func namespace(store, grant, user string) string {
-	payload, _ := json.Marshal([3]string{store, grant, user})
+func namespace(store, instanceRef, user string) string {
+	payload, _ := json.Marshal([3]string{store, instanceRef, user})
 	sum := sha256.Sum256(payload)
 	return "oi-v1/" + hex.EncodeToString(sum[:])
 }
@@ -167,6 +183,9 @@ func unique() string {
 }
 
 func (s *service) call(ctx context.Context, ns, action string, input json.RawMessage) (any, error) {
+	if s.grant != nil {
+		return s.maintain(ctx, ns, action, input)
+	}
 	switch action {
 	case "put_file":
 		var a struct {
@@ -234,6 +253,18 @@ func (s *service) call(ctx context.Context, ns, action string, input json.RawMes
 }
 
 func (s *service) lookup(ctx context.Context, ns, key string) (receipt, error) {
+	entry, err := s.metadata(ctx, ns, key)
+	if err != nil {
+		return receipt{}, err
+	}
+	book, err := s.ledger(ctx, ns)
+	if err != nil {
+		return receipt{}, err
+	}
+	return s.readable(book, entry)
+}
+
+func (s *service) metadata(ctx context.Context, ns, key string) (receipt, error) {
 	var entry receipt
 	info, err := s.dav.properties(ctx, path.Join(ns, "files", key), 0)
 	if err != nil {
@@ -340,17 +371,20 @@ func (s *service) put(ctx context.Context, ns, src, key string) (receipt, error)
 	// resumed with the same bytes, even after a lost MOVE acknowledgement.
 	metadata, _ := json.Marshal(entry)
 	old, err := s.dav.read(ctx, meta, 32<<10)
-	switch {
-	case err == nil:
-		if !bytes.Equal(old, metadata) {
-			return empty, fail("ALREADY_EXISTS", "storage path reserved by an earlier upload")
-		}
-	case errors.Is(err, httpFailure(404)):
+	if err != nil && !errors.Is(err, httpFailure(404)) {
+		return empty, err
+	}
+	metaExists := err == nil
+	if metaExists && !bytes.Equal(old, metadata) {
+		return empty, fail("ALREADY_EXISTS", "storage path reserved by an earlier upload")
+	}
+	if err = s.register(ctx, ns, entry, metaExists); err != nil {
+		return empty, err
+	}
+	if !metaExists {
 		if err = s.dav.putBytes(ctx, meta, metadata); err != nil && !errors.Is(err, httpFailure(202)) {
 			return empty, err
 		}
-	default:
-		return empty, err
 	}
 	if err = s.await(ctx, func(check context.Context) error {
 		record, e := s.dav.read(check, meta, 32<<10)
@@ -372,9 +406,10 @@ func (s *service) put(ctx context.Context, ns, src, key string) (receipt, error)
 		if e != nil {
 			return e
 		}
-		if committed != entry {
+		if committed.Ref != entry.Ref || committed.Path != entry.Path {
 			return errors.New("published receipt differs from this upload")
 		}
+		entry = committed
 		return nil
 	})
 	if err != nil {
@@ -463,6 +498,25 @@ func (s *service) get(ctx context.Context, ns string, ref fileRef, dest string) 
 	if n != ref.Size || hex.EncodeToString(hash.Sum(nil)) != ref.SHA {
 		return nil, fail("INTEGRITY_ERROR", "download failed content verification")
 	}
+	// Streaming does not hold the commit lock. A withdrawal that won the
+	// race must prevent publication even after all bytes have arrived.
+	if s.policy != nil {
+		unlock, err := s.dav.commitLock(ctx, path.Join(ns, "commit.lock"))
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 35*time.Second)
+		defer cancel()
+	}
+	book, err := s.ledger(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = s.readable(book, stored); err != nil {
+		return nil, err
+	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -486,13 +540,32 @@ func (s *service) list(ctx context.Context, ns, key string, limit int, cursor st
 	if err != nil && !(key == "." && errors.Is(err, httpFailure(404))) {
 		return nil, err
 	}
-	entries := []listEntry{}
-	// Intersect raw entries with the metadata tree. Foreign/unmanaged files
-	// and intents left before a final data MOVE are not completed uploads.
+	// Fetch the authorization snapshot after the directory reads. A
+	// withdrawal during a slow backend listing must hide that name too.
 	metadataRows, metaErr := s.dav.properties(ctx, path.Join(ns, "meta", key), 1)
 	if metaErr != nil && !errors.Is(metaErr, httpFailure(404)) {
 		return nil, metaErr
 	}
+	entries := []listEntry{}
+	book, err := s.ledger(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	visible := map[string]bool{}
+	at := s.clock()
+	if book != nil {
+		for p, item := range book.Items {
+			if !item.active(at) {
+				continue
+			}
+			visible[p] = true
+			for dir := path.Dir(p); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				visible[dir] = true
+			}
+		}
+	}
+	// Intersect raw entries with the metadata tree. Foreign/unmanaged files
+	// and intents left before a final data MOVE are not completed uploads.
 	metaFiles := map[string]bool{}
 	for _, row := range metadataRows {
 		if !row.Directory {
@@ -506,7 +579,7 @@ func (s *service) list(ctx context.Context, ns, key string, limit int, cursor st
 			}
 			continue
 		}
-		if !validPath(row.Name, false) || (!row.Directory && !metaFiles[row.Name]) {
+		if !validPath(row.Name, false) || (book != nil && !visible[path.Join(key, row.Name)]) || (!row.Directory && !metaFiles[row.Name]) {
 			continue
 		}
 		kind := "file"
