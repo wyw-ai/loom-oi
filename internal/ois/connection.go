@@ -27,6 +27,7 @@ type connection struct {
 	done         chan struct{}
 	registered   bool     // protected by Server.mu
 	secureDevice bool     // channel authenticated over TLS at binding
+	proofSession string   // non-empty only for authenticated WSS or trusted loopback
 	formats      []string // immutable after bind
 }
 
@@ -128,7 +129,11 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		reject("CHANNEL_CONNECTED", "channel already has an active OIC")
 		return
 	}
-	c.secureDevice = r.TLS != nil && t != "" && (s.state.HostTokens[c.channel] != "" || config.CredentialEnv != "")
+	authenticated := t != "" && (s.state.HostTokens[c.channel] != "" || config.CredentialEnv != "")
+	c.secureDevice = r.TLS != nil && authenticated
+	if authenticated && s.securePairing(r) {
+		c.proofSession = protocol.ID("link_")
+	}
 	s.live[c.channel] = c
 	s.connections.Add(1)
 	defer s.connections.Done()

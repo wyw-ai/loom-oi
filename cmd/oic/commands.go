@@ -211,7 +211,7 @@ func run(args []string, out, progress io.Writer) error {
 			if meta, ok := debug.ReadBuildInfo(); ok && meta.Main.Version != "" {
 				version = meta.Main.Version
 			}
-			return json.NewEncoder(out).Encode(map[string]any{"oic": version, "protocol": protocol.Version, "features": []string{"connections", "instances", "bundles", "registry", "events", "catalog", "join", "app-management"}})
+			return json.NewEncoder(out).Encode(map[string]any{"oic": version, "protocol": protocol.Version, "features": []string{"connections", "instances", "bundles", "registry", "events", "catalog", "join", "app-management", "prove"}})
 		}
 		return c.manage(cmd, nil, out)
 	case "test", "validate", "reload":
@@ -258,6 +258,7 @@ func run(args []string, out, progress io.Writer) error {
 		}
 		fmt.Fprintln(out, `oic connect <url> [--connection name] [--host-id id] [--name name] [--ca-file pem] [--non-interactive]
 oic connect --invite <secret-file> [--ca-file pem] [--connection name]
+oic prove --connection <name> --expect-instance <id> --expect-host <id> --input -
 oic join --invite <secret-file> --bundle <workspace-bundle/bundle.yaml> [--ca-file pem]
 oic app-management enable --publisher <name> [--connection <name>] [--delegate <package,bundle:id>] [--bootstrap-manifest <file> --bootstrap-sha256 <digest>] [--workspace-root <folder>] [--expect-host <id>] [--expect-instance <id>] [--restart]
 oic app-management disable [--connection <name>] [--expect-host <id>] [--expect-instance <id>] [--restart]
@@ -298,6 +299,18 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 			return e
 		}
 		return c.activateConnection(changed, out)
+	case "prove":
+		if e = c.validateFlags("--connection", "--expect-instance", "--expect-host", "--input"); e != nil {
+			return e
+		}
+		if len(a) != 1 || f["--input"] != "-" || f["--connection"] == "" || f["--expect-instance"] == "" || f["--expect-host"] == "" {
+			return errors.New("prove requires --connection, --expect-instance, --expect-host and --input -")
+		}
+		body, err := c.body()
+		if err != nil || len(body) != 1 || body["challenge"] == nil {
+			return errors.New("expected a single challenge on stdin")
+		}
+		return c.manage("cli:prove", map[string]any{"connection": f["--connection"], "instance_id": f["--expect-instance"], "host_id": f["--expect-host"], "challenge": body["challenge"]}, out)
 	case "connections":
 		if e = c.validateFlags(); e != nil {
 			return e

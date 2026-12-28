@@ -86,7 +86,7 @@ func pairHTTPClient(caFile string) (*http.Client, error) {
 	return &http.Client{Timeout: 15 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("pairing redirects are not allowed") }}, nil
 }
 
-func pairRequest(ctx context.Context, client *http.Client, endpoint string, in any, out any) (int, error) {
+func pairRequest(ctx context.Context, client *http.Client, endpoint, expected string, in any, out any) (int, error) {
 	b, e := json.Marshal(in)
 	if e != nil {
 		return 0, e
@@ -96,6 +96,7 @@ func pairRequest(ctx context.Context, client *http.Client, endpoint string, in a
 		return 0, e
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Loom-Expected-Instance", expected)
 	res, e := client.Do(req)
 	if e != nil {
 		return 0, e
@@ -118,16 +119,18 @@ type devicePair struct {
 	Expires time.Time `json:"expires_at"`
 }
 type deviceGrant struct {
-	HostID   string   `json:"host_id"`
-	Channel  string   `json:"channel_id"`
-	Token    string   `json:"token"`
-	Instance string   `json:"instance_id"`
-	Actions  []string `json:"management_actions"`
+	HostID           string   `json:"host_id"`
+	Channel          string   `json:"channel_id"`
+	Token            string   `json:"token"`
+	Instance         string   `json:"instance_id"`
+	Actions          []string `json:"management_actions"`
+	ServerEnrollment bool     `json:"server_enrollment"`
 }
 
 type HostInvitation struct {
 	devicePair
 	HostID     string `json:"host_id"`
+	ChannelID  string `json:"channel_id,omitempty"`
 	URL        string `json:"url"`
 	InstanceID string `json:"instance_id"`
 }
@@ -142,6 +145,9 @@ func ReadInvitation(path string) (*HostInvitation, error) {
 	data, err := io.ReadAll(io.LimitReader(f, 65537))
 	if err != nil || len(data) > 65536 || json.Unmarshal(data, &invite) != nil || invite.Poll == "" || !projectID.MatchString(invite.ID) || !projectID.MatchString(invite.HostID) || !invite.Expires.After(time.Now()) {
 		return nil, errors.New("invalid or expired invitation")
+	}
+	if invite.ChannelID != "" && (invite.ChannelID != invite.HostID || !protocol.ValidIdentifier(invite.InstanceID)) {
+		return nil, errors.New("invalid server enrollment identity")
 	}
 	invite.URL = strings.TrimRight(invite.URL, "/")
 	if err := validEndpoint(invite.URL); err != nil {
@@ -206,6 +212,9 @@ func pair(ctx context.Context, config, raw string, options PairOptions, invitati
 		if strings.TrimRight(p.URL, "/") == address {
 			if invitation != nil && invitation.InstanceID != "" && p.InstanceID != invitation.InstanceID {
 				return false, errors.New("invitation does not match the configured OIS identity")
+			}
+			if invitation != nil && invitation.ChannelID != "" && (p.ChannelID != invitation.ChannelID || p.Paused) {
+				return false, errors.New("existing server connection is paused or uses another channel")
 			}
 			if selected != "" && selected != name {
 				return false, errors.New("OIS already configured under " + name)
@@ -278,7 +287,7 @@ func pair(ctx context.Context, config, raw string, options PairOptions, invitati
 		}
 		if p.ID == "" || !time.Now().Before(p.Expires) {
 			var fresh devicePair
-			if _, e = pairRequest(ctx, client, endpoint, map[string]string{"host_id": c.Host.ID, "name": c.Host.Name}, &fresh); e != nil {
+			if _, e = pairRequest(ctx, client, endpoint, expected, map[string]string{"host_id": c.Host.ID, "name": c.Host.Name}, &fresh); e != nil {
 				return false, e
 			}
 			p = fresh
@@ -304,7 +313,7 @@ func pair(ctx context.Context, config, raw string, options PairOptions, invitati
 	}
 	var grant deviceGrant
 	for {
-		status, e := pairRequest(ctx, client, endpoint+"/"+url.PathEscape(p.ID)+"/exchange", map[string]string{"poll_token": p.Poll}, &grant)
+		status, e := pairRequest(ctx, client, endpoint+"/"+url.PathEscape(p.ID)+"/exchange", expected, map[string]string{"poll_token": p.Poll}, &grant)
 		if e != nil {
 			return false, e
 		}
@@ -331,6 +340,14 @@ func pair(ctx context.Context, config, raw string, options PairOptions, invitati
 	}
 	if grant.Instance != expected {
 		return false, errors.New("OIS identity changed")
+	}
+	if grant.ServerEnrollment || invitation != nil && invitation.ChannelID != "" {
+		if !grant.ServerEnrollment || invitation == nil || invitation.ChannelID != grant.Channel || len(grant.Actions) != 0 || workspaceOnly {
+			return false, errors.New("server enrollment must bind the invited channel without management actions")
+		}
+		// An empty Apps list would publish all installed applications. Permit
+		// only the built-in OIC, which itself requires a separate local grant.
+		profile.Apps = []string{"oic"}
 	}
 	if workspaceOnly && len(grant.Actions) > 0 {
 		return false, errors.New("workspace invitation must not include OIC management actions")

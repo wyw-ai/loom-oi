@@ -40,6 +40,7 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 | `state_dir` | string；`.ois` | CLI 控制、锁和后台日志目录。 |
 | `server` | object | 监听、公开地址、数据路径和期限，见下表。 |
 | `admin` | object；省略 | 管理接口认证。 |
+| `server_enrollment.issuer_env` | string；省略 | [无人值守服务器](ois-api.md#server-enrollment)的独立签发凭据环境变量名。仅可读取 Host 与通道状态、邀请新服务器、核验已有设备证明。省略后仅已配置身份的管理员可用。 |
 | `channels` | map；空 | 首次导入的通道，以 channel ID 为键。 |
 | `services` | map，默认空 | 首次导入的 Service，以 Service ID 为键。成员、访问规则和发布选项见 [Service 契约](service.md)。 |
 | `core` | object，可选 | 本地或跨进程传输、存储和端点。字段组合见下文。 |
