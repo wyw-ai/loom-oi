@@ -20,6 +20,19 @@
 
 <a id="current"></a>
 
+<a id="server-enrollment"></a>
+## 无人值守服务器
+
+安装程序使用稳定的配置路径。先执行 `oic --config <配置> --json connections`，按 `host` 及 `connections[]` 中的 `instance_id`、`channel_id` 与 [服务器登记](ois-api.md#server-enrollment) 的结果核对。已绑定时复用原配置，进程已停时用原配置启动，不能把暂停、配置冲突或实例变化当成空白机器。
+
+新连接用 `oic --config <配置> --non-interactive connect --invite <私有临时文件>`，自签证书可传 `--ca-file <文件>`。命令会启动本地进程或重载连接。安装程序负责清除临时文件与安排机器重启后的托管。等待 `connected`、`registered` 和服务端 `online` 均为真再进入后续装配。这里无需工作区 Bundle 或图形登录。
+
+导入已经运行的 OIC 时，向下面的命令通过标准输入传入安装任务的 `{"challenge":"…"}`。命令只使用选中的活动连接，不另建通道或导出凭据。输出 `host_id`、`channel_id`、`instance_id` 与 `expires_at`，由发起方调用 OIS [核验证明](ois-api.md#server-proof) 后才可接管。
+
+```sh
+oic --config "$OIC_CONFIG" --json --non-interactive prove --connection "$CONNECTION" --expect-instance "$INSTANCE" --expect-host "$HOST" --input -
+```
+
 <a id="device-join"></a>
 ## 交互式设备接入
 

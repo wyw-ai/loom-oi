@@ -15,7 +15,7 @@ import (
 )
 
 // Only the authenticated local CLI can initiate these operations. The OIS
-// scopes every operation to its own channel's app_consumers.oic principal.
+// scopes app calls to the selected channel's app_consumers.oic principal.
 // There is no fallback to a different OIS or a more privileged credential.
 func (h *Host) consumer(ctx context.Context, verb string, in map[string]any) (map[string]any, error) {
 	profile, err := h.Config().profile(str(in, "connection"))
@@ -33,6 +33,14 @@ func (h *Host) consumer(ctx context.Context, verb string, in map[string]any) (ma
 	defer cancel()
 	ref := str(in, "ref")
 	switch verb {
+	case "prove":
+		// Send only the challenge over the original registered socket.
+		// Never read or hand out the permanent channel credential here.
+		instance := str(in, "instance_id")
+		if instance == "" || p.profile.InstanceID != instance || h.config.Host.ID != str(in, "host_id") {
+			return nil, protocol.Err("INSTANCE_CHANGED", "unexpected OIS or Host identity")
+		}
+		return p.cliRequest(ctx, protocol.Frame{Type: "request", Target: "host_enrollment", Action: "prove", Input: map[string]any{"instance_id": instance, "challenge": str(in, "challenge")}})
 	case "catalog", "describe", "search", "call", "listen":
 		catalog, err := p.cliRequest(ctx, protocol.Frame{Type: "catalog"})
 		if err != nil {

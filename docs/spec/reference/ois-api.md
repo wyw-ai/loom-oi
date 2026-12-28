@@ -22,6 +22,8 @@ OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channe
 | `POST /api/v1/exec` | 调用指定 Service 内的成员 | 该 Service 的 `access` |
 | `/mcp/{service_id}` | 已发布的 MCP 发现、调用和协议会话 | 该 Service 的 `access` |
 | `GET /api/v1/oic/connect` | WebSocket 升级及 OIC 接入 | 目标通道的 `credential_env` 和 `expected_host_id` |
+| `GET / POST /api/v1/host/enrollments` | [查看设备、邀请无人值守服务器](#server-enrollment) | 已配置的管理员或独立签发凭据 |
+| `POST /api/v1/host/enrollments/verify` | [核验已接入设备](#server-proof) | 已配置的管理员或独立签发凭据 |
 
 默认监听提供 HTTP/WS，不要求 Token。管理 `token_env`、通道 `credential_env`、Service `access.credential_env` 相互独立：省略或空字符串关闭对应鉴权；非空时要求 `Authorization: Bearer <token>` 与 OIS 进程中所引用环境变量的非空值一致。显式引用缺值不会降级匿名；管理员凭据缺值还会阻止启动。响应只包含环境变量名称，不返回凭据值。
 
@@ -397,6 +399,22 @@ Accept: application/json, text/event-stream
 JSON-RPC 错误使用 HTTP `200`：解析错误 `-32700`，请求格式/初始化顺序/活动 ID 冲突 `-32600`，方法不存在 `-32601`，工具调用参数或暴露范围错误 `-32602`。HTTP 入口鉴权、TLS、媒体类型和会话错误使用相应 HTTP 状态；执行失败则使用上述 `isError` 工具结果。
 
 ## 5. OIC 接入与通道消息
+
+<a id="server-enrollment"></a>
+### 无人值守服务器登记
+
+`/api/v1/host/enrollments` 只接受 HTTPS 或受信的回环连接。Bearer 使用已配置的管理员凭据或专用的 `server_enrollment.issuer_env` 环境变量指向的独立凭据。后者仅可列出设备、签发服务器邀请与核验已有设备证明。匿名管理模式也需要专用凭据。首次 GET 获取实例 ID，后续带 `Loom-Expected-Instance`，实例变化返回 409。
+
+- GET 返回 `{instance_id, hosts:[{host_id, channel_id, name, online}]}`。包含普通配对和已知身份的静态通道。在线按当前已登记连接判断，包含集群中其他 OIS 副本持有的连接。只返回最小身份字段。
+- POST 接受 `{name?, host_id?}`。新设备省略 host_id。若本机已有 OIC 身份但尚未绑定目标实例，才传入原 host_id。已有通道返回 409 HOST_BOUND，调用者必须核对原连接。201 返回 `{instance_id, host_id, channel_id, pairing_id, poll_token, expires_at}`。安装程序附加经核实的 OIS 根地址 `url`，通过私有临时文件交付给 OIC，禁止写入日志或聊天。
+- 服务器邀请与普通配对共用容量、十分钟时限和 exchange 端点，成功即失效。永久通道凭据独立生成，只交给本机 OIC。服务器交换响应标记 `server_enrollment: true`。OIC 固定实例与通道，初始只允许内置 OIC 且管理动作为空，不自动发布本机已有应用。登记不附加消费者、工作区、应用管理或远程执行授权。再次安装先查现有连接，不能用旧邀请更换身份。
+
+<a id="server-proof"></a>
+### 已有设备的接入证明
+
+发起方为每次导入生成独立随机 `challenge`（推荐 32 字节随机值的无填充 base64url，接受 32–128 个字母、数字、下划线和短横线），与本次任务、预期实例和设备一起保存。安装程序在提交接入结果前运行 [oic prove](cli.md#server-enrollment)。本机 OIC 通过已认证且完成登记的 WSS 或可信回环连接提交 `request`，固定 `app=oic`、`target=host_enrollment`、`action=prove`，输入为 `{instance_id,challenge}`。OIS 从连接确定 Host 和通道。有效期两分钟，同一连接重试不延期。
+
+发起方使用与登记相同的签发身份或管理员身份，带 `Loom-Expected-Instance` 请求头，向 `POST /api/v1/host/enrollments/verify` 提交自己保存的 `{host_id,channel_id,challenge}`。仅当原连接仍在线且证明未使用时，原子消费并返回 200 `{host_id,channel_id,instance_id,verified:true}`。缺少、过期、通道变更、错配或已消费返回 410。成功回执由任务方持久保存。连接变更或回执丢失应重新发起挑战。
 
 OIC 主动使用 WS，或在已配置 HTTPS 监听上使用 WSS，连接 `/api/v1/oic/connect`。升级握手沿用 Origin 检查与通道凭据检查；随后用首帧确定并重新核对具体通道绑定。
 

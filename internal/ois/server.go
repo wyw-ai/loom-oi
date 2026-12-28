@@ -126,6 +126,10 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusConflict, "", protocol.Err("INSTANCE_CHANGED", "unexpected OIS instance"))
 			return
 		}
+		if s.cfg.ServerEnrollment.matches(token(r)) && pattern != serverHostsRoute && pattern != serverInviteRoute && pattern != verifyHostRoute {
+			writeError(w, 403, "", protocol.Err("FORBIDDEN", "credential is restricted to server enrollment"))
+			return
+		}
 		deviceRoute := pattern == "POST /api/v1/host/invitations" || pattern == enrolledDevicesRoute || pattern == deviceActionRoute
 		if cfg := s.cfg.DeviceInvites; cfg != nil && matchesEnv(token(r), cfg.IssuerEnv) && !deviceRoute {
 			writeError(w, 403, "", protocol.Err("FORBIDDEN", "credential is restricted to device enrollment and approved device actions"))

@@ -11,20 +11,24 @@ import (
 )
 
 type hostPairing struct {
-	Invitation  *deviceEnrollment `json:"invitation,omitempty"`
-	HostID      string
-	Name        string
-	Code        string
-	PollHash    string
-	Expires     time.Time
-	Approved    bool
-	Rejected    bool
-	Actions     []string
-	ManagedApps []string
+	Invitation   *deviceEnrollment `json:"invitation,omitempty"`
+	ServerIssuer string            `json:"server_issuer,omitempty"`
+	HostID       string
+	Name         string
+	Code         string
+	PollHash     string
+	Expires      time.Time
+	Approved     bool
+	Rejected     bool
+	Actions      []string
+	ManagedApps  []string
 }
 
 func (s *Server) registerHostPairingRoutes() {
 	s.hostPairings = map[string]*hostPairing{}
+	s.mux.HandleFunc(serverHostsRoute, s.serverEnrollments)
+	s.mux.HandleFunc(serverInviteRoute, s.serverEnrollments)
+	s.mux.HandleFunc(verifyHostRoute, s.verifyHostProof)
 	s.mux.HandleFunc("POST /api/v1/host/invitations", s.inviteDevice)
 	s.mux.HandleFunc(enrolledDevicesRoute, s.enrolledDevices)
 	s.mux.HandleFunc(deviceActionRoute, s.enrolledDevices)
@@ -44,7 +48,7 @@ func (s *Server) activeHost(id string) *hostPairing {
 	return p
 }
 
-// Both approval flows share the same bounded pool and exchange endpoint.
+// All approval flows share the same bounded pool and exchange endpoint.
 func (s *Server) reserveHostLocked(w http.ResponseWriter, p *hostPairing) (string, string) {
 	for id := range s.hostPairings {
 		if s.activeHost(id) == nil {
@@ -123,7 +127,7 @@ func (s *Server) hostForm(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	p := s.activeHost(r.PathValue("id"))
-	if p == nil || p.Invitation != nil {
+	if p == nil || p.Invitation != nil || p.ServerIssuer != "" {
 		pairingGone(w)
 		return
 	}
@@ -184,11 +188,9 @@ func (s *Server) approveHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "", protocol.Err("INVALID_REQUEST", "code does not match"))
 		return
 	}
-	for id, ch := range s.state.Channels {
-		if id == p.HostID || ch.ExpectedHostID == p.HostID {
-			writeError(w, 409, "", protocol.Err("HOST_BOUND", "Host already has a channel"))
-			return
-		}
+	if s.hostBoundLocked(p.HostID) {
+		writeError(w, 409, "", protocol.Err("HOST_BOUND", "Host already has a channel"))
+		return
 	}
 	p.Approved = true
 	p.Actions = req.Actions
@@ -225,8 +227,10 @@ func (s *Server) exchangeHost(w http.ResponseWriter, r *http.Request) {
 	}
 	id := p.HostID
 	token := "oi_host_" + secretDigest(s.state.InstanceID+"/"+id+"/"+req.Poll)
-	if p.Invitation != nil {
-		if !p.Invitation.enabled(s.cfg.DeviceInvites) {
+	singleUse := p.Invitation != nil || p.ServerIssuer != ""
+	if singleUse {
+		if (p.Invitation != nil && !p.Invitation.enabled(s.cfg.DeviceInvites)) ||
+			(p.ServerIssuer != "" && !s.serverIssuerActive(p.ServerIssuer)) {
 			pairingGone(w)
 			return
 		}
@@ -235,11 +239,9 @@ func (s *Server) exchangeHost(w http.ResponseWriter, r *http.Request) {
 		token = protocol.ID("oi_host_")
 	}
 	if s.state.HostTokens[id] != secretDigest(token) {
-		for chID, ch := range s.state.Channels {
-			if chID == id || ch.ExpectedHostID == id {
-				writeError(w, 409, "", protocol.Err("HOST_BOUND", "Host already bound"))
-				return
-			}
+		if s.hostBoundLocked(id) {
+			writeError(w, 409, "", protocol.Err("HOST_BOUND", "Host already bound"))
+			return
 		}
 		next := cloneState(s.state)
 		next.Channels[id] = Channel{Description: p.Name, ExpectedHostID: id, ManagementActions: p.Actions, ManagedApps: p.ManagedApps}
@@ -249,10 +251,12 @@ func (s *Server) exchangeHost(w http.ResponseWriter, r *http.Request) {
 				next.DeviceEnrollments = map[string]deviceEnrollment{}
 			}
 			next.DeviceEnrollments[id] = *p.Invitation
+		}
+		if singleUse {
 			delete(s.hostPairings, pairID)
 		}
 		if err := s.saveLocked(next); err != nil {
-			if p.Invitation != nil {
+			if singleUse {
 				s.hostPairings[pairID] = p
 			}
 			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot persist channel"))
@@ -260,5 +264,9 @@ func (s *Server) exchangeHost(w http.ResponseWriter, r *http.Request) {
 		}
 		s.state = next
 	}
-	writeJSON(w, 200, map[string]any{"host_id": id, "channel_id": id, "token": token, "instance_id": s.state.InstanceID, "management_actions": p.Actions})
+	grant := map[string]any{"host_id": id, "channel_id": id, "token": token, "instance_id": s.state.InstanceID, "management_actions": p.Actions}
+	if p.ServerIssuer != "" {
+		grant["server_enrollment"] = true
+	}
+	writeJSON(w, 200, grant)
 }

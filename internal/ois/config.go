@@ -55,6 +55,7 @@ type Config struct {
 	RegistryArtifacts *RegistryArtifactsConfig      `yaml:"registry_artifacts,omitempty" json:"registry_artifacts,omitempty"`
 	DeviceRegistry    *RegistrySource               `yaml:"device_registry,omitempty" json:"device_registry,omitempty"`
 	DeviceInvites     *DeviceInviteConfig           `yaml:"device_invites,omitempty" json:"device_invites,omitempty"`
+	ServerEnrollment  *ServerEnrollmentConfig       `yaml:"server_enrollment,omitempty" json:"server_enrollment,omitempty"`
 	ExecutionPolicies map[string]ExecutionPolicy    `yaml:"execution_policies,omitempty" json:"execution_policies,omitempty"`
 	Subscriptions     map[string]ActionSubscription `yaml:"subscriptions,omitempty" json:"subscriptions,omitempty"`
 	Core              *CoreConfig                   `yaml:"core,omitempty" json:"core,omitempty"`
@@ -92,6 +93,7 @@ type Access struct {
 }
 
 type persisted struct {
+	HostProofs            map[string]hostProof             `json:"host_proofs,omitempty"`
 	DeviceEnrollments     map[string]deviceEnrollment      `json:"device_enrollments,omitempty"`
 	HostPairings          map[string]*hostPairing          `json:"pending_devices,omitempty"`
 	ConsumerPairings      map[string]sharedConsumerPairing `json:"pending_consumers,omitempty"`
@@ -214,6 +216,11 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.DeviceInvites != nil {
 		if err := cfg.DeviceInvites.validate(cfg.Admin); err != nil {
+			return cfg, err
+		}
+	}
+	if cfg.ServerEnrollment != nil {
+		if err := cfg.ServerEnrollment.validate(cfg); err != nil {
 			return cfg, err
 		}
 	}

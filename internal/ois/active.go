@@ -91,6 +91,9 @@ func (c *connection) activeRequest(ctx context.Context, f protocol.Frame) outcom
 	if err := s.checkDispatch(ctx, c); err != nil {
 		return outcome{err: err}
 	}
+	if f.Target == "host_enrollment" {
+		return c.proveHost(f)
+	}
 	if f.Target == "registry" {
 		return c.deviceRegistryRequest(ctx, f)
 	}
