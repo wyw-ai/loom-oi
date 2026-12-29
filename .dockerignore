@@ -7,6 +7,7 @@
 !internal
 !scripts
 !sdk
+!deploy/registry
 **/target
 **/.git
 **/.env
