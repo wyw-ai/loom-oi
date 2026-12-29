@@ -12,8 +12,8 @@ RUN mkdir loom-core && cd loom-core && git init -q . && \
     (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-core.git 684941cba6c2178a0c99c9930a9eb0e1b2ec114d && exit 0; sleep 3; done; exit 1) && \
     test "$(git rev-parse FETCH_HEAD)" = 684941cba6c2178a0c99c9930a9eb0e1b2ec114d && git checkout -q --detach FETCH_HEAD && rm -rf .git
 RUN mkdir loom-remote-agent && cd loom-remote-agent && git init -q . && \
-    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-remote-agent.git 545b8b7770a830baa543dc7b3f391c6f5e2301c7 && exit 0; sleep 3; done; exit 1) && \
-    test "$(git rev-parse FETCH_HEAD)" = 545b8b7770a830baa543dc7b3f391c6f5e2301c7 && git checkout -q --detach FETCH_HEAD && rm -rf .git
+    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-remote-agent.git eef4b43695399f6e7c6a23dd082083c3ca753bd8 && exit 0; sleep 3; done; exit 1) && \
+    test "$(git rev-parse FETCH_HEAD)" = eef4b43695399f6e7c6a23dd082083c3ca753bd8 && git checkout -q --detach FETCH_HEAD && rm -rf .git
 COPY go.mod go.sum /src/loom-oi/
 COPY deploy/registry/ /src/loom-oi/deploy/registry/
 COPY deploy/seed/bootstrap.py /src/loom-oi/deploy/seed/
@@ -36,8 +36,8 @@ RUN mkdir -p /dist/oi/scripts && cp /src/loom-oi/deploy/seed/bootstrap.py /src/l
     sed -i 's/\r$//' /dist/oi/scripts/*.py /dist/ra/scripts/*.py
 WORKDIR /src
 RUN mkdir loom-devops-use && cd loom-devops-use && git init -q . && \
-    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-devops-use.git fb8b6ae27fa20239a45bd8a8b67655ca61dce355 && exit 0; sleep 3; done; exit 1) && \
-    test "$(git rev-parse FETCH_HEAD)" = fb8b6ae27fa20239a45bd8a8b67655ca61dce355 && git checkout -q --detach FETCH_HEAD && rm -rf .git
+    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-devops-use.git 0af7585313026c33e04ed2ac737521404e911fe9 && exit 0; sleep 3; done; exit 1) && \
+    test "$(git rev-parse FETCH_HEAD)" = 0af7585313026c33e04ed2ac737521404e911fe9 && git checkout -q --detach FETCH_HEAD && rm -rf .git
 WORKDIR /src/loom-devops-use
 RUN test -f host/standard.py && test -f app/app.yaml
 
@@ -47,7 +47,7 @@ RUN mkdir -p /dist/seed/loom-oi/deploy && cp -a /src/loom-core /dist/seed/loom-c
     cd /src/loom-oi && tar --exclude=target --exclude=.git -cf - apps deploy/registry | tar -xf - -C /dist/seed/loom-oi && \
     cp -a /dist/oi/bundle/apps/registry/. /dist/seed/loom-oi/apps/registry/ && \
     printf '%s' 684941cba6c2178a0c99c9930a9eb0e1b2ec114d > /dist/seed/loom-core/.revision && \
-    printf '%s' 873a4e6e0d535a2a655d9d8d0e8328433f548170 > /dist/seed/loom-oi/.revision && \
+    printf '%s' 1559130218f83a20dd00a61f8c0447e224378728 > /dist/seed/loom-oi/.revision && \
     python3 -c 'import json,pathlib; assert all((pathlib.Path("/dist/seed")/r["repository"].split("/")[-1]/".revision").read_text()==r["commit"] for r in json.load(open("/src/loom-devops-use/catalog/seed.json")) if r.get("included")), "source pin mismatch"'
 
 FROM rust:1-bookworm
