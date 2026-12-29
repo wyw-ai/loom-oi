@@ -647,6 +647,7 @@ impl Task {
                 field(&self.doc, "code")?,
                 &input,
                 sandbox::Execution {
+                    temporary: false,
                     cancelled: s.quit.clone(),
                     tools: vec![],
                     call: Arc::new(|_, _, _| bail!("controller has no raw tools")),

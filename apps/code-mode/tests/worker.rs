@@ -123,6 +123,65 @@ fn draft(code: &str) -> Value {
 }
 
 #[test]
+fn delegated_refusals_keep_actionable_codes_without_host_text() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let mut worker = Worker::start(&state)?;
+    for (code, expected, hint) in [
+        ("INVALID_ARGUMENT", "INVALID_ARGUMENT", "arguments"),
+        ("INVALID_TARGET", "INVALID_TARGET", "target"),
+        ("TARGET_REQUIRED", "TARGET_REQUIRED", "target"),
+        ("DELEGATE_DENIED", "DELEGATE_DENIED", "Stop repeating"),
+        ("private value", "REQUEST_FAILED", "request failed"),
+    ] {
+        worker.send(json!({"type":"invoke", "handler":"execute","call_id":code,
+            "input":{"code":"return tools.call('check',{})"},
+            "context":{"access_identity":"author","tools":[{"name":"check","input_schema":{"type":"object"}}]}}))?;
+        let request = worker.read()?;
+        assert_eq!(request["action"], "check");
+        worker.send(json!({"type":"error","call_id":request["call_id"],
+            "error":{"code":code,"message":"private value", "details":{"label":"private value"}}}))?;
+        let reply = worker.read()?;
+        assert_eq!(reply["error"]["code"], "PROGRAM_ERROR");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(&format!("request failed: \"{expected}\"")),
+            "{message}"
+        );
+        assert!(message.contains(hint), "{message}");
+        assert!(!message.contains("private value"));
+    }
+    Ok(())
+}
+
+#[test]
+fn cancellation_during_wait_stops_the_next_poll() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let mut worker = Worker::start(&state)?;
+    let first = worker.ask(
+        "poll",
+        "execute",
+        json!({"code":"tools.call('status'); tools.sleep(5000); return tools.call('status')"}),
+    )?;
+    assert_eq!(first["action"], "status");
+    worker.ack(&first, json!({"state":"running"}))?;
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    // The worker keeps processing other requests while this script waits.
+    let other = worker.ask("fast", "execute", json!({"code":"return 42"}))?;
+    assert_eq!(other["result"], 42);
+    worker.send(json!({"type":"cancel","call_id":"poll"}))?;
+    let stopped = worker.read()?;
+    assert_eq!(stopped["call_id"], "poll");
+    assert_eq!(stopped["type"], "error");
+    assert!(
+        stopped["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled")
+    );
+    Ok(())
+}
+
+#[test]
 fn publication_is_confirmed_and_revision_pinned() -> Result<()> {
     let state = tempfile::tempdir()?;
     let mut w = Worker::start(&state)?;

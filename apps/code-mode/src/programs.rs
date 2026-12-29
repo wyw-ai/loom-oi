@@ -111,7 +111,7 @@ impl Receipt<'_> {
 struct Refusal(Value);
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "request failed: {}", self.0["code"])
+        f.write_str(&sandbox::refusal_message(&self.0["code"]))
     }
 }
 impl std::error::Error for Refusal {}
@@ -165,7 +165,7 @@ impl Host {
                     Ok(mut r) if r["type"] == "error" => {
                         return Err(Refusal(r["error"].take()).into());
                     }
-                    Ok(r) => bail!("request failed: {}", r["error"]["code"]),
+                    Ok(_) => bail!("invalid host response"),
                     Err(mpsc::RecvTimeoutError::Disconnected) => bail!("host gone"),
                     _ => {}
                 }
@@ -614,6 +614,7 @@ impl Host {
         let deadline = Instant::now() + Duration::from_secs(90);
         let program_key = program.to_string();
         let job = sandbox::Execution {
+            temporary,
             cancelled: cancel,
             tools: if temporary {
                 f["context"]["tools"]

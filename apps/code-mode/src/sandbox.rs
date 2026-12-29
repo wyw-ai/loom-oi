@@ -15,9 +15,68 @@ pub struct Execution {
     pub call: Call,
     pub cancelled: Arc<AtomicBool>,
     pub tools: Vec<Value>,
+    pub temporary: bool,
 }
 
 const PARALLEL_IN_FLIGHT: usize = 4;
+const SLEEP_BUDGET_MS: u64 = 15_000;
+
+// Only temporary scripts may pause between observations. Never acquire a tool
+// grant, make a call, or restart an earlier action on the script's behalf.
+fn pause(
+    ms: u64,
+    remaining: &mut u64,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> mlua::Result<()> {
+    let end = Instant::now() + Duration::from_millis(ms);
+    if ms > *remaining || end >= deadline {
+        return Err(mlua::Error::runtime(
+            "tools.sleep budget exhausted. Return the latest state and resume with the original operation id.",
+        ));
+    }
+    *remaining -= ms;
+    loop {
+        let now = Instant::now();
+        if cancelled.load(Ordering::Acquire) || now >= deadline {
+            return Err(mlua::Error::runtime("program cancelled or expired"));
+        }
+        if now >= end {
+            return Ok(());
+        }
+        std::thread::sleep((end - now).min(Duration::from_millis(25)));
+    }
+}
+
+pub fn refusal_message(code: &Value) -> String {
+    // Preserve the stable machine-readable prefix. Never repeat arbitrary host
+    // messages, submitted parameters, routing labels or implementation details.
+    let code = code
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .unwrap_or("REQUEST_FAILED");
+    let hint = match code {
+        "TOOL_NOT_IN_DIRECTORY" => {
+            "Use an exact delegated name from tools.search. Check the session selection if absent."
+        }
+        "TARGET_REQUIRED" | "INVALID_TARGET" => {
+            "Use tools.describe(name).input_schema to choose an exact target. If arguments is required, nest the tool input under arguments."
+        }
+        "INVALID_ARGUMENT" | "INVALID_ARGUMENTS" => {
+            "Check tools.describe(name).input_schema. If it requires arguments, pass {arguments={...}} and keep any routing target outside."
+        }
+        "DELEGATE_DENIED" | "FORBIDDEN" => {
+            "Stop repeating this call. Check the current delegated directory and authorization."
+        }
+        _ => return format!("request failed: \"{code}\""),
+    };
+    format!("request failed: \"{code}\". {hint}")
+}
 
 fn run_parallel(
     batch: Vec<(usize, String, Value)>,
@@ -108,6 +167,31 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
     }
     env.set("input", lua.to_value(input)?)?;
     let tools = lua.create_table()?;
+    if run.temporary {
+        let cancelled = run.cancelled.clone();
+        let mut remaining = SLEEP_BUDGET_MS;
+        tools.set(
+            "sleep",
+            lua.create_function_mut(move |_, args: mlua::MultiValue| {
+                let ms = match (args.front(), args.len()) {
+                    (Some(mlua::Value::Integer(n @ 1..=5000)), 1) => *n as u64,
+                    _ => return Err(mlua::Error::runtime(
+                        "tools.sleep expects one integer in milliseconds, 1 to 5000. Total limit 15000 per execution.",
+                    )),
+                };
+                pause(ms, &mut remaining, &cancelled, until)
+            })?,
+        )?;
+    }
+    let names: std::collections::HashSet<String> = run
+        .tools
+        .iter()
+        .flat_map(|t| [t["name"].as_str(), t["id"].as_str()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    let names = Arc::new(names);
+    let allowed = names.clone();
     let count = Arc::new(AtomicUsize::new(0));
     let single = count.clone();
     let caller = run.call.clone();
@@ -115,6 +199,11 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
     tools.set(
         "call",
         lua.create_function(move |lua, (id, t): (String, Option<Table>)| {
+            if !allowed.is_empty() && !allowed.contains(&id) {
+                return Err(mlua::Error::external(refusal_message(&json!(
+                    "TOOL_NOT_IN_DIRECTORY"
+                ))));
+            }
             let n = single.fetch_add(1, Ordering::Relaxed);
             if n >= 64 || cancelled.load(Ordering::Acquire) || Instant::now() > until {
                 return Err(mlua::Error::runtime("tool budget exhausted"));
@@ -125,13 +214,6 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
     )?;
     let cancelled = run.cancelled.clone();
     let caller = run.call;
-    let names: std::collections::HashSet<String> = run
-        .tools
-        .iter()
-        .flat_map(|t| [t["name"].as_str(), t["id"].as_str()])
-        .flatten()
-        .map(str::to_owned)
-        .collect();
     tools.set(
         "parallel",
         lua.create_function(move |lua, (list, rest): (Table, mlua::MultiValue)| {
@@ -202,12 +284,18 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
         })?,
     )?;
     env.set("tools", tools)?;
-    env.set("wait_for", lua.create_function(|_, x: mlua::Value| Ok(x))?)?;
     let out = lua
         .load(code)
         .set_mode(ChunkMode::Text)
         .set_environment(env)
-        .eval::<mlua::Value>()?;
+        .eval::<mlua::Value>()
+        .map_err(|err| {
+            if run.temporary && err.to_string().contains("(global 'os')") {
+                anyhow::anyhow!("{err}\nos is unavailable. Use tools.sleep(ms) between bounded read-only status checks.")
+            } else {
+                err.into()
+            }
+        })?;
     ensure!(
         !run.cancelled.load(Ordering::Acquire) && Instant::now() <= until,
         "program cancelled or expired"
@@ -225,6 +313,7 @@ mod tests {
     use super::*;
     fn fixture() -> Execution {
         Execution {
+            temporary: true,
             tools: vec![
                 json!({"id":"read"}),
                 json!({"name":"x"}),
@@ -260,6 +349,57 @@ mod tests {
             assert!(execute(code, &json!({}), fixture()).is_err(), "{code}");
         }
     }
+
+    #[test]
+    fn temporary_pause_is_bounded_cancellable_and_does_not_dispatch() -> Result<()> {
+        let mut exec = fixture();
+        exec.call = Arc::new(|_, _, _| panic!("sleep must not dispatch a child"));
+        let start = Instant::now();
+        let value = execute(
+            "assert(os==nil and wait_for==nil); tools.sleep(25); return 7",
+            &json!({}),
+            exec,
+        )?;
+        assert_eq!(value, 7);
+        assert!(start.elapsed() >= Duration::from_millis(25));
+        for args in ["", "0", "-1", "5001", "'3'", "1.5", "1, 2"] {
+            let code = format!("tools.sleep({args})");
+            let err = execute(&code, &json!({}), fixture()).unwrap_err();
+            assert!(err.to_string().contains("tools.sleep expects"), "{err}");
+        }
+        let err = execute("return os.time()", &json!({}), fixture()).unwrap_err();
+        assert!(err.to_string().contains("tools.sleep(ms)"));
+        let mut exec = fixture();
+        exec.temporary = false;
+        assert_eq!(
+            execute("return tools.sleep == nil", &json!({}), exec)?,
+            true
+        );
+
+        let mut left = 2;
+        let cancel = AtomicBool::new(false);
+        let until = Instant::now() + Duration::from_secs(3);
+        pause(1, &mut left, &cancel, until)?;
+        assert_eq!(left, 1);
+        assert!(pause(2, &mut left, &cancel, until).is_err());
+        assert!(pause(1, &mut left, &cancel, Instant::now()).is_err());
+        cancel.store(true, Ordering::Release);
+        assert!(pause(1, &mut left, &cancel, until).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn single_call_checks_the_directory_before_dispatch() {
+        let mut exec = fixture();
+        exec.call = Arc::new(|_, _, _| panic!("unknown name reached the host"));
+        let err = execute("return tools.call('unknown')", &json!({}), exec).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("request failed: \"TOOL_NOT_IN_DIRECTORY\""),
+            "{err}"
+        );
+    }
+
     #[test]
     fn parallel_rejects_invalid_batches_before_any_child_call() {
         for code in [
