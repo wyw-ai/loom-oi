@@ -12,8 +12,8 @@ RUN mkdir loom-core && cd loom-core && git init -q . && \
     (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-core.git 684941cba6c2178a0c99c9930a9eb0e1b2ec114d && exit 0; sleep 3; done; exit 1) && \
     test "$(git rev-parse FETCH_HEAD)" = 684941cba6c2178a0c99c9930a9eb0e1b2ec114d && git checkout -q --detach FETCH_HEAD && rm -rf .git
 RUN mkdir loom-remote-agent && cd loom-remote-agent && git init -q . && \
-    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-remote-agent.git eef4b43695399f6e7c6a23dd082083c3ca753bd8 && exit 0; sleep 3; done; exit 1) && \
-    test "$(git rev-parse FETCH_HEAD)" = eef4b43695399f6e7c6a23dd082083c3ca753bd8 && git checkout -q --detach FETCH_HEAD && rm -rf .git
+    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-remote-agent.git ee5d569962ac923bd13a50782c21156ac3d9f8b1 && exit 0; sleep 3; done; exit 1) && \
+    test "$(git rev-parse FETCH_HEAD)" = ee5d569962ac923bd13a50782c21156ac3d9f8b1 && git checkout -q --detach FETCH_HEAD && rm -rf .git
 COPY go.mod go.sum /src/loom-oi/
 COPY deploy/registry/ /src/loom-oi/deploy/registry/
 COPY deploy/seed/bootstrap.py /src/loom-oi/deploy/seed/
@@ -36,8 +36,8 @@ RUN mkdir -p /dist/oi/scripts && cp /src/loom-oi/deploy/seed/bootstrap.py /src/l
     sed -i 's/\r$//' /dist/oi/scripts/*.py /dist/ra/scripts/*.py
 WORKDIR /src
 RUN mkdir loom-devops-use && cd loom-devops-use && git init -q . && \
-    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-devops-use.git 0af7585313026c33e04ed2ac737521404e911fe9 && exit 0; sleep 3; done; exit 1) && \
-    test "$(git rev-parse FETCH_HEAD)" = 0af7585313026c33e04ed2ac737521404e911fe9 && git checkout -q --detach FETCH_HEAD && rm -rf .git
+    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags https://github.com/wyw-ai/loom-devops-use.git 487011eb93b49dcd540507290fe111d1b75ce6de && exit 0; sleep 3; done; exit 1) && \
+    test "$(git rev-parse FETCH_HEAD)" = 487011eb93b49dcd540507290fe111d1b75ce6de && git checkout -q --detach FETCH_HEAD && rm -rf .git
 WORKDIR /src/loom-devops-use
 RUN test -f host/standard.py && test -f app/app.yaml
 
