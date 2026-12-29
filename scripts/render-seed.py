@@ -12,7 +12,7 @@ REPOS = {
     "core": ("loom-core", "684941cba6c2178a0c99c9930a9eb0e1b2ec114d"),
     "oi": ("loom-oi", "873a4e6e0d535a2a655d9d8d0e8328433f548170"),
     "ra": ("loom-remote-agent", "545b8b7770a830baa543dc7b3f391c6f5e2301c7"),
-    "devops": ("loom-devops-use", "5f812c7c03acedb44c8bdc9b681edce55df424df"),
+    "devops": ("loom-devops-use", "b46ce4cfc9a84ecabc812415fbea73000dddb901"),
 }
 
 
@@ -52,6 +52,7 @@ def render(entry, tag):
         f"COPY {d}/ /src/loom-remote-agent/{d}/" for d in ("src", "vendor", "docs/spec/reference")]
     files[setup / "Dockerfile"] = docker.replace("SOURCES", "\n".join(sources)).replace(
         "DEVOPS_FETCH", devops).replace(
+        "CORE_REV", REPOS["core"][1]).replace("OI_REV", REPOS["oi"][1]).replace(
         "OI_FILES", "\n".join(local_oi) if entry == "oi" else "").replace(
         "RA_FILES", "\n".join(local_ra) if entry == "ra" else "").replace(
         "RA_SCRIPT", "COPY scripts/standard_oi.py /dist/ra/scripts/" if entry == "ra" else
