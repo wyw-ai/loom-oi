@@ -136,7 +136,7 @@ def grant(app, actions, credential="OI_ACCESS"):
 
 def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
              redis_url, database_url="", port=25220, workspace=None, extra_config=None,
-             processes=None):
+             processes=None, executor=False):
     """Start an owned OIS/OIC pair and return a private RA connection file."""
     state, bundle = Path(state).resolve(), Path(bundle).resolve(strict=True)
     manifest = Path(devops_app).resolve(strict=True)
@@ -190,6 +190,28 @@ def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
     keys = json.loads(save(state / "identity.json", dict(
         realm="oi-" + secrets.token_hex(8), **{n: secrets.token_hex(32) for n in names}),
         required=completed))
+    extensions = {}
+    if executor:
+        # Only the installed runtime image can provide extra channel and access
+        # policies. Catalog items, mounted delivery files and callers cannot.
+        sys.path.insert(0, "/opt/devops")
+        from host import seed_apps, seed_stack
+        services = state.parent / "services"
+        services.mkdir(mode=0o700, exist_ok=True)
+        if services.resolve() != services:
+            raise RuntimeError("Invalid service directory")
+        root = state.parent / "devops"
+        apps = seed_apps.oi_profile(root, keys["realm"])
+        extensions = seed_stack.oi_profile(root, keys["realm"])
+        for row in apps["grants"]:
+            if row["app"] not in reserved:
+                grants.append(grant(row["app"], row["actions"]))
+        for row in extensions["grants"]:
+            if "channel" in row:
+                grants.append(row)
+            elif row["app"] not in reserved:
+                grants.append(grant(row["app"], row["actions"]))
+        configs = {**apps["app_config"], **extensions["app_config"], **configs}
     server = dict(
         version=1, state_dir="./ois",
         server=dict(listen=f"127.0.0.1:{port}", public_url=url, data_file="./ois/catalog.json"),
@@ -204,10 +226,14 @@ def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
                   **(dict(database_env="OI_DATABASE") if database_url else {}),
                   peers=dict(ra=dict(key_env="OI_LINK_KEY", consumer_token_env="OI_ACCESS"))),
         instance_grants=grants)
+    for channel, policy in extensions.get("channels", {}).items():
+        if channel in server["channels"]:
+            raise RuntimeError("Duplicate executor channel")
+        server["channels"][channel] = policy
     pin(state / "ois.yaml", server, completed)
     env = child_env()
     ois, _ = launch(stack, state, bundle, "ois", dict(
-        env, OI_REDIS=redis_url, OI_DATABASE=database_url, **{n:keys[n] for n in names}))
+        env, OI_REDIS=redis_url, OI_DATABASE=database_url, **extensions.get("env", {}), **{n:keys[n] for n in names}))
     identity = wait_for(ois, lambda: request(url, "/.well-known/loom-oi")["instance_id"], "OIS")
     ref = instance("loom-devops")
     policy = state / "devops-binding.json"
@@ -406,6 +432,7 @@ def healthy(state, port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["serve", "check"])
+    parser.add_argument("--executor", action="store_true")
     parser.add_argument("--state", type=Path, default=Path("/state/oi"))
     parser.add_argument("--port", type=int, default=25220)
     parser.add_argument("--bundle", type=Path, default=Path("/opt/oi/bundle"))

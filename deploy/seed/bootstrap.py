@@ -133,13 +133,14 @@ def run(role):
     if role == "oi":
         credentials = json.loads((STATE / "oi-services.json").read_text("utf8"))
         os.environ["LOOM_OI_DATABASE_URL"] = f"postgresql://oi:{credentials['oi']}@db:5432/oi"
-        cmd = ["/opt/oi/scripts/seed.py", "serve"]
+        cmd = ["/opt/oi/scripts/seed.py", "serve", "--executor"]
         if extra:
             cmd += ["--extra-config", str(extra)]
     elif role == "devops":
         credentials = json.loads((PRIVATE / "credentials.json").read_text("utf8"))
         os.environ["LOOM_SEED_PG_ADMIN_URL"] = f"postgresql://postgres:{credentials['postgres']}@db:5432/postgres"
         os.environ["LOOM_DEVOPS_DATABASE_URL"] = f"postgresql://devops:{credentials['devops']}@db:5432/devops"
+        os.environ["LOOM_LOCAL_RECIPES"] = "/opt/devops/catalog/seed.json"
         cmd = ["host/standard.py", "serve", "--root", "/state/devops", "--config", "/state/seed.json"]
     else:
         raise ValueError("Unknown seed role")
