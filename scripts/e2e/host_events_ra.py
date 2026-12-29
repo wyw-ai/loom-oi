@@ -11,10 +11,16 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from sdk_ra import instance_ref
+
 
 APPS = {"wechat": ("sender", "emit"), "today-use": ("receiver", "record_message"),
         "rules": ("receiver", "listen")}
-SOURCE = {"channel": "ra-main", "app": "remote-agent", "action": "call_agent"}
+SOURCE = {"channel": "ra-main", "app": "remote-agent", "action": "dispatch"}
+
+
+def ref(app):
+    return instance_ref(APPS[app][0], APPS[app][0], app)
 
 
 def worker(app, log):
@@ -46,7 +52,7 @@ def worker(app, log):
                      event_id=msg["id"], payload={"sender": "alice", "content": msg["text"]})
             else:
                 send(type="subscribe", call_id=child, parent_call_id=call,
-                     service="wechat", event="message_received")
+                     instance_ref=ref("wechat"), event="incoming")
         elif kind == "event":
             assert app == "rules" and frame["subscription_id"]
             msg = frame["payload"]
@@ -56,7 +62,7 @@ def worker(app, log):
                 continue
             child = "rule-" + frame["event_id"]
             pending[child] = call
-            send(type="request", target="service", service="one", action="call_agent",
+            send(type="request", target="instance", instance_ref=instance_ref("ra-main","ra","remote-agent"), action="dispatch",
                  expected_source=SOURCE, call_id=child,
                  input={"content": msg["content"], "occasion_key": msg["sender"]})
         elif kind in ("result", "error"):
@@ -68,28 +74,29 @@ def worker(app, log):
             raise RuntimeError(kind)
 
 
-def configure(config, env):
+def configure(config, env, remote):
     for host in ("sender", "receiver"):
         credential = "CHANNEL_" + host.upper()
         env[credential] = secrets.token_hex(32)
         config["channels"][host] = {"expected_host_id": host, "credential_env": credential}
     config["channels"]["receiver"]["app_consumers"] = {
-        "rules": {"credential_env": "SDK_CONSUMER", "services": ["wechat", "one"]}}
+        "rules": {"credential_env": "SDK_CONSUMER", "instances": [ref("wechat"), remote]}}
     for app, (host, action) in APPS.items():
-        config["services"][app] = {"access": {"credential_env": "SDK_CONSUMER"},
-            "actions": [{"name": action, "source": {"channel": host, "app": app, "action": action}}]}
-    config["services"]["wechat"]["events"] = [{"name": "message_received",
-        "source": {"channel": "sender", "app": "wechat", "event": "incoming"}}]
+        grant = {"channel":host, "app":app, "access":{"credential_env":"SDK_CONSUMER"},
+                 "actions":[action]}
+        if app=="wechat":
+            grant["events"] = ["incoming"]
+        config["instance_grants"].append(grant)
     config["subscriptions"] = {"wechat-to-today": {
-        "source": {"service": "wechat", "event": "message_received"},
-        "target": {"service": "today-use", "action": "record_message"},
+        "source": {"instance_ref": ref("wechat"), "event": "incoming"},
+        "target": {"instance_ref": ref("today-use"), "action": "record_message"},
         "credential_env": "SDK_CONSUMER", "input_mapping": {"text": "content"}}}
-    # A different, valid consumer with access to HOME but not to either event.
-    env["HOME_ONLY"] = secrets.token_hex(32)
-    config["services"]["home"]["access"] = {"credential_env": "HOME_ONLY"}
+    env["RECORD_ONLY"] = secrets.token_hex(32)
+    config["instance_grants"].append({"channel":"receiver","app":"today-use",
+        "actions":["record_message"],"access":{"credential_env":"RECORD_ONLY"}})
 
 
-def verify(oic, stack, path, env, url, ra, catalog):
+def verify(oic, stack, path, env, url, ra, catalog, remote):
     from oi_onboarding_e2e import request
     from oi_workspace_e2e import eventually, launch, write
 
@@ -126,28 +133,31 @@ def verify(oic, stack, path, env, url, ra, catalog):
             if app == "wechat":
                 manifest["events"] = {"incoming": {"payload_schema": schema("sender", "content")}}
             write(app_file, manifest)
-            subprocess.run(ctl + ["load", str(app_file)], env=local, check=True,
+            subprocess.run(ctl + ["install", str(app_file), "--run"], env=local, check=True,
                            stdout=subprocess.PIPE, timeout=15)
 
     bearer = env["SDK_CONSUMER"]
-    eventually(lambda: sum(s["ready"] for s in request(catalog, token=bearer)["services"]) == 4)
-    assert len(request(catalog, token=env["HOME_ONLY"])["services"]) == 1
-    listing = request(url + "/api/v1/exec", {"service": "home", "action": "list_directory",
-        "expected_source": {"channel": "ra-main", "app": "ra-home", "action": "list_directory"},
-        "arguments": {"path": "."}}, env["HOME_ONLY"])
-    assert listing["result"]["items"] == ["agents/a/agent.yaml"]
+    eventually(lambda: sum(s["ready"] for s in request(catalog, token=bearer)["instances"]) == 4)
+    assert len(request(catalog, token=env["RECORD_ONLY"])["instances"]) == 1
+
+    catalog_rows = {r["id"]:r for r in request(catalog, token=bearer)["instances"]}
 
     def invoke(app, **args):
-        return request(url + "/api/v1/exec", {"service": app, "action": APPS[app][1],
+        row = catalog_rows[ref(app)]
+        action, = row["actions"]
+        assert action["name"] == APPS[app][1]
+        return request(url + "/api/v1/exec", {"instance_ref": row["id"], "action": action["name"],
+                                              "expected_source": action["source"],
+                                              "expected_revision":row.get("revision",""),
                                               "arguments": args}, bearer)["result"]
 
     def stream(name, event, token):
-        query = f"/api/v1/consumer/events?service={name}&event={event}"
+        query = f"/api/v1/consumer/events?instance_ref={name}&event={event}"
         return urlopen(Request(url + query, headers={"Authorization": "Bearer " + token}), timeout=12)
 
     assert invoke("rules")["subscription_id"]
     ordinary, failure = "good morning", "startup error on Windows"
-    with stream("one", "run_completed", bearer) as runs:
+    with stream(remote, "run_completed", bearer) as runs:
         assert not invoke("wechat", id="msg-1", text=ordinary)["duplicate"]
         eventually(lambda: entries("today-use") and entries("rules"))
         assert entries("today-use") == [{"text": ordinary}]
@@ -163,9 +173,9 @@ def verify(oic, stack, path, env, url, ra, catalog):
         completion = next(json.loads(line[6:]) for line in runs if line.startswith(b"data: "))
         assert completion["payload"] == {"status": "completed"}
 
-    for name, event in (("wechat", "message_received"), ("one", "run_completed")):
+    for name, event in ((ref("wechat"), "incoming"), (remote, "run_completed")):
         try:
-            with stream(name, event, env["HOME_ONLY"]):
+            with stream(name, event, env["RECORD_ONLY"]):
                 raise AssertionError("unauthorized event stream opened")
         except HTTPError as error:
             with error:

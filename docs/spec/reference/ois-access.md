@@ -60,13 +60,13 @@ OIS 定义宿主怎样接入并使用能力。独立 OIC 与嵌入式 Go 宿主�
 | 用途 | 通道 | 实例 | Action |
 | --- | --- | --- | --- |
 | 读取项目文件 | `windows` | `files-a` | `read_file` |
-| 发起交办 | `ra-main` | `remote-agent` | `call_agent` |
+| 发起交办 | `ra-main` | `remote-agent` | `dispatch` |
 
 - **RA 消费文件工具。** RA 的 SDK 在通信域 `office` 中向 `ois-office` 发起调用。根据授权目录附带预期来源与稳定资源键 `channel:windows`。OIS 复核后由当前持有者派发。RA 根据原请求将结果归回 ToolCall。详见[Windows 重连](../architecture/host-events.md#ownership)。
-- **应用调用 RA。** 逻辑通道 `ra-main` 绑定已配对的端点 `ra-a`。RA 经 SDK 登记 `remote-agent` 实例和获准开放的处理函数。OIS 将其发布为 `remote-agent.call_agent`。规则应用照常调用该成员，OIS 按实际发起方授权并向 `ra-a` 投递。此处 RA 为入口固定目标 Agent，调用方只传 `content` 与可选 `occasion_key`。RA 自行选择 Session。此例的成功条件是 RA 已可靠保存投递，后续 Run 单独推进。
+- **应用调用 RA。** 逻辑通道 `ra-main` 绑定已配对的端点 `ra-a`。RA 经 SDK 登记 `remote-agent` 实例和获准开放的处理函数。OIS 将其发布为 `remote-agent.dispatch`。规则应用照常调用该成员，OIS 按实际发起方授权并向 `ra-a` 投递。此处 RA 为入口固定目标 Agent，调用方只传 `content` 与可选 `occasion_key`。RA 自行选择 Session。此例的成功条件是 RA 已可靠保存投递，后续 Run 单独推进。
 - **宿主发布事件。** 只有显式登记、获准发布并经 OIS 授权的事件投影才可供其他订阅者读取。调用某个 Action 的权限不授予读取宿主私有历史、其他调用回执或内部事件流的权限。
 
-其他管理 Action 和受限动态入口见 [remote-agent 接入契约](remote-agent.md)。`ra-home` 文件入口与这些成员分别授权。OIS 无需解析 Agent、场合或 Session。将 `remote-agent` 换成第三方程序，沿用同样的登记、授权和投递机制。每个应用自行定义所提供操作的完成条件。
+其他管理 Action 和受限动态入口见 [remote-agent 接入契约](remote-agent.md)。项目文件与 RA 定义分离。OIS 无需解析 Agent、场合或 Session。将 `remote-agent` 换成第三方程序，沿用同样的登记、授权和投递机制。每个应用自行定义所提供操作的完成条件。
 
 <a id="caller"></a>
 
@@ -99,7 +99,7 @@ OIS 定义宿主怎样接入并使用能力。独立 OIC 与嵌入式 Go 宿主�
 3. **只派发一次。** 处理方先为子请求登记独立身份、相同父请求下的执行位置和实际绑定，再按当前授权调用目标。两种路径互斥。跨域时由发起端使用它在目标域已有的身份，目标 OIS 独立核验。原域执行器不取得目标域凭据。委托到期、取消或撤销后停止新派发。
 4. **按原路径归还。** 派发前核对输入和预期结果的共享范围，返回时再次核对实际材料能否交给执行实例与最终接收人。无法确认时拒绝传递。子结果仅恢复等待它的执行，父结果独立交付。原宿主与执行器均可按父子关系核对状态。已派发但结果不明时按原请求核对，不能改走另一条路径再执行。
 
-例如 RA 在两个 OIS 中分别选了工具，执行器位于 A，待读文件位于 B。A 把受限子请求送回原 RA，RA 用当次目录和授权经 B 调用文件服务。若文件不得交给 A 上的实例处理，RA 必须在调取前阻止这次委托。该回调只接续原执行，不调用 `remote-agent.call_agent`，不启动新的 Agent Run。
+例如 RA 在两个 OIS 中分别选了工具，执行器位于 A，待读文件位于 B。A 把受限子请求送回原 RA，RA 用当次目录和授权经 B 调用文件服务。若文件不得交给 A 上的实例处理，RA 必须在调取前阻止这次委托。该回调只接续原执行，不调用 `remote-agent.dispatch`，不启动新的 Agent Run。
 
 **同一 OIS 的回调并发。** 发起端处理回调时可能再经同一个 OIS 调用普通 App。每个 OIS 副本为这类调用保留普通分派能力。当前实现同时接纳最多 4 个由 Core 原生调用且在 `delegate_actions` 中登记的父调用。达到上限后，新父调用在派发前收到 `CAPACITY_EXCEEDED`。已接纳的父调用仍按原期限等待结果。父调用结束后，额外的分派协程处理完手头任务就退出。见[并发回调测试](../../../internal/ois/native_test.go)。
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3540 1992" role="img" aria-labelledby="diagramTitle diagramDesc" lang="zh-CN">
 <title id="diagramTitle">目标架构 · 统一接入 OIS 的两种宿主</title>
-<desc id="diagramDesc">Remote Agent 与独立 OIC 都用 OIC SDK 接入。前者通过自身 Core 直连目标 OIS 的 Redis Streams，可登记入口并消费工具。后者复用 WS/WSS。外部客户端仍可用 HTTP、MCP 或 SSE。OIS 按授权和固定绑定处理命令，由持有目标通道的实例通过 WS 或 WSS 交给 OIC。微信应用经 OIC 发布事件。OIS 根据订阅分别调用 Today Use 已有 Action、向原生订阅的规则应用投递事件。规则命中后沿 OIC 调用 one.call_agent，RA 可靠收件后交回结果。</desc>
+<desc id="diagramDesc">Remote Agent 与独立 OIC 都用 OIC SDK 接入。前者通过自身 Core 直连目标 OIS 的 Redis Streams，可登记入口并消费工具。后者复用 WS/WSS。外部客户端仍可用 HTTP、MCP 或 SSE。OIS 按授权和固定绑定处理命令，由持有目标通道的实例通过 WS 或 WSS 交给 OIC。微信应用经 OIC 发布事件。OIS 根据订阅分别调用 Today Use 已有 Action、向原生订阅的规则应用投递事件。规则命中后沿 OIC 调用 remote-agent.dispatch，RA 可靠收件后交回结果。</desc>
 <defs><style>text{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,sans-serif;text-rendering:geometricPrecision}.mono{font-family:Consolas,"Microsoft YaHei",monospace}.flow{fill:none;stroke-width:4.6;stroke-linecap:round}.flow.r{stroke-dasharray:13 9}</style>
 <marker id="arrow-c" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#165CC7"/></marker>
 <marker id="arrow-r" markerUnits="userSpaceOnUse" viewBox="0 0 20 20" markerWidth="20" markerHeight="20" refX="17.5" refY="10" orient="auto"><path d="M0 0 L20 10 L0 20 L5 10 Z" fill="#B0550A"/></marker>
@@ -277,7 +277,7 @@
 <text x="3278" y="1564" font-size="34" font-weight="710" text-anchor="middle" fill="#102D4D" >规则 OIApp</text>
 <text x="3278" y="1625" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >订阅微信消息并执行规则</text>
 <text x="3278" y="1668" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >命中后主动上报</text>
-<text x="3278" y="1711" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >新的 call_agent 请求</text>
+<text x="3278" y="1711" font-size="25" font-weight="500" text-anchor="middle" fill="#415B77" >新的 dispatch 请求</text>
 </g>
 <!-- Data flow. Each line crosses exactly one component boundary. -->
 <g id="ra-command-0" class="edge">
@@ -539,7 +539,7 @@
 <g id="call-agent-0" class="edge">
 <path d="M750 1680H460" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
 <circle cx="750" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
-<text x="605" y="1665" font-size="24" font-weight="650" text-anchor="middle" fill="#B92B69" >one.call_agent</text>
+<text x="605" y="1665" font-size="24" font-weight="650" text-anchor="middle" fill="#B92B69" >dispatch</text>
 </g>
 <g id="call-agent-1" class="edge">
 <path d="M1170 1680H1050" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
@@ -564,7 +564,7 @@
 <g id="call-agent-5" class="edge">
 <path d="M3095 1680H2937" class="flow x" stroke="#B92B69" marker-end="url(#arrow-x)" />
 <circle cx="3095" cy="1680" r="6" fill="white" stroke="#B92B69" stroke-width="3.5"/>
-<text x="3016" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >call_agent</text>
+<text x="3016" y="1665" font-size="21" font-weight="650" text-anchor="middle" fill="#B92B69" >dispatch</text>
 </g>
 <g id="accepted-0" class="edge">
 <path d="M460 1748H750" class="flow r" stroke="#B0550A" marker-end="url(#arrow-r)" />

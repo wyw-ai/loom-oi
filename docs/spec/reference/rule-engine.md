@@ -35,7 +35,7 @@ RA Chat 插件负责身份自动绑定、默认收件订阅、提及和回复识
 
 ### 固定 RA 入口
 
-管理员在站点来源中设置 `deployment`、`receiver` 和 `ra_target`，在固定目标 `targets[]` 上设置 `mode: ra`。部署标识取与 RA 相同的 Chat 签发方，`ra_target` 必须等于固定实例引用。只允许指向已绑定到该接收 Agent 的 `call_agent`，规则参数不能选择另一个 Agent 或传入私有 Session ID。交办仅带消息定位和 `occasion_key = ["chat", deployment, scope_id]`。RA 将目标、调用身份和场合共同用于私有会话复用。切换交办方后不能假设沿用旧 Session，仍按群历史接续。
+管理员在站点来源中设置 `deployment`、`receiver` 和 `ra_target`，在固定目标 `targets[]` 上设置 `mode: ra`。部署标识取与 RA 相同的 Chat 签发方，`ra_target` 必须等于固定实例引用。只允许指向已绑定到该接收 Agent 的 `dispatch`，规则参数不能选择另一个 Agent 或传入私有 Session ID。交办仅带消息定位和 `occasion_key = ["chat", deployment, scope_id]`。RA 将目标、调用身份和场合共同用于私有会话复用。切换交办方后不能假设沿用旧 Session，仍按群历史接续。
 
 同一接收身份、部署、群、消息和固定目标只应产生一次有效交办。原请求失去回复时仅用同一 OIC 调用标识、同一输入，在复核权限后重试。固定入口仅返回 `delivery_id`，不能据此推断推理完成或已有回信。没有状态查询与撤销能力时保留不确定结果。One 的注意力入口另有查询、撤销与复查协议，沿用下文的用途和原决定。跨执行器交接仍须按[接手契约](#handoff)核对，不能依赖跨实例自动去重。
 

@@ -159,21 +159,19 @@ flowchart LR
     C["获授权的调用方"] -->|实例成员与参数| S["OIS 核验身份、来源和绑定"]
     S -->|Core 定向命令| A["RA 内嵌 OIC SDK"]
     A -->|remote-agent| M["RA 管理 Action"]
-    A -->|ra-home| F["受限文件视图"]
-    R["当前 Run 的 loom.self"] --> V["RA 资源校验与应用"]
+    R["本机 Run 与可信身份"] --> M
+    M --> V["RA 资源校验与应用"]
     W["WebUI 经 RA API"] --> V
-    M -->|配置修改| V
-    F -->|路径映射与字段差异| V
     V -->|定义、修订、变更记录| P[("RA PostgreSQL")]
 ```
 
-上图只画修改定义的请求。RA 核验目标、可改字段与可委托范围，按资源修订一次提交，回执沿原调用返回。OIS 的绑定修订防止换来源，RA 的 `expected_revision` 防止覆盖业务资源，两者独立。即使发起方和提供方在同一部署，跨实例调用仍经 OIS 授权。Agent 内置自我管理直接由 RA 受理，断开 OIS 后仍可修改获准的自身字段。
+上图只画修改定义的请求。RA 核验目标、可改字段与可委托范围，按资源修订一次提交，回执沿原调用返回。OIS 的绑定修订防止换来源，RA 预览时记录的资源修订防止覆盖业务资源，两者独立。即使发起方和提供方在同一部署，跨实例调用仍经 OIS 授权。Agent 内置自我管理直接由 RA 受理，断开 OIS 后仍可修改获准的自身字段。
 
 RA 在自身事务内一并记录收件、业务结果或可恢复待办及 Core 待发回执。OIS 在自己的事务中保存调用和下游请求关联。稳定请求标识按可信主体和目标实例隔离，重投先核对原来源、目标、操作和参数。相同请求在另一副本只返回既有状态，不能因已成功提交使原修订变旧而重新应用。异参复用被拒绝。结果不明时[核对原调用](../reference/ois-access.md)，不经另一入口盲目重试。
 
 ### 规则应用调用已发布的 Agent 入口
 
-规则引擎作为普通 OIApp 独立订阅微信事实，按应用自己的规则判断。命中后使用已发布的 `remote-agent.call_agent`。对 OIS 而言，这是一次普通实例调用。下图与[同一宿主的双向绑定示例](../reference/ois-access.md#ra-entry)使用相同来源。
+规则引擎作为普通 OIApp 独立订阅微信事实，按应用自己的规则判断。命中后使用已发布的 `remote-agent.dispatch`。对 OIS 而言，这是一次普通实例调用。下图与[同一宿主的双向绑定示例](../reference/ois-access.md#ra-entry)使用相同来源。
 
 同一条链路也能处理官方 Chat OIApp 经 OIC 发布的观察。目标 [规则引擎](../reference/rule-engine.md)可在命中前按实例调用已发布的 Code Mode 程序，收回判断，再由引擎核权并提交意图。已知身份和引用可直接核实。需要取证或判断的程序按[固定依赖和预算](../reference/rule-engine.md#evidence)调用 `media-use`、`model-use`。Chat 的公开 RPC 通知到 Chat App 为止，OIS 不读 Chat 的私有事件库。已由直接收件路径负责的消息不再从规则自动交办。[等 Hansion 回复接口设计](../goals/host-events.md#hansion-reply)
 
@@ -185,13 +183,13 @@ sequenceDiagram
     participant X as OIS Redis
     participant A as RA 内的 Core 与 OIC SDK
     participant R as RA 入口
-    R->>A: 注册固定目标的 remote-agent.call_agent
+    R->>A: 注册固定目标的 remote-agent.dispatch
     A->>X: 登记能力与修订
     X->>S: 核实 ra-main 绑定的端点 ra-a
-    S->>S: 按发布规则关联 remote-agent.call_agent
+    S->>S: 按发布规则关联 remote-agent.dispatch
     S-->>X: 返回登记结果
     X-->>A: 确认有效登记
-    W->>B: 调用 remote-agent.call_agent（content、可选 occasion_key）
+    W->>B: 调用 remote-agent.dispatch（content、可选 occasion_key）
     B->>S: WS 上报调用及可信来源
     S->>S: 核权并保存原调用与目标绑定
     S->>X: 向 ra-a 发出命令

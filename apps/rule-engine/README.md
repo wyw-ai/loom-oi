@@ -80,7 +80,7 @@ sources:
     deployment: lab-chat
     ra_target: inst-test
 targets:
-  - {instance_ref: inst-test, action: call_agent, channel: ra-main, app: remote-agent, mode: ra}
+  - {instance_ref: inst-test, action: dispatch, channel: ra-main, app: remote-agent, mode: ra}
 ```
 
 ```json
@@ -92,7 +92,7 @@ targets:
     "params": {"after_position":18,"mention":{"issuer":"ra.lab","subject":"test"},"required_terms":["复现"]},
     "handler": {"builtin":"message","revision":"1"},
     "effects": ["ignore","observe","wait","call_agent"],
-    "target": {"instance_ref":"inst-test","action":"call_agent"}
+    "target": {"instance_ref":"inst-test","action":"dispatch"}
   }
 }
 ```
@@ -119,3 +119,8 @@ targets:
 同一受限实例发布 `call_agent`、`get_attention` 和 `revoke_attention`，分别调用同机 `POST /internal/attention`、`/internal/attention/status` 和 `/internal/attention/revoke`。使用到期复查时在 One 的对应目的下增加 `question`（原提问消息 ID）和 `author`（预期答复者的完整 issuer 与 subject）。`delivery_id` 只确认收件。`receipt.state=completed` 表示 RA 已处理，`receipt.ra` 提供运行、投递和事件编号。工具结果只给出受信回执引用。混合输入不将整轮工具归因于某一条决定。外发、对方收到和履约仍需相应的独立证据。
 
 Worker 在整个生命周期独占与数据库同目录的 .owner 文件。换进程时先停原实例，保留同一账本、逻辑管理身份及受信实例绑定。新进程从持久游标、待办和原决定继续。并发占用和身份变更会被拒绝。此互斥只覆盖同一可锁定文件，不能防止独立复制的两个站同时写入。跨站切换须由部署侧先隔离旧执行者，当前联验不证明跨机故障自动接手。旧版没有派发记录的决定不推断新增重试或撤销权。
+
+
+## 已有 RA 直连规则升级
+
+先备份规则配置与账本并验证可恢复，停对应 worker。确认 RA 固定入口和 OIS 发布已切到 `dispatch`。在仓库根目录运行 `python apps/rule-engine/migrate_ra.py --config <OIC配置>` 核对变更，确认后加 `--apply`。仅转换明确绑定到该接收方的 RA 直连目标。规则的 `call_agent` 决策和 One 的独立入口保持原义。已尝试但未确认的交付应核对原回执，避免重复发送。

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -10,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rule_engine import Rules, material
+from rule_engine import Rules, material, dump, key
+from migrate_ra import migrate
 
 SCOPE = {"instance_ref": "inst-chat-a", "event": "message_received", "view_id": "jev", "scope_id": "api"}
 AUTHOR = {"issuer": "chat.local", "subject": "hansion"}
@@ -77,7 +79,7 @@ class Trial(unittest.TestCase):
             return {
                 "instances": [
                     dict(row("inst-chat-a", "chat", ["get_message", "read_history"]), events=events),
-                    row("inst-one-a", "one", ["call_agent", "get_attention", "revoke_attention"]),
+                    row("inst-one-a", self.config["targets"][0]["app"], [self.config["targets"][0]["action"], "get_attention", "revoke_attention"]),
                     row("model-use", "model-use", ["evaluate_signal", "get_operation"]),
                 ]
             }
@@ -91,7 +93,7 @@ class Trial(unittest.TestCase):
             self.subscribed.append(None)
             return {}
         self.assertEqual((f["type"], f["target"]), ("request", "instance"))
-        app = {"inst-chat-a": "chat", "inst-one-a": "one", "model-use": "model-use"}[f["instance_ref"]]
+        app = {"inst-chat-a": "chat", "inst-one-a": self.config["targets"][0]["app"], "model-use": "model-use"}[f["instance_ref"]]
         self.assertEqual(f["expected_source"], {"channel": "c", "app": app, "action": f["action"]})
         if f["action"] == "get_message":
             if f["input"]["message_id"] == "v8":
@@ -117,12 +119,14 @@ class Trial(unittest.TestCase):
             )
         if f["instance_ref"] == "model-use":
             return self.signal(f)
-        self.assertEqual(f["action"], "call_agent")
+        self.assertEqual(f["action"], "dispatch" if self.config["targets"][0].get("mode") == "ra" else "call_agent")
         self.assertEqual(set(f["input"]), {"content", "occasion_key"})
         self.deliveries.append(f)
         self.wakes.append(f["input"]["occasion_key"])
         if self.lost:
             raise TimeoutError()
+        if f["action"] == "dispatch":
+            return {"delivery_id": "delivered", "operation_id": "delivered", "status": "accepted"}
         return {"delivery_id": "delivered"}
 
     def call(self, name, **args):
@@ -166,10 +170,10 @@ class Trial(unittest.TestCase):
         self.config["sources"][0].update(
             receiver={"issuer": "ra.lab", "subject": "test"}, deployment="chat-main", ra_target="inst-one-a"
         )
-        self.config["targets"][0]["mode"] = "ra"
+        self.config["targets"][0].update(mode="ra", app="remote-agent", action="dispatch")
         params = {"after_position": 15, "required_terms": ["next_cursor"]}
         params.update(kwargs)
-        return dict(SPEC, params=params, handler={"builtin": "message", "revision": "1"})
+        return dict(SPEC, target=dict(SPEC["target"], action="dispatch"), params=params, handler={"builtin": "message", "revision": "1"})
 
     def test_group_filters_no_reply_or_author_and_reject_own_echo(self):
         rule = self.message_rule()
@@ -215,7 +219,7 @@ class Trial(unittest.TestCase):
         spec = self.message_rule()
         other = dict(self.config["targets"][0], instance_ref="inst-other")
         self.config["targets"].append(other)
-        switched = dict(spec, target={"instance_ref": "inst-other", "action": "call_agent"})
+        switched = dict(spec, target={"instance_ref": "inst-other", "action": "dispatch"})
         with self.assertRaisesRegex(ValueError, "not bound"):
             self.rules.validate(switched)
         self.config["targets"][0].pop("mode")
@@ -238,6 +242,8 @@ class Trial(unittest.TestCase):
         self.assertEqual(self.state()["history_position"], 16)
         results = self.call("list_decisions")["items"]
         self.assertEqual(sorted(d["status"] for d in results), ["coalesced", "delivered"])
+        admitted = next(d["receipt"] for d in results if d["status"] == "delivered")
+        self.assertEqual(admitted, {"status": "accepted", "operation_id": "delivered", "delivery_id": "delivered"})
         self.assertFalse(self.state()["pending_confirmation"])
         self.restart()
         self.accept("one", "two", "replay")
@@ -271,6 +277,110 @@ class Trial(unittest.TestCase):
         self.assertEqual(self.deliveries[0], self.deliveries[1])
         self.assertEqual(self.decisions()[0]["status"], "delivered")
         self.assertFalse(self.state()["pending_confirmation"])
+
+    def legacy_ra_state(self, delivery):
+        rule = self.message_rule()
+        self.call("apply_rule", request_id="first", spec=rule)
+        self.history = [MSG]
+        self.lost = delivery == "lost"
+        if delivery == "staged":
+            self.rules.send = lambda *args: None
+        self.rules.tick()
+        config = self.config
+        target = config["targets"][0]
+        target["action"] = rule["target"]["action"] = "call_agent"
+        before, = self.decisions()
+        # A transport change must not change decision IDs, inference keys
+        # or logical wake keys recorded by the previous worker.
+        src = config["sources"][0]
+        identity = {k: src[k] for k in ("instance_ref", "view_id", "scope_id", "receiver", "deployment")}
+        self.assertEqual(before["decision_id"], key(identity, MSG["message_id"], rule["purpose_ref"], rule["target"]))
+        self.assertEqual(self.rules.one("SELECT request FROM ra_wakes")[0],
+                         key("chat", src["deployment"], src["receiver"], src["scope_id"],
+                             MSG["message_id"], target["instance_ref"], "call_agent"))
+        with self.rules.db:
+            self.rules.db.execute("UPDATE rules SET spec=?", (dump(rule),))
+            self.rules.db.execute("UPDATE dispatch SET binding=?", (dump(target),))
+            self.rules.db.execute("UPDATE decisions SET receipt=? WHERE status='delivered'",
+                                  (dump({"delivery_id": "delivered"}),))
+        path = Path(config["db"]).with_suffix(".json")
+        config["targets"].append({"app": "one-attention", "channel": "one",
+                                  "instance_ref": "one", "action": "call_agent"})
+        path.write_text(dump({"app_config": {"rule-engine": config}}), encoding="utf8")
+        self.rules.db.close()
+        return path
+
+    def test_ra_upgrade_preserves_ack_history_and_effect_and_does_not_redeliver(self):
+        path = self.legacy_ra_state("delivered")
+        earlier = path.read_bytes()
+        self.assertEqual(migrate(path)["rules"], 1)
+        self.assertEqual(path.read_bytes(), earlier)
+        result = migrate(path, apply=True)
+        self.assertEqual(result["status"], "migrated")
+        self.assertEqual((Path(result["backup"]) / "config").read_bytes(), earlier)
+        self.assertEqual(migrate(path, apply=True)["status"], "current")
+        self.config = json.loads(path.read_bytes())["app_config"]["rule-engine"]
+        self.assertEqual(self.config["targets"][1]["action"], "call_agent")
+        self.restart()
+        state = self.state()
+        self.assertEqual(state["spec"]["target"]["action"], "dispatch")
+        self.assertIn("call_agent", state["spec"]["effects"])
+        self.assertEqual((state["history_position"], state["revision"]), (16, 1))
+        self.accept("zero", "one", "delayed")
+        while self.rules.tick():
+            pass
+        self.assertEqual(len(self.wakes), 1)
+        self.assertEqual(self.decisions()[0]["receipt"], {"delivery_id": "delivered"})
+
+    def test_ra_upgrade_revalidates_only_unattempted_work(self):
+        path = self.legacy_ra_state("staged")
+        result = migrate(path, apply=True)
+        self.assertEqual(result["staged"], 1)
+        self.config = json.loads(path.read_bytes())["app_config"]["rule-engine"]
+        self.restart()
+        self.poll()
+        self.assertEqual([f["action"] for f in self.deliveries], ["dispatch"])
+        self.assertEqual(self.decisions()[0]["receipt"]["status"], "accepted")
+
+    def test_ra_upgrade_never_retries_after_lost_ack(self):
+        path = self.legacy_ra_state("lost")
+        self.assertEqual(migrate(path, apply=True)["unconfirmed"], 1)
+        self.config = json.loads(path.read_bytes())["app_config"]["rule-engine"]
+        self.lost = False
+        self.restart()
+        self.accept("zero", "one", "duplicate")
+        self.poll()
+        self.assertEqual(len(self.wakes), 1)
+        self.assertEqual(self.decisions()[0]["status"], "unknown")
+        self.assertFalse(self.decisions()[0]["reconciliation"]["pending"])
+
+    def test_ra_upgrade_holds_worker_lease_and_preserves_other_yaml(self):
+        if not importlib.util.find_spec("yaml"):
+            self.skipTest("requires PyYAML")
+        import yaml
+        path = self.legacy_ra_state("delivered")
+        before = yaml.safe_dump(json.loads(path.read_bytes()))
+        before += "  unrelated: {action: call_agent} # leave this alone\n"
+        path.write_bytes(before.encode())
+        lock = sqlite3.connect(self.config["db"] + ".owner")
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+            with self.assertRaises(sqlite3.OperationalError):
+                migrate(path, apply=True)
+            self.assertEqual(path.read_bytes(), before.encode())
+        finally:
+            lock.close()
+        self.assertEqual(migrate(path, apply=True)["status"], "migrated")
+        self.assertEqual(path.read_bytes(), before.replace("action: call_agent", "action: dispatch", 1).encode())
+
+    def test_ra_upgrade_rejects_wrong_owner_and_ambiguous_targets(self):
+        path = self.legacy_ra_state("delivered")
+        for field, value in (("operator", "other"), ("targets", self.config["targets"] * 2)):
+            pre = dump(dict(self.config, **{field:value}))
+            path.write_text(pre, encoding="utf8")
+            with self.assertRaises(ValueError):
+                migrate(path, apply=True)
+            self.assertEqual(path.read_text(encoding="utf8"), pre)
 
     def test_group_pause_after_lost_ack_never_resubmits(self):
         spec = self.message_rule()

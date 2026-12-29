@@ -90,6 +90,15 @@ def direct(binding):
     return binding.get("mode") == "ra"
 
 
+def evaluation_key(evidence, spec):
+    # A rule's decision is about the authorized effect and instance. The
+    # transport verb must not change evidence identity, charge inference
+    # twice, or replay a chat wake after a protocol change.
+    if "call_agent" in spec["effects"]:
+        spec = dict(spec, target=dict(spec["target"], action="call_agent"))
+    return key(evidence, spec)
+
+
 def public_error(exc):
     if isinstance(exc, ValueError) and type(exc) is ValueError:
         return str(exc)[:120]
@@ -198,15 +207,19 @@ class Rules:
         else:
             self.bound("handlers", spec["handler"])
         if "call_agent" in spec["effects"]:
-            check(spec["target"]["action"] == "call_agent")
             target = self.bound("targets", spec["target"])
             if ordinary and "ra_target" in source:
                 check(direct(target), "chat view assigned to fixed RA entry")
             if direct(target):
+                check(target["app"] == "remote-agent" and target["action"] == "dispatch",
+                      "expected a fixed remote-agent dispatch entry")
                 check(ordinary, "direct group routing requires after_position")
                 check(source.get("ra_target") == target["instance_ref"], "RA entry not bound to this chat view")
                 text(source.get("deployment"))
                 check(len(dump(["chat", source["deployment"], source["scope_id"]]).encode()) <= 512)
+            else:
+                check(target["app"] != "remote-agent" and target["action"] == "call_agent",
+                      "expected an attention entry")
 
     def call(self, operator, method, args):
         check(operator == self.identity and method in ACTIONS, "operator denied")
@@ -631,7 +644,7 @@ class Rules:
                     row["rev"],
                     "review-" + decision,
                     dump(question),
-                    key(question, spec),
+                    evaluation_key(question, spec),
                     dump(REVIEW),
                     "call_agent" if wake else "observe",
                     "history checked through current tail, reply not confirmed",
@@ -795,7 +808,7 @@ class Rules:
             "choices": ["yes", "no"],
             "evidence": [material(msg)],
         }
-        signature = key(args, spec)
+        signature = evaluation_key(args, spec)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             prior = self.one("SELECT * FROM inference WHERE request=?", request)
@@ -897,7 +910,7 @@ class Rules:
                 msg = self.request(binding, "get_message", {"message_id": loc["message_id"]})
                 check(select(msg, *loc) == loc, "prior evidence changed")
                 if mode == "reuse":
-                    check(key(msg, rule) == prior["signature"], "prior evidence changed")
+                    check(evaluation_key(msg, rule) == prior["signature"], "prior evidence changed")
                     effect, reason = prior["effect"], prior["reason"]
                 else:
                     effect, reason = self.judge(rule, msg)
@@ -931,7 +944,7 @@ class Rules:
                 identity,
                 loc["message_id"],
                 spec["purpose_ref"],
-                select(target, "instance_ref", "action") if target else None,
+                {"instance_ref": target["instance_ref"], "action": "call_agent"} if target else None,
             )
             old = self.one("SELECT * FROM decisions WHERE id=?", decision)
             msg = self.request(binding, "get_message", {"message_id": loc["message_id"]})
@@ -953,7 +966,7 @@ class Rules:
                         (job["rule"], job["revision"], job["event"]),
                     )
                 return
-            signature = key(msg, spec)
+            signature = evaluation_key(msg, spec)
             if old and old["signature"] == signature and old["status"] == "recorded":
                 with self.db:
                     if old["effect"] == "observe" and not self.mismatch(spec, msg):
@@ -1023,7 +1036,7 @@ class Rules:
                     # Evaluate independent purposes separately but admit just one
                     # wake per actual message, receiver and authorized RA target.
                     request = key("chat", binding["deployment"], binding["receiver"], loc["scope_id"],
-                                  loc["message_id"], target["instance_ref"], target["action"])
+                                  loc["message_id"], target["instance_ref"], effect)
                     primary = self.one("SELECT decision FROM ra_wakes WHERE request=?", request)
                     if primary:
                         self.db.execute(
@@ -1070,7 +1083,11 @@ class Rules:
                 call_id="wake_" + request,
             )
             delivery = text(receipt["delivery_id"], 256)
-            final, ack = "delivered", dump({"delivery_id": delivery})
+            admitted = {"delivery_id": delivery}
+            if direct(target):
+                check(receipt.get("status") == "accepted", "RA admission not confirmed")
+                admitted.update(operation_id=text(receipt["operation_id"], 256), status="accepted")
+            final, ack = "delivered", dump(admitted)
         except FAILURES:
             final, ack = "unknown", None
         with self.db:
@@ -1133,7 +1150,7 @@ class Rules:
                 msg = self.request(source, "get_message", {"message_id": loc["message_id"]})
                 check(
                     select(msg, *loc) == loc
-                    and key(loc if "review_due_ms" in content else msg, spec) == row["signature"],
+                    and evaluation_key(loc if "review_due_ms" in content else msg, spec) == row["signature"],
                     "evidence changed",
                 )
                 self.send(decision, binding, row["content"])

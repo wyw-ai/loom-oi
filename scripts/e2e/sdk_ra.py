@@ -4,6 +4,7 @@ LOOM_TEST_BIN and LOOM_TEST_REDIS_URL. Uses only a local fixture model.
 """
 import argparse
 import json
+import hashlib
 import os
 import secrets
 import sys
@@ -15,6 +16,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+
+def instance_ref(channel, host, app):
+    raw = json.dumps([channel, host, app, app], separators=(",", ":")).encode()
+    return "inst-" + hashlib.sha256(raw).hexdigest()[:30]
 
 
 class Model(BaseHTTPRequestHandler):
@@ -41,22 +47,20 @@ def run(args, path, stack):
     url = "http://127.0.0.1:" + str(free_port())
     env = dict(os.environ, SDK_CONSUMER=secrets.token_hex(32), SDK_KEY=secrets.token_hex(32),
                SDK_ADMIN=secrets.token_hex(32), SDK_REDIS=os.environ["LOOM_TEST_REDIS_URL"])
-    services = {}
-    entries = []
-    for name, app, actions in (
-        ("one", "remote-agent", ["call_agent"]),
-        ("home", "ra-home", ["list_directory", "read_file", "write_file"]),
-    ):
-        members = []
-        for action in actions:
-            source = {"channel": "ra-main", "app": app, "action": action}
-            members.append({"name": action, "source": source})
-            entries.append({"service": name, "action": action, "expected_source": source,
-                            "principal": f"consumer:{name}:SDK_CONSUMER", "owner": "qa",
-                            "agent_id": "a", "agents": ["a"]})
-        services[name] = {"access": {"credential_env": "SDK_CONSUMER"}, "actions": members}
-    event = {"channel": "ra-main", "app": "remote-agent", "event": "run_completed"}
-    services["one"]["events"] = [{"name": "run_completed", "source": event}]
+    app = "remote-agent"
+    ref = instance_ref("ra-main", "ra", app)
+    actions = ["dispatch", "track", "inspect", "preview", "apply", "control"]
+    entries = [
+        {"instance_ref": ref, "action": action,
+         "expected_source": {"channel":"ra-main", "app":app, "action":action},
+         "principal": f"consumer:{ref}:SDK_CONSUMER", "owner":"qa", "agents":["a"],
+         "service_principal": True, "fields":["name"],
+         **({"agent_id":"a"} if action == "dispatch" else {})}
+        for action in actions
+    ]
+    event = {"channel":"ra-main", "app":app, "event":"run_completed"}
+    grants = [{"channel":"ra-main", "app":app, "actions":actions,
+               "events":["run_completed"], "access":{"credential_env":"SDK_CONSUMER"}}]
     conf = path / "ois.yaml"
     config = {
         "version": 1, "server": {"listen": url.split("//")[1], "public_url": url},
@@ -64,14 +68,11 @@ def run(args, path, stack):
         "core": {"realm": realm, "endpoint": "ois", "redis_url_env": "SDK_REDIS",
                  "peers": {"ra": {"key_env": "SDK_KEY", "channel": "ra-main",
                                   "consumer_token_env": "SDK_CONSUMER"}}},
-        "channels": {"ra-main": {"expected_host_id": "ra"}}, "services": services,
+        "channels": {"ra-main": {"expected_host_id": "ra"}}, "instance_grants": grants,
     }
     if args.events:
         import host_events_ra
-        host_events_ra.configure(config, env)
-        for entry in entries:
-            if entry["service"] == "home":
-                entry["principal"] = "consumer:home:HOME_ONLY"
+        host_events_ra.configure(config, env, ref)
     write(conf, config)
     launch(stack, args.ois.resolve(), conf, env, path)
     identity = eventually(lambda: request(url + "/.well-known/loom-oi"))["instance_id"]
@@ -98,30 +99,32 @@ def run(args, path, stack):
     ra = stack.enter_context(Instance(first))
     ra.api("POST", "agents", {"id": "a"})
     ra.api("POST", "agents", {"id": "excluded"})
-    catalog = url + "/api/v1/consumer/services"
+    catalog = url + "/api/v1/consumer/instances"
     bearer = env["SDK_CONSUMER"]
-    expected = 1 if args.events else 2
-    eventually(lambda: len([s for s in request(catalog, token=bearer)["services"] if s["ready"]]) == expected)
-    assert not request(catalog)["services"]
+    def ready():
+        rows = request(catalog, token=bearer)["instances"]
+        return next((s for s in rows if s["ready"] and s["id"] == ref), None)
+    assert {a["name"] for a in eventually(ready)["actions"]} == set(actions)
+    assert not request(catalog)["instances"]
     if args.events:
-        return host_events_ra.verify(args.events.resolve(), stack, path, env, url, ra, catalog)
+        return host_events_ra.verify(args.events.resolve(), stack, path, env, url, ra, catalog, ref)
 
     def call(action, data, reject=False, decision=None):
         entry = next(e for e in entries if e["action"] == action)
-        body = {k: entry[k] for k in ("service", "action", "expected_source")}
+        body = {k: entry[k] for k in ("instance_ref", "action", "expected_source")}
         body["arguments"] = data
         if decision:
             body["idempotency_key"] = decision
         try:
             result = request(url + "/api/v1/exec", body, bearer)
         except HTTPError as e:
-            if not reject or json.load(e)["error"]["code"] != "HOME_REJECTED":
+            if not reject or json.load(e)["error"]["code"] not in {"INVALID_ARGUMENT","ENTRY_DENIED","CONFLICT"}:
                 raise
             return
         assert not reject and result["call_id"]
         return result["result"]
 
-    stream = Request(url + "/api/v1/consumer/events?service=one&event=run_completed",
+    stream = Request(url + f"/api/v1/consumer/events?instance_ref={ref}&event=run_completed",
                      headers={"Authorization": "Bearer " + bearer})
     with urlopen(stream, timeout=12) as events:
         delivered, exported = set(), set()
@@ -130,7 +133,7 @@ def run(args, path, stack):
             if n == 1 and args.failover:
                 decision = "inbound-first"
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    pending = pool.submit(call, "call_agent", arguments, decision=decision)
+                    pending = pool.submit(call, "dispatch", arguments, decision=decision)
                     assert gate.committed.wait(6), "expected a committed SDK receipt"
                     assert not pending.done(), "the reply reached OIS before the simulated crash"
                     did = gate.receipt["payload"]["result"]["delivery_id"]
@@ -143,13 +146,13 @@ def run(args, path, stack):
                     assert original_home != ra.home
                     result = pending.result(timeout=8)
                 assert result["delivery_id"] == did, "B did not recover the original response"
-                again = call("call_agent", arguments, decision=decision)
+                again = call("dispatch", arguments, decision=decision)
                 assert again == result
                 deliveries = ra.api("GET", "events/" + record["event_id"] + "/deliveries")
                 assert [d["id"] for d in deliveries] == [did]
                 print("After commit, before XADD: B returned the original Delivery and deduplicated the decision", did)
             else:
-                result = call("call_agent", arguments)
+                result = call("dispatch", arguments)
             delivered.add(result["delivery_id"])
             for line in events:
                 if line.startswith(b"data: "):
@@ -161,29 +164,32 @@ def run(args, path, stack):
             assert len(ra.api("GET", "sessions/" + session["id"] + "/runs")) == n
             assert len(delivered) == len(exported) == n
 
-    file = "agents/a/agent.yaml"
-    assert call("list_directory", {"path": "."})["items"] == [file]
-    before = call("read_file", {"path": file})
-    revised = before["content"].replace("name: standard", "name: updated")
-    assert revised != before["content"]
-    change = {"path": file, "expected_revision": before["revision"], "content": revised}
-    after = call("write_file", change)
+    tracked = call("track", {"operation_id": result["operation_id"]})
+    assert tracked["status"] == "completed" and tracked["session_id"] == session["id"]
+    assert tracked.get("output", tracked.get("result")) == "OK" and not tracked.get("error")
+    request_agent = {"resource":"agent", "target":"a"}
+    before = call("inspect", request_agent)
+    change = {**request_agent, "operation":"update", "desired":{"name":"updated"}}
+    ready = call("preview", change)
+    stale = call("preview", change)
+    assert call("inspect", request_agent) == before
+    after = call("apply", {"plan_ref":ready["plan_ref"]})
     assert after["revision"] != before["revision"]
+    assert call("apply", {"plan_ref":ready["plan_ref"]}) == after
     assert ra.api("GET", "agents/a")["name"] == "updated"
-    call("write_file", change, reject=True)
-    call("read_file", {"path": "agents/excluded/agent.yaml"}, reject=True)
-    call("read_file", {"path": "../agent.yaml"}, reject=True)
-    assert call("read_file", {"path": file})["revision"] == after["revision"]
-    print("Verified two deliveries, one Session, two SSE events and revision-checked HOME", session["id"])
+    call("apply", {"plan_ref":stale["plan_ref"]}, reject=True)
+    call("inspect", {"target":"excluded"}, reject=True)
+    assert call("inspect", request_agent)["revision"] == after["revision"]
+    print("Verified two deliveries, one Session, two SSE events, scoped plan and revision checks", session["id"])
     if args.failover:
         ra.stop()
         # The catalog can still advertise the same action when the allowed
         # caller changes. B's successor must honor current entry authorization.
-        entries[0]["principal"] = "consumer:one:REPLACEMENT"
+        entries[0]["principal"] = f"consumer:{ref}:REPLACEMENT"
         settings["LOOM_OI_PEERS"] = json.dumps({identity: peer})
         ra = stack.enter_context(Instance(settings))
         try:
-            call("call_agent", {"content": "after revocation", "occasion_key": "same-place"},
+            call("dispatch", {"content": "after revocation", "occasion_key": "same-place"},
                  decision="revoked-decision")
             raise AssertionError("revoked caller created another delivery")
         except HTTPError as error:
