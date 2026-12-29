@@ -1,0 +1,15 @@
+**
+!deploy/seed/
+!go.mod
+!go.sum
+!apps
+!cmd
+!internal
+!scripts
+!sdk
+**/target
+**/.git
+**/.env
+**/__pycache__
+**/*.token
+**/node_modules

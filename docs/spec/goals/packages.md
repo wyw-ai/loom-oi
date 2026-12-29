@@ -1,5 +1,16 @@
 # 独立部署、远程管理和应用交付
 
+<a id="standard"></a>
+## 标准安装和复用
+
+- 从空目录获取 OI，以 Docker Compose 默认启动 OIS、OIC、本机 Workspace、Code Mode、PostgreSQL、Redis、DevOps Manager 和执行能力、DevOps OIApp。其他应用由 DevOps 按需安装，首次启动不应要求用户提前拥有运行中的 OIS、DevOps 或 Registry。
+- 标准 OI 的本机 OIC 只向当前受管消费身份开放 `get_host`、`list_apps`、`list_instances`。从获准的 OIS 消费端核对真实主机、安装记录和就绪实例，不增加安装、删除或改配授权。
+- 标准环境在自己的私有状态目录中创建默认项目，要求 Filesystem、Shell 和 Skills 一起就绪。实测经文件工具写入和读回、经 Shell 读到同一内容、经 Skills 正常列举。仅新建的专用目录获得这组配置，已有设备和单独安装 Bundle 的默认选项不变。
+- 首装将项目 ID 交给受管的 RA 连接，便于按需发现已授权的共享工作区。三项必需能力齐备时允许附加成员。已有连接的选择不变，不自动给其他用户授权。
+- 从 RA 入口请求同一基础环境及 RA。其他业务仓库可通过 `LOOM_SEED_INSTALL` 指定一个软件源条目。条目暂不可装时保留管理台，可调整来源与安装条件。首次安装通过 DevOps 预览和发布，原有环境复用同一份数据和已登记的运行实例。两种入口的实例标识、授权与版本以实际回执为准。
+- 设备加入、已有实例导入、OIS 增副本沿用已有站点的管理关系。只有显式创建独立环境才分配新的管理器。旧状态不明、身份冲突、缺授权或候选不唯一时保留现场，拒绝自动新建、接管或改绑。
+- 验收包括首次初始化、重启后身份保持、从 RA 调用已授权 DevOps、检查商店复用、回读安装结果。分别核验部署、服务健康和工具可调用性。详见[安装契约](../reference/application-deployment.md#standard)。
+
 <a id="server-enrollment"></a>
 ## 无人值守服务器接入
 

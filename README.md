@@ -6,6 +6,26 @@
 
 OI 让不同机器上的应用发布能力，供获准的 Agent、程序和其他应用发现与调用。OIS 管 Service、固定来源、授权和路由。独立 OIC 管设备、包、实例和 worker。已有程序可嵌入 OIC SDK。业务逻辑留在应用内，OI 可以独立运行。
 
+## 首次使用
+
+在安装了 Docker Compose 的机器上克隆本仓库，进入根目录执行以下命令。
+
+```sh
+docker compose up -d
+docker compose ps
+docker compose logs --tail=30 devops
+```
+
+首次构建从官方公开仓库获取固定版本的代码和依赖。看到 `DevOps ready` 后，在自己的终端执行 `docker compose exec devops cat /state/devops/console.token`，用显示的令牌登录 [DevOps 管理台](http://127.0.0.1:8850/)。令牌只用于本地登录，请勿转发。
+
+标准安装会准备 PostgreSQL、Redis、OIS、OIC、可读写的本机工作区（文件、Shell、技能）和 Code Mode。DevOps 默认带管理台、执行器、OIApp 和官方软件源。要与 Agent 对话，可在应用商店安装 Remote Agent。完成后在本机读取 `/state/devops/ra.token`，打开 [RA](http://127.0.0.1:7331/webui/)。模型凭据单独配置。使用 DeepSeek 时可在启动前设置 `DEEPSEEK_API_KEY`。
+
+只克隆 [Remote Agent](https://github.com/wyw-ai/loom-remote-agent) 并执行相同的 Compose 命令，也会准备这套环境，并由 DevOps 安装 RA。两个入口共用本机 `loom-seed` 项目和卷。已有标准环境优先在原管理台继续安装，其他现有环境按[复用规则](docs/spec/reference/application-deployment.md#standard)核对。端口冲突时可以设置 `LOOM_DEVOPS_PORT` 和 `LOOM_WEB_PORT`。停止请用 `docker compose down` 并保留数据卷。
+
+启动前可用 `LOOM_SEED_INSTALL` 选择一个商店条目。填写 `loom/ra`，或用 `ra` 简写，都表示请求 DevOps 安装 Remote Agent。要使用其他软件源，填写实际的 `软件源/条目ID`。例如交付目录中带有非官方应用 `editor` 时可指定 `delivery/editor`。DevOps 先复用已有服务，检查应用清单，按依赖顺序安装同源中唯一可用的缺失提供方。未指定时，OI 仓库仅启动基础环境，RA 仓库还会安装 RA。指定的条目无法安装时，可打开管理台核对来源、缺少的制品或运行条件，再继续安装。
+
+其他应用由 DevOps 通过已配置的软件源按需安装。离线发行方可提供[只读交付目录](docs/spec/reference/application-deployment.md#delivery)。工作区 Shell 按容器账号运行，标准安装面向可信的本地操作者，未向容器挂载宿主机 Docker 套接字。
+
 ## 选择接入方式
 
 | 需要做什么 | 从哪里开始 |
@@ -16,7 +36,7 @@ OI 让不同机器上的应用发布能力，供获准的 Agent、程序和其�
 | 部署工作区、安装应用、发布程序 | [Workspace](apps/workspace/README.md) · [内置管理 App、Bundle 和可选 Registry](docs/spec/reference/packages.md) · [Code Mode](apps/code-mode/README.md)。 |
 | 同时使用 Remote Agent | [双向接入](docs/spec/architecture/host-events.md) · [工作区与普通 Service](docs/spec/reference/ra-workspaces.md) · [多台设备上的同名操作](docs/spec/goals/ra-workspaces.md#environment-targets) · [RA 管理与自身维护](docs/spec/reference/remote-agent.md)。 |
 
-## 从源码开始
+## 单独构建工作区发行包
 
 安装 Go 1.26+ 和 Python 3，把 [loom-core](https://github.com/wyw-ai/loom-core) 与本仓库放在同一父目录。按目标平台构建发行目录。Windows 上使用 Shell App 还需要 PowerShell 7。
 
