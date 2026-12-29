@@ -24,7 +24,11 @@ docker compose logs --tail=30 devops
 
 启动前可用 `LOOM_SEED_INSTALL` 选择一个商店条目。填写 `loom/ra`，或用 `ra` 简写，都表示请求 DevOps 安装 Remote Agent。要使用其他软件源，填写实际的 `软件源/条目ID`。例如交付目录中带有非官方应用 `editor` 时可指定 `delivery/editor`。DevOps 先复用已有服务，检查应用清单，按依赖顺序安装同源中唯一可用的缺失提供方。未指定时，OI 仓库仅启动基础环境，RA 仓库还会安装 RA。指定的条目无法安装时，可打开管理台核对来源、缺少的制品或运行条件，再继续安装。
 
-其他应用由 DevOps 通过已配置的软件源按需安装。离线发行方可提供[只读交付目录](docs/spec/reference/application-deployment.md#delivery)。工作区 Shell 按容器账号运行，标准安装面向可信的本地操作者，未向容器挂载宿主机 Docker 套接字。
+官方软件源的「Loom 全家桶」包含 PostgreSQL、Redis、OIS、OIC、Registry、RA、Chat 和 DevOps。安装时会复用已就绪的服务，首次启动和安装这套公开应用都无需登录 GitHub。
+
+需要额外应用时，在 DevOps「设置 → 软件源管理」添加对应的软件源。私有源需要在「设置 → GitHub App 绑定」授权读取目录仓库和要安装的应用仓库。绑定 GitHub 不会自动订阅软件源，各源的套件独立安装。
+
+离线发行方可提供[只读交付目录](docs/spec/reference/application-deployment.md#delivery)。工作区 Shell 按容器账号运行，标准安装面向可信的本地操作者，未向容器挂载宿主机 Docker 套接字。
 
 ## 选择接入方式
 
