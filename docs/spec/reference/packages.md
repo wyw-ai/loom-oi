@@ -269,3 +269,10 @@ oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-
 1. `canfuu-windows` 初始没有外部应用、工作区或 Registry。RA 已有获准的 Code Mode 执行器和该机的内置 `oic` 管理 Service。RA 在已选工具中用 `search_tools` 查找管理成员，经获准的 `code_exec` 用 `oic_get_host`、`oic_list_apps`、`oic_list_instances` 调用对应管理 Action，核对平台、安装和实例状态。直接用受信 HTTPS 来源和已确认的产物摘要调用 `plan_install`。验收使用带 Chromium 的 Windows [Browser 发行包](oiapps/browser.md)，在[现有清单](../../../apps/browser/app.yaml)基础上增加[可选 Service 声明](service.md#service-declaration)。目标机为 `app_config.browser.state_dir` 提供获准、已创建且服务账户可读写的专用绝对目录。
 2. 计划包括安装、启动一个 Browser 实例、申请私有 Service 和仅向指定调用身份开放 `create_session`、`open_tab`。RA 在同次确认中列出当前 Agent 和 Session 的接入范围与别名 `browser`。预授权覆盖或有权者一次合并确认后执行 `install_app(plan_id)`。OIC 核实就绪并代申请，OIS 核准发布与访问，RA 更新该 Agent 的获准范围并只选入发起 Session，保留默认选择及其他 Session。无需手建 Service，不放开其他 Browser 成员。
 3. RA 调用内置 `refresh_context({"scopes":["tools"]})` 后，在同一 Run 的下一次 ModelCall 用 `search_tools` 查到 `browser_create_session`、`browser_open_tab`。若有多个 Browser，按[目标规则](ra-workspaces.md#ra-selection)为两次调用指定同一个 `target`。经 Code Mode 调用前者取得临时浏览器的 `session_id`，交给后者并传 `url=https://github.com/`。核对实际目标 Host、实例、标签、最终 URL 和导航结果。浏览器会话与 RA Session 各自独立。未授权、刷新失败或结果未知均不能报告已打开。[Windows 联验](../goals/packages.md#windows)
+
+<a id="registry-receipts"></a>
+## 发布回执与推荐
+
+Registry 接受同一坐标的同一发布内容重复提交，拒绝覆盖。单项发布回执包含 source、kind、publisher、name、version、platform、arch、sha256、size_bytes 和 deprecated。消费端按精确坐标取件，验证制品摘要和大小。组合发布还要逐项核验本平台已发布的成员及其锁定摘要。
+
+DevOps 负责按目标记录推荐与分发操作，只在整批目标回执可核实时切换推荐。撤回推荐保留原版本及已有消费者的读取路径，禁止借此调用停用、删除和设备安装。Registry 仍独立提供按坐标查询的不可变版本，版本号最大不代表发行方当前推荐。见[分发与设备运行的边界](../architecture/system.md#registry-delivery)。

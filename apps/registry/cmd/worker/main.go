@@ -241,6 +241,13 @@ func validatePins(item release, lookup func(string) (release, bool, error), hist
 	for _, v := range children {
 		entry, _ := v.(map[string]any)
 		pin := release{Kind: "app", Name: str(entry, "name"), Version: str(entry, "version"), Publisher: str(entry, "publisher"), Platform: item.Platform, Arch: item.Arch}
+		// A member inherits its Bundle's platform. Never silently discard an
+		// explicitly conflicting lock while looking up a same-named package.
+		for k, want := range map[string]string{"platform": item.Platform, "arch": item.Arch} {
+			if value, present := entry[k]; present && value != want {
+				return errors.New("bundle member platform mismatch")
+			}
+		}
 		if !tag.MatchString(pin.Name) || !tag.MatchString(pin.Publisher) || !tag.MatchString(pin.Version) || names[pin.Name] {
 			return errors.New("unresolved or duplicate bundle member")
 		}
@@ -248,7 +255,7 @@ func validatePins(item release, lookup func(string) (release, bool, error), hist
 		if err != nil {
 			return err
 		}
-		if !ok || dep.Artifact.Ref.SHA256 != str(entry, "sha256") || (!historical && dep.Deprecated) {
+		if !ok || dep.key() != pin.key() || dep.Artifact.Ref.SHA256 != str(entry, "sha256") || (!historical && dep.Deprecated) {
 			return errors.New("unresolved or deprecated bundle member")
 		}
 		names[pin.Name] = true
