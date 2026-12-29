@@ -10,9 +10,9 @@ from pathlib import Path
 OI = Path(__file__).resolve().parents[1]
 REPOS = {
     "core": ("loom-core", "684941cba6c2178a0c99c9930a9eb0e1b2ec114d"),
-    "oi": ("loom-oi", "6098cfb3cf0e38bcb4554779fb6cf53457f6ad5c"),
+    "oi": ("loom-oi", "873a4e6e0d535a2a655d9d8d0e8328433f548170"),
     "ra": ("loom-remote-agent", "545b8b7770a830baa543dc7b3f391c6f5e2301c7"),
-    "devops": ("loom-devops-use", "c7ed2819cc767a1d8bf2f62d4e14fa519e6d75f0"),
+    "devops": ("loom-devops-use", "5f812c7c03acedb44c8bdc9b681edce55df424df"),
 }
 
 
@@ -39,14 +39,19 @@ def render(entry, tag):
         block = (f"RUN mkdir {repo} && cd {repo} && git init -q . && \\\n"
                  f"    (for attempt in 1 2 3; do git -c http.version=HTTP/1.1 fetch -q --depth=1 --no-tags {remote} {sha} && exit 0; sleep 3; done; exit 1) && \\\n"
                  f'    test "$(git rev-parse FETCH_HEAD)" = {sha} && git checkout -q --detach FETCH_HEAD && rm -rf .git')
-        sources.append(block)
+        if role == "devops":
+            devops = block
+        else:
+            sources.append(block)
     docker = (OI / "scripts/seed-Dockerfile.in").read_text("utf8")
     local_oi = ["COPY go.mod go.sum /src/loom-oi/",
+                "COPY deploy/registry/ /src/loom-oi/deploy/registry/",
                 "COPY deploy/seed/bootstrap.py /src/loom-oi/deploy/seed/"] + [
         f"COPY {d}/ /src/loom-oi/{d}/" for d in ("apps", "cmd", "internal", "scripts", "sdk")]
     local_ra = ["COPY Cargo.toml Cargo.lock /src/loom-remote-agent/"] + [
         f"COPY {d}/ /src/loom-remote-agent/{d}/" for d in ("src", "vendor", "docs/spec/reference")]
     files[setup / "Dockerfile"] = docker.replace("SOURCES", "\n".join(sources)).replace(
+        "DEVOPS_FETCH", devops).replace(
         "OI_FILES", "\n".join(local_oi) if entry == "oi" else "").replace(
         "RA_FILES", "\n".join(local_ra) if entry == "ra" else "").replace(
         "RA_SCRIPT", "COPY scripts/standard_oi.py /dist/ra/scripts/" if entry == "ra" else
@@ -54,7 +59,7 @@ def render(entry, tag):
     compose = (OI / "scripts/seed-compose.yaml.in").read_text("utf8")
     files[base / "compose.yaml"] = compose.replace("RELEASE_TAG", tag).replace(
         "DEFAULT_INSTALL", "ra" if entry == "ra" else "")
-    src = {"oi": ["go.mod", "go.sum", "apps", "cmd", "internal", "scripts", "sdk"],
+    src = {"oi": ["go.mod", "go.sum", "apps", "cmd", "internal", "scripts", "sdk", "deploy/registry"],
            "ra": ["Cargo.lock", "Cargo.toml", "src", "vendor", "docs/spec/reference", "scripts/standard_oi.py"]}
     files[base / ".dockerignore"] = "\n".join(
         ["**", "!deploy/seed/"] + ["!" + x for x in src[entry]] +

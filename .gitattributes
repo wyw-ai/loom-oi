@@ -6,4 +6,5 @@ cmd/** text=auto eol=lf
 internal/** text=auto eol=lf
 scripts/** text=auto eol=lf
 sdk/** text=auto eol=lf
+deploy/registry/** text=auto eol=lf
 deploy/seed/** text=auto eol=lf
