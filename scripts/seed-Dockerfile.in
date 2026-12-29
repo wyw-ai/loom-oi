@@ -33,7 +33,9 @@ RUN test -f host/standard.py && test -f app/app.yaml
 RUN mkdir -p /dist/seed/loom-oi/deploy && cp -a /src/loom-core /dist/seed/loom-core && \
     cd /src/loom-oi && tar --exclude=target --exclude=.git -cf - apps deploy/registry | tar -xf - -C /dist/seed/loom-oi && \
     cp -a /dist/oi/bundle/apps/registry/. /dist/seed/loom-oi/apps/registry/ && \
-    python3 -c 'import json,pathlib; [(pathlib.Path("/dist/seed")/r["repository"].split("/")[-1]/".revision").write_text(r["commit"]) for r in json.load(open("/src/loom-devops-use/catalog/seed.json")) if r.get("included")]'
+    printf '%s' CORE_REV > /dist/seed/loom-core/.revision && \
+    printf '%s' OI_REV > /dist/seed/loom-oi/.revision && \
+    python3 -c 'import json,pathlib; assert all((pathlib.Path("/dist/seed")/r["repository"].split("/")[-1]/".revision").read_text()==r["commit"] for r in json.load(open("/src/loom-devops-use/catalog/seed.json")) if r.get("included")), "source pin mismatch"'
 
 FROM rust:1-bookworm
 WORKDIR /opt/devops
@@ -46,9 +48,8 @@ RUN ldconfig && python -m pip install --no-cache-dir --only-binary=:all: -r requ
     command -v openssl && command -v bash && command -v cc && node --version
 COPY --from=builder /src/loom-devops-use/ ./
 COPY --from=builder /dist/ /opt/
-COPY --from=builder /usr/local/cargo/registry/ /opt/cargo/registry/
-RUN chgrp -R 10001 /opt/oi /opt/ra /opt/devops /opt/seed && chmod -R g+rX /opt/oi /opt/ra /opt/devops /opt/seed && \
-    chown -R 10001:10001 /opt/cargo
+COPY --from=builder --chown=10001:10001 /usr/local/cargo/registry/ /opt/cargo/registry/
+RUN chgrp -R 10001 /opt/oi /opt/ra /opt/devops /opt/seed && chmod -R g+rX /opt/oi /opt/ra /opt/devops /opt/seed
 ENV CARGO_HOME=/opt/cargo
 USER 10001:10001
 ENTRYPOINT ["python", "-B", "/opt/oi/scripts/bootstrap.py"]
