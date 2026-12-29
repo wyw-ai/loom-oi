@@ -7,7 +7,7 @@ actions:
     description: >-
       Run bounded Lua. Inspect tools.describe(name).input_schema before tools.call(name, args).
       Return values directly. No os, io or pcall. To poll an existing operation, pause with
-      tools.sleep(ms) between status reads (1-5000 ms, 15000 ms total). Never resubmit a write to poll.
+      tools.sleep(ms) between status reads (positive integer, 15000 ms total per execution). Never resubmit a write to poll.
     input_schema:
       type: object
       required: [code]

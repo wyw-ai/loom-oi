@@ -174,9 +174,9 @@ pub fn execute(code: &str, input: &Value, run: Execution) -> Result<Value> {
             "sleep",
             lua.create_function_mut(move |_, args: mlua::MultiValue| {
                 let ms = match (args.front(), args.len()) {
-                    (Some(mlua::Value::Integer(n @ 1..=5000)), 1) => *n as u64,
+                    (Some(mlua::Value::Integer(n)), 1) if *n > 0 && *n as u64 <= SLEEP_BUDGET_MS => *n as u64,
                     _ => return Err(mlua::Error::runtime(
-                        "tools.sleep expects one integer in milliseconds, 1 to 5000. Total limit 15000 per execution.",
+                        "tools.sleep expects one positive integer in milliseconds within the 15000 ms execution budget.",
                     )),
                 };
                 pause(ms, &mut remaining, &cancelled, until)
@@ -362,7 +362,7 @@ mod tests {
         )?;
         assert_eq!(value, 7);
         assert!(start.elapsed() >= Duration::from_millis(25));
-        for args in ["", "0", "-1", "5001", "'3'", "1.5", "1, 2"] {
+        for args in ["", "0", "-1", "15001", "'3'", "1.5", "1, 2"] {
             let code = format!("tools.sleep({args})");
             let err = execute(&code, &json!({}), fixture()).unwrap_err();
             assert!(err.to_string().contains("tools.sleep expects"), "{err}");

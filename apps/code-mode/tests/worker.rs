@@ -160,7 +160,7 @@ fn cancellation_during_wait_stops_the_next_poll() -> Result<()> {
     let first = worker.ask(
         "poll",
         "execute",
-        json!({"code":"tools.call('status'); tools.sleep(5000); return tools.call('status')"}),
+        json!({"code":"tools.call('status'); tools.sleep(6000); return tools.call('status')"}),
     )?;
     assert_eq!(first["action"], "status");
     worker.ack(&first, json!({"state":"running"}))?;
