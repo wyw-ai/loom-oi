@@ -1,0 +1,9 @@
+# Keep the local and pinned Linux builds byte-equivalent on every checkout.
+go.mod text=auto eol=lf
+go.sum text=auto eol=lf
+apps/** text=auto eol=lf
+cmd/** text=auto eol=lf
+internal/** text=auto eol=lf
+scripts/** text=auto eol=lf
+sdk/** text=auto eol=lf
+deploy/seed/** text=auto eol=lf
