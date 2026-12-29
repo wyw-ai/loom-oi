@@ -1,5 +1,7 @@
 # loom-oi 项目规范
 
+[标准安装和复用](goals/packages.md#standard) · [OI seed 与 DevOps](reference/application-deployment.md#standard)
+
 [分发回退与已装版本](goals/packages.md#registry-release) · [发布回执与推荐](reference/packages.md#registry-receipts) · [应用商店与设备安装](goals/packages.md) · [接口与验收](reference/packages.md)
 
 [应用部署与共享依赖](reference/application-deployment.md)
