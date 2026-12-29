@@ -10,9 +10,9 @@ from pathlib import Path
 OI = Path(__file__).resolve().parents[1]
 REPOS = {
     "core": ("loom-core", "684941cba6c2178a0c99c9930a9eb0e1b2ec114d"),
-    "oi": ("loom-oi", "1559130218f83a20dd00a61f8c0447e224378728"),
-    "ra": ("loom-remote-agent", "ee5d569962ac923bd13a50782c21156ac3d9f8b1"),
-    "devops": ("loom-devops-use", "487011eb93b49dcd540507290fe111d1b75ce6de"),
+    "oi": ("loom-oi", "fe5958e1cb2bb6df37a62a0f3fbe6f604a311956"),
+    "ra": ("loom-remote-agent", "5825ed01a48ee3a5fd28fa6cd7a3b73cb7be5ed2"),
+    "devops": ("loom-devops-use", "7b328917746c50050a05a8430193f381a2ecf396"),
 }
 
 
