@@ -12,7 +12,7 @@ REPOS = {
     "core": ("loom-core", "684941cba6c2178a0c99c9930a9eb0e1b2ec114d"),
     "oi": ("loom-oi", "f6d14e9733139b3e6f6eceb10f5c5adf249e8023"),
     "ra": ("loom-remote-agent", "f50bb717e677ce6a5bc967400760d365053eb38c"),
-    "devops": ("loom-devops-use", "c4c569c8efab6333fe139093b70de8a983fc9f21"),
+    "devops": ("loom-devops-use", "154024e7184dca4827c6dcee10b8b572ab5ab28b"),
 }
 
 
