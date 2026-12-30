@@ -1,5 +1,6 @@
 """Run the standard local OI seed. All external instances stay under their original owner."""
 import argparse
+from copy import deepcopy
 from contextlib import ExitStack
 import hashlib
 import json
@@ -134,6 +135,122 @@ def grant(app, actions, credential="OI_ACCESS"):
                 access=dict(credential_env=credential))
 
 
+def migrate_owned(path, previous, current, completed):
+    """Only replace the exact original seed document. Never adopt user edits."""
+    if previous == current or not path.exists():
+        return pin(path, current, completed)
+    old = json.loads(save(path, "", required=True))
+    if old == current:
+        return
+    if old != previous:
+        raise RuntimeError(f"Environment mismatch in {path.name}. Restore the original settings.")
+    backup = path.with_name(path.name + ".before-registry")
+    pin(backup, previous)
+    update = path.with_name("." + secrets.token_hex(12))
+    pin(update, current)
+    update.replace(path)
+
+
+def registry_profile(state, realm, server, *, tls_port=25221):
+    """Standard Compose only. Keep RA on its original listener and binding."""
+    lane = state.parent / "services/registry-lane"
+    if lane.resolve() != lane:
+        raise RuntimeError("Unexpected registry state path")
+    issued = lane / "issued.json"
+    complete = issued.exists()
+    if not complete and (state / "ois.yaml").exists():
+        original = json.loads(save(state / "ois.yaml", "", required=True))
+        if original != server:
+            raise RuntimeError("Restore the original Registry credentials and OIS settings.")
+    for directory in (lane, lane / "artifacts", lane / "incoming"):
+        if directory.resolve() != directory or (complete and not directory.is_dir()):
+            raise RuntimeError("Restore the original Registry directories.")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if os.name != "nt" and directory.stat().st_mode & 0o077:
+            raise RuntimeError("Private Registry directories required")
+    credential = lane / "publish.key"
+    token = save(credential, secrets.token_hex(32), required=complete)
+    if not re.fullmatch("[0-9a-f]{64}", token):
+        raise RuntimeError("Restore the original Registry publisher identity.")
+    key = lane / "server.key"
+    cert = lane / "server.pem"
+    if not complete and not key.exists() and not cert.exists():
+        with tempfile.TemporaryDirectory(dir=lane) as temp:
+            # The publisher and OIC trust this specific local certificate only.
+            subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509",
+                            "-days", "3650", "-subj", "/CN=localhost",
+                            "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", str(Path(temp) / key.name), "-out", str(Path(temp) / cert.name)],
+                           capture_output=True, check=True, timeout=30)
+            for target in (key, cert):
+                save(target, (Path(temp) / target.name).read_text("ascii"))
+    endpoint = f"https://127.0.0.1:{tls_port}"
+    connection = dict(directory=str(lane / "artifacts"), spool=str(lane / "incoming"),
+                      publisher="local", channel=CHANNEL, channels=[CHANNEL],
+                      instance_ref=instance("registry"), credential=str(credential),
+                      ois=endpoint, ca=str(cert), origin="http://127.0.0.1:18851")
+    pin(lane / "connection.json", connection, complete)
+    acl = lane / "artifacts/access.json"
+    if not acl.exists():
+        pin(acl, {}, complete)
+    fingerprints = {p.name: hashlib.sha256(save(p, "", required=True).encode()).hexdigest()
+                    for p in (credential, key, cert)}
+    pin(issued, dict(version=1, realm=realm, files=fingerprints), complete)
+    result = deepcopy(server)
+    result["server"]["https"] = dict(listen=f"127.0.0.1:{tls_port}", public_url=endpoint,
+                                    cert_file=str(cert), key_file=str(key))
+    result["instance_grants"].append(dict(channel=CHANNEL, app="registry",
+        actions=["publish_package", "publish_bundle"],
+        access=dict(credential_env="LOOM_REGISTRY_PUBLISH", require_https=True)))
+    result["device_registry"] = dict(channel=CHANNEL, app="registry", credential_env="OI_ACCESS")
+    result["registry_artifacts"] = {k: connection[k] for k in ("directory", "origin")}
+    return result, {"LOOM_REGISTRY_PUBLISH": token}, dict(url=endpoint, ca_file=str(cert))
+
+
+def refresh_manager_worker(ctl, state, manifest):
+    """Refresh just the seed-owned DevOps tool contract, keeping its instance."""
+    app = "loom-devops"
+    view = ctl("inspect", app)
+    src = Path(view["source"])
+    if src != state / "worker/app.yaml" and not (
+            src.parent.parent == state / "workers" and re.fullmatch("[a-f0-9]{64}", src.parent.name)
+            and src.name == "app.yaml"):
+        return  # A manually deployed or Registry-installed adapter has its own owner.
+    rows = view["instances"]
+    if (src.resolve() != src or view.get("registry") or view["references"] != [app] or len(rows) != 1
+            or rows[0]["instance_id"] != app or rows[0]["owner"] != "local"):
+        raise RuntimeError("Check existing DevOps OIApp ownership.")
+    doc = json.loads(manifest.read_bytes())
+    if doc["app"]["code"] != app or set(doc["actions"]) != set(ACTIONS):
+        raise RuntimeError("Unexpected DevOps package")
+    doc["runtime"]["command"][0] = sys.executable
+    body = (manifest.parent / "worker.py").read_bytes()
+    revision = hashlib.sha256(json.dumps(doc, sort_keys=True).encode() + b"\0" + body).hexdigest()
+    dest = state / "workers" / revision
+    if json.loads(src.read_bytes()) == doc and (src.parent / "worker.py").read_bytes() == body:
+        return
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if dest.resolve() != dest:
+        raise RuntimeError("Unexpected DevOps worker path")
+    pin(dest / "app.yaml", doc)
+    target = dest / "worker.py"
+    if not target.exists():
+        tmp = dest / secrets.token_hex(12)
+        with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
+            f.write(body)
+        tmp.replace(target)
+    if target.is_symlink() or target.read_bytes() != body:
+        raise RuntimeError("Unexpected DevOps worker file")
+    target = str(dest / "app.yaml")
+    plan = ctl("upgrade", app, target, "--dry-run")
+    if (not plan["exports_compatible"] or plan.get("bundle") or len(plan["packages"]) != 1
+            or plan["packages"][0]["name"] != app or plan["instances"][0]["revision"] != rows[0]["revision"]):
+        raise RuntimeError("Unexpected DevOps upgrade plan")
+    result = ctl("upgrade", app, target, "--restart", "--sha256", plan["sha256"])
+    if not result["installed"] or ctl("inspect", app)["sha256"] != plan["sha256"]:
+        raise RuntimeError("DevOps upgrade did not commit")
+
+
 def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
              redis_url, database_url="", port=25220, workspace=None, extra_config=None,
              processes=None, executor=False):
@@ -230,10 +347,17 @@ def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
         if channel in server["channels"]:
             raise RuntimeError("Duplicate executor channel")
         server["channels"][channel] = policy
-    pin(state / "ois.yaml", server, completed)
+    desired, publish_env, client_tls = server, {}, {}
+    if executor and "registry" not in reserved and "registry" not in configs:
+        # An operator-provided service retains its own credentials and routing.
+        seed = state.parent / "seed.json"
+        if not seed.exists() or "registry" not in json.loads(seed.read_bytes()).get("packages", {}):
+            desired, publish_env, client_tls = registry_profile(state, keys["realm"], server)
+    migrate_owned(state / "ois.yaml", server, desired, completed)
     env = child_env()
     ois, _ = launch(stack, state, bundle, "ois", dict(
-        env, OI_REDIS=redis_url, OI_DATABASE=database_url, **extensions.get("env", {}), **{n:keys[n] for n in names}))
+        env, OI_REDIS=redis_url, OI_DATABASE=database_url, **extensions.get("env", {}), **publish_env,
+        **{n:keys[n] for n in names}))
     identity = wait_for(ois, lambda: request(url, "/.well-known/loom-oi")["instance_id"], "OIS")
     ref = instance("loom-devops")
     policy = state / "devops-binding.json"
@@ -244,7 +368,8 @@ def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
                   channel=dict(id=CHANNEL), ois=dict(url=url, instance_id=identity,
                                                       credential_env="OI_CHANNEL"),
                   management=dict(actions=list(HOST_ACTIONS)), app_config=configs)
-    pin(state / "oic.yaml", client, completed)
+    desired_client = dict(client, ois={**client["ois"], **client_tls})
+    migrate_owned(state / "oic.yaml", client, desired_client, completed)
     oicenv = dict(env, OI_CHANNEL=keys["OI_CHANNEL"])
     oic, cmd = launch(stack, state, bundle, "oic", oicenv)
     if processes is not None:
@@ -262,6 +387,8 @@ def start_oi(stack, *, state, bundle, devops_app, manager_port, grant_file,
         return json.loads(result.stdout or "{}")
 
     wait_for(oic, lambda: ctl("status", check=False).get("status", {}).get("connected"), "OIC")
+    if executor and completed:
+        refresh_manager_worker(ctl, state, manifest)
     if not completed:
         workspace.mkdir(parents=True, exist_ok=True, mode=0o700)
         for app, src, args in [

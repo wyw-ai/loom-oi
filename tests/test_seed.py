@@ -3,6 +3,8 @@ from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import shutil
+import ssl
 from pathlib import Path
 import socket
 import subprocess
@@ -47,6 +49,43 @@ class PrepareTests(unittest.TestCase):
         (bootstrap.STATE / "seed.json").unlink()
         with self.assertRaisesRegex(RuntimeError, "original"):
             bootstrap.prepare()
+
+    @unittest.skipUnless(shutil.which("openssl"), "requires the seed image's OpenSSL")
+    def test_private_registry_rolls_forward_once_and_never_reissues_a_lost_key(self):
+        state = bootstrap.STATE / "oi"
+        old = dict(server=dict(listen="127.0.0.1:25220"), instance_grants=[
+            seed.grant("registry", ["search_packages", "resolve_package"])])
+        path = state / "ois.yaml"
+        seed.pin(path, old)
+        (bootstrap.STATE / "services").mkdir()
+        desired, env, client = seed.registry_profile(state, "realm", old)
+        seed.migrate_owned(path, old, desired, True)
+        self.assertEqual(old, json.loads(path.with_name("ois.yaml.before-registry").read_bytes()))
+        self.assertEqual(desired["instance_grants"][0], old["instance_grants"][0])
+        writer = desired["instance_grants"][1]
+        self.assertEqual(writer["actions"], ["publish_package", "publish_bundle"])
+        self.assertTrue(writer["access"]["require_https"])
+        self.assertEqual(list(env), [writer["access"]["credential_env"]])
+        self.assertEqual(client["url"], desired["server"]["https"]["public_url"])
+        ssl.create_default_context(cafile=client["ca_file"])
+        lane = bootstrap.STATE / "services/registry-lane"
+        self.assertNotIn(next(iter(env.values())), (lane / "connection.json").read_text())
+        (lane / "artifacts/access.json").write_text('{"record":["server"]}')
+        self.assertEqual(seed.registry_profile(state, "realm", old), (desired, env, client))
+        seed.migrate_owned(path, old, desired, True)
+        self.assertIn("record", json.loads((lane / "artifacts/access.json").read_bytes()))
+        (lane / "publish.key").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Restore"):
+            seed.registry_profile(state, "realm", old)
+        self.assertFalse((lane / "publish.key").exists())
+
+    def test_migration_does_not_take_over_custom_ois_or_oic(self):
+        for filename in ("ois.yaml", "oic.yaml"):
+            path = bootstrap.STATE / filename
+            seed.pin(path, {"custom": True})
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                seed.migrate_owned(path, {"original": True}, {"new": True}, True)
+            self.assertEqual(json.loads(path.read_bytes()), {"custom": True})
 
     def test_existing_data_and_mismatched_grants_fail_closed(self):
         (bootstrap.CHECK / "postgres/PG_VERSION").write_text("17")

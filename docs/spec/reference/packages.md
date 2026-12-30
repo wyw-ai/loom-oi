@@ -135,6 +135,8 @@ python scripts/build-workspace.py --os windows --arch amd64 --device-archive --r
 <a id="registry-delivery"></a>
 ### 发布包与重组 Bundle
 
+[标准 OI](application-deployment.md#registry) 同时支持 DevOps 按软件源配方自主构建和 CI 交付候选。按包查询构建选项，选定仓库提交、版本和平台后通过独立的构建计划生成候选。构建记录应可核对实际制品。上架由另一个计划批准，预览应列出所有受影响的 Bundle。平台不完整、来源变化或锁定成员无法验证时，保留原推荐并提示缺项。首次上架 Bundle 需先准备全部成员。发布服务核对发布身份，设备另用读取授权，不相互借用凭据。
+
 [Registry 工作流](../../../.github/workflows/registry.yml) 直接从 OI 提交快照打包，构建作业无发布权限。独立上传作业核对整批清单、路径、长度和摘要后，通过 GitHub OIDC 向 `LOOM_SERVER_HOST` 交付。站点只信任本仓库 main 上的 Registry 工作流，托管候选须另行批准分发。工作流在 main 推送时比对本次推送前后的完整差异。如果包输入只有[独立托管清单](../../../ci/registry_scope.py)中的应用发生变化，CI 仅构建这些应用的 Linux 和 Windows 候选。当前托管的 filesystem 由 DevOps 在批准分发后重组 Workspace Bundle。仅调整打包、上传流程时，以托管候选验证交付，不给其他应用发布新版本。涉及共享输入、其他应用、Bundle 声明、无法确定差异或手动触发时，走完整构建矩阵。版本取提交的 UTC+08 日期，末段按 `1000 + 100 × 工作流运行序号` 分配，为派生 Bundle 预留空间。
 
 1. 发行方按平台和架构构建独立 ZIP。通过 File Store 或站点获准的制品存储提供可核验的下载地址与文件引用。包的构建记录由发行方保管，Registry 维护分发索引。使用 DevOps 时，发布预览应显示确定的候选、目标仓库与依赖变化，提交时重新核对。构建完成不等于已经上架。

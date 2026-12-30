@@ -3,7 +3,7 @@
 <a id="standard"></a>
 ## 标准安装和复用
 
-- 从空目录获取 OI，以 Docker Compose 默认启动 OIS、OIC、本机 Workspace、Code Mode、PostgreSQL、Redis、DevOps Manager 和执行能力、DevOps OIApp。其他应用由 DevOps 按需安装，首次启动不应要求用户提前拥有运行中的 OIS、DevOps 或 Registry。
+- 从空目录获取 OI，以 Docker Compose 默认启动 OIS、OIC、本机 Workspace、Code Mode、PostgreSQL、Redis、DevOps Manager 和执行能力、DevOps OIApp、本地 Registry 与隔离的包构建服务。其他应用由 DevOps 按需安装，首次启动不应要求用户提前拥有运行中的 OIS、DevOps 或 Registry。
 - 标准 OI 的本机 OIC 只向当前受管消费身份开放 `get_host`、`list_apps`、`list_instances`。从获准的 OIS 消费端核对真实主机、安装记录和就绪实例，不增加安装、删除或改配授权。
 - 标准环境在自己的私有状态目录中创建默认项目，要求 Filesystem、Shell 和 Skills 一起就绪。实测经文件工具写入和读回、经 Shell 读到同一内容、经 Skills 正常列举。仅新建的专用目录获得这组配置，已有设备和单独安装 Bundle 的默认选项不变。
 - 首装将项目 ID 交给受管的 RA 连接，便于按需发现已授权的共享工作区。三项必需能力齐备时允许附加成员。已有连接的选择不变，不自动给其他用户授权。
@@ -64,6 +64,9 @@ OI 可独立构建、分发和安装。站点选择 DevOps 编排时，同一仓
 
 | 验收 | 通过条件 |
 | --- | --- |
+| 标准 Compose 首次启动，重复启动，或从仅可读取 Registry 的旧环境升级 | 自动装配[分发通道](../reference/application-deployment.md#registry)，复用原 OIS、OIC、Registry 索引及授信来源。核对现有分发版本仍可读，普通消费身份无权发布。设备不换包 |
+| 已有环境有自管 Registry、已改授权或丢失私有材料 | 保持自管配置。校验失败时指出冲突或所需恢复的状态，禁止静默覆盖或补发丢失的凭据 |
+| 管理台或 Agent 请求在当前 Registry 更新一个软件源中的包 | 可单独从核准源码构建到候选区，按平台核对摘要后再预览上架。构建器不可用时，保留现有服务与已签收的 CI 候选 |
 | 新建空白 Agent，只授权 DevOps，要求更新 filesystem 并发布到 Polaris-B Registry | Agent 可看到受影响的 Workspace Bundle、平台、待发布版本与保留成员，确认后再发布。无需设备管理、开发者工作区或 SSH 权限 |
 | 核对发布结果 | 逐平台查询新包和新组合，核对 filesystem 的新版本和摘要。workspace、shell、skills 沿用原有版本和摘要。旧 Bundle 的成员不变。隔离 OIC 可按新组合预览安装 |
 | 权限不足、子包缺失、摘要冲突或平台构建失败 | 受影响组合不能上架。保留已成功项和失败原因，重试不得覆盖既有版本或重复部署 |

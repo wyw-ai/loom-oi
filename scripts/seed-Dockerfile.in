@@ -40,10 +40,12 @@ FROM rust:1-bookworm
 WORKDIR /opt/devops
 COPY --from=python /usr/local/ /usr/local/
 COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=golang /usr/local/go /usr/local/go
+ENV PATH="/usr/local/go/bin:${PATH}" GOWORK=off GOMAXPROCS=2
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/state CARGO_BUILD_JOBS=2
 COPY --from=builder /src/loom-devops-use/requirements.txt ./
 RUN ldconfig && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt redis==6.4.0 Pillow==12.2.0 cryptography jsonschema && \
-    command -v openssl && command -v bash && command -v cc && node --version
+    command -v openssl && command -v bash && command -v cc && node --version && git --version && go version
 COPY --from=builder /src/loom-devops-use/ ./
 COPY --from=builder /dist/ /opt/
 COPY --from=builder --chown=10001:10001 /usr/local/cargo/registry/ /opt/cargo/registry/
