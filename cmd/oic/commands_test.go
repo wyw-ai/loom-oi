@@ -2,11 +2,27 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 )
+
+func TestVersionChecksClientCommitWithoutRunningService(t *testing.T) {
+	oldCommit, oldCore := buildCommit, coreCommit
+	defer func() { buildCommit, coreCommit = oldCommit, oldCore }()
+	buildCommit, coreCommit = "client-revision", "core-revision"
+	var out bytes.Buffer
+	if err := run([]string{"--json", "version"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	var info map[string]any
+	if err := json.Unmarshal(out.Bytes(), &info); err != nil || info["commit"] != buildCommit ||
+		info["loom-core"] != coreCommit || info["oic"] != "ci-"+buildCommit || info["protocol"] == nil {
+		t.Fatalf("wrong client metadata: %s (%v)", out.String(), err)
+	}
+}
 
 func TestLoginHookIsolated(t *testing.T) {
 	root := t.TempDir()

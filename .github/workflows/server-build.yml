@@ -60,6 +60,19 @@ jobs:
           path: dist/
           if-no-files-found: error
           overwrite: true
+      - name: Build and validate OIC independently of OIS
+        run: |
+          python3 -B loom-oi/ci/build.py --artifact oic --out client
+          cd client
+          sha256sum -c SHA256SUMS
+          ./oic --json version | jq -e --slurpfile proof source.json \
+            '.commit == $proof[0].commit and ."loom-core" == $proof[0].dependencies."loom-core"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-linux-amd64-${{ github.sha }}
+          path: client/
+          if-no-files-found: error
+          overwrite: true
       - name: Build and validate the Registry server archive
         working-directory: loom-oi
         run: |
@@ -132,6 +145,16 @@ jobs:
           name: server-linux-amd64-${{ github.sha }}
           path: dist
       - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client-linux-amd64-${{ github.sha }}
+          path: client
+      - name: Keep separate proofs for the two binaries in one Release
+        run: |
+          (cd client && sha256sum -c SHA256SUMS)
+          mv client/oic dist/oic
+          mv client/source.json dist/oic-source.json
+          mv client/SHA256SUMS dist/oic-SHA256SUMS
       - name: Publish immutable commit assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,9 +162,9 @@ jobs:
           tag="loom-ci-$GITHUB_SHA"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir existing
-            for f in ois source.json SHA256SUMS; do cmp "existing/$f" "dist/$f"; done
+            for f in ois source.json SHA256SUMS oic oic-source.json oic-SHA256SUMS; do cmp "existing/$f" "dist/$f"; done
             exit 0
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Linux amd64 $GITHUB_SHA" --notes "Server binary and source metadata for $GITHUB_SHA." \
-            --latest=false dist/ois dist/source.json dist/SHA256SUMS
+            --title "Linux amd64 $GITHUB_SHA" --notes "OIS and OIC binaries with individual provenance for $GITHUB_SHA." \
+            --latest=false dist/ois dist/source.json dist/SHA256SUMS dist/oic dist/oic-source.json dist/oic-SHA256SUMS

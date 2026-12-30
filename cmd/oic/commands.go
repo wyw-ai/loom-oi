@@ -21,6 +21,8 @@ import (
 	"github.com/wyw-ai/loom-oi/internal/servicecmd"
 )
 
+var buildCommit, coreCommit string
+
 type command struct {
 	config   string
 	args     []string
@@ -211,7 +213,13 @@ func run(args []string, out, progress io.Writer) error {
 			if meta, ok := debug.ReadBuildInfo(); ok && meta.Main.Version != "" {
 				version = meta.Main.Version
 			}
-			return json.NewEncoder(out).Encode(map[string]any{"oic": version, "protocol": protocol.Version, "features": []string{"connections", "instances", "bundles", "registry", "events", "catalog", "join", "app-management", "prove"}})
+			info := map[string]any{"oic": version, "protocol": protocol.Version, "features": []string{"connections", "instances", "bundles", "registry", "events", "catalog", "join", "app-management", "prove"}}
+			if buildCommit != "" {
+				info["oic"] = "ci-" + buildCommit
+				info["commit"] = buildCommit
+				info["loom-core"] = coreCommit
+			}
+			return json.NewEncoder(out).Encode(info)
 		}
 		return c.manage(cmd, nil, out)
 	case "test", "validate", "reload":

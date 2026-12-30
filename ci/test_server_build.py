@@ -13,6 +13,43 @@ import yaml
 from ci import build, build_registry
 
 
+class BinaryBuildTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.sha = "a" * 40
+        self.enterContext(patch("ci.build.os")).environ = {"GITHUB_SHA": self.sha}
+        self.enterContext(patch("ci.build.clean_commit", side_effect=lambda path:
+                                self.sha if path == build.ROOT else build.CORE))
+
+    def compile(self, staging, commit, name):
+        binary = staging / name
+        binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00" +
+                           f"path\tgithub.com/wyw-ai/loom-oi/cmd/{name}\n{commit}{build.CORE}".encode())
+        return binary
+
+    def test_independent_sources_for_same_commit(self):
+        with patch("ci.build.build", side_effect=self.compile):
+            build.main(self.home / "server")
+            build.main(self.home / "client", "oic")
+        for path, name in (("server", "ois"), ("client", "oic")):
+            root = self.home / path
+            self.assertEqual({p.name for p in root.iterdir()}, {name, "SHA256SUMS", "source.json"})
+            payload = (root / name).read_bytes()
+            sha = hashlib.sha256(payload).hexdigest()
+            self.assertEqual(json.loads((root / "source.json").read_bytes()), dict(
+                schema=1, repository=build.REPOSITORY, commit=self.sha, artifact=name, sha256=sha,
+                size=len(payload), platform="linux/amd64", dependencies={"loom-core": build.CORE}))
+            self.assertEqual((root / "SHA256SUMS").read_text(), f"{sha}  {name}\n")
+
+    def test_reject_mislabeled_server(self):
+        def swapped(staging, commit, name):
+            return self.compile(staging, commit, "ois").rename(staging / name)
+
+        with patch("ci.build.build", side_effect=swapped), self.assertRaises(SystemExit):
+            build.main(self.home / "client", "oic")
+        self.assertFalse((self.home / "client").exists())
+
+
 class DataContractTest(unittest.TestCase):
     def test_use_worker_history_at_event_and_reject_shallow_or_missing_history(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
