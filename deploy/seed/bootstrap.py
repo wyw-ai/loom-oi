@@ -14,6 +14,7 @@ STATE = Path("/state")
 PRIVATE = Path("/run/seed-manager")
 PG_INIT = Path("/run/seed-postgres")
 CACHE_INIT = Path("/run/seed-redis")
+BUILD = Path("/run/registry-build")
 CHECK = Path("/check")
 BUNDLE = "/opt/oi/bundle/"
 CONFIG = dict(version=1, oi_connection="/state/oi/ra-connection.json",
@@ -101,6 +102,8 @@ def prepare():
             raise RuntimeError("Restore the paired PostgreSQL and Redis volumes before starting OI.")
     for directory in [STATE, PRIVATE]:
         private(directory)
+    if BUILD.is_dir():
+        private(BUILD)
     private(PG_INIT, pg_uid)
     private(CACHE_INIT, cache_uid)
     credentials = json.loads(save(secret_file, {key: secrets.token_hex(32) for key in
