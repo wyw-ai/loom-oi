@@ -22,13 +22,13 @@ const (
 // gives an agent the ability to install software.
 var operatorFields = map[string][]string{
 	"get_host":        {},
-	"list_apps":       {},
+	"list_apps":       {"check_updates", "name"},
 	"list_instances":  {"package"},
 	"list_registries": {},
 	"search_packages": {"keyword", "limit", "cursor"},
 	"plan_install":    {"source", "version", "sha256", "inputs", "instance", "grant"},
 	"install_app":     {"plan_id"},
-	"upgrade_app":     {"name", "version", "sha256", "dry_run", "restart"},
+	"upgrade_app":     {"name", "version", "sha256", "dry_run", "restart", "policy"},
 	"uninstall_app":   {"name"},
 	"start_instance":  {"instance_id"},
 	"stop_instance":   {"instance_id"},
@@ -46,6 +46,9 @@ func deviceArgumentsAllowed(action string, args map[string]any) bool {
 		if !slices.Contains(fields, k) {
 			return false
 		}
+	}
+	if policy, set := args["policy"]; set {
+		return len(args) == 2 && args["name"] != nil && (policy == "manual" || policy == "notify" || policy == "idle")
 	}
 	if action == "plan_install" {
 		if value, ok := args["grant"]; ok {

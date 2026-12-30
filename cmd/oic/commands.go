@@ -265,6 +265,8 @@ oic app-management disable [--connection <name>] [--expect-host <id>] [--expect-
 oic trust <url> --sha256 <digest>
 oic install <source> [--version <version|latest>] [--sha256 digest] [--dry-run] [--run [--name instance]] [--set key=value ... | --input JSON]
 oic packages | inspect <name> | uninstall <name>
+oic updates [<name>]
+oic update-policy <name> manual|notify|idle
 oic upgrade <name> [source] [--dry-run | --restart] [--sha256 digest] [--version <version|latest>]
 oic upgrade bundle:<id> [source] --set key=value ... [--version <version|latest>] (--dry-run | --sha256 digest --approve-delegation approval [--restart])
 oic run <package> [--name instance] [--set key=value]...
@@ -392,6 +394,24 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 			return json.NewEncoder(out).Encode(p)
 		}
 		return c.manage("install_app", map[string]any{"plan_id": p["plan_id"]}, out)
+	case "updates", "update-policy":
+		if e = c.validateFlags(); e != nil {
+			return e
+		}
+		if cmd == "update-policy" {
+			if len(a) != 3 || !slices.Contains([]string{"manual", "notify", "idle"}, a[2]) {
+				return errors.New("use update-policy <name> manual|notify|idle")
+			}
+			return c.manage("upgrade_app", map[string]any{"name": a[1], "policy": a[2]}, out)
+		}
+		if len(a) > 2 {
+			return errors.New("updates accepts at most one App or bundle:<id>")
+		}
+		in := map[string]any{"check_updates": true}
+		if len(a) == 2 {
+			in["name"] = a[1]
+		}
+		return c.manage("list_apps", in, out)
 	case "packages", "registries":
 		if e = c.validateFlags(); e != nil {
 			return e

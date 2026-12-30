@@ -38,6 +38,38 @@ type Group struct {
 
 func New() (*Group, error) { return &Group{}, nil }
 
+// The supervisor owns a single worker. Look across all threads because
+// a child may have been spawned by any OS thread, or adopted on exit.
+func (g *Group) HasChildren() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.process == nil {
+		return false
+	}
+	children := func(pid string) ([]string, error) {
+		root := "/proc/" + pid + "/task/"
+		tasks, err := os.ReadDir(root)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, thread := range tasks {
+			data, err := os.ReadFile(root + thread.Name() + "/children")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, strings.Fields(string(data))...)
+		}
+		return out, nil
+	}
+	workers, err := children(strconv.Itoa(g.process.Pid))
+	if err != nil || len(workers) != 1 {
+		return true
+	}
+	procs, err := children(workers[0])
+	return err != nil || len(procs) > 0
+}
+
 func (g *Group) Start(cmd *exec.Cmd) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()

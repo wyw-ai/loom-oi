@@ -55,9 +55,34 @@ python scripts/build-workspace.py --os windows --arch amd64 --device-archive --r
 | `POST /api/v1/host/devices` | 仅传 `subject`。列出该受托对象的设备、在线状态、平台、架构、管理状态和获准操作。离线时仍能识别设备。 |
 | `POST /api/v1/host/devices/{channel}/actions/{action}` | 传 `subject` 和 `arguments`。目标固定为该通道的内置 `oic`。返回站点身份、调用 ID 和操作结果。 |
 
-管理范围只包含 `get_host`、`list_apps`、`list_instances`、`list_registries`、`search_packages`、`plan_install`、`install_app`、`upgrade_app`、`uninstall_app`、`start_instance`、`stop_instance`、`remove_instance`。不能写入新来源、任意 Service 声明或管理策略。目录按[当前连接的来源规则](#device-bootstrap)及设备平台与架构搜索，`publisher_allowed` 由设备核对。安装来源写作 `app/发布者/包名` 或 `bundle/发布者/包名`。提交时复查计划、来源和权限。
+管理范围只包含 `get_host`、`list_apps`、`list_instances`、`list_registries`、`search_packages`、`plan_install`、`install_app`、`upgrade_app`、`uninstall_app`、`start_instance`、`stop_instance`、`remove_instance`。可为已委托安装设置更新策略，不能写入新来源、任意 Service 声明或改变设备管理授权范围。目录按[当前连接的来源规则](#device-bootstrap)及设备平台与架构搜索，`publisher_allowed` 由设备核对。安装来源写作 `app/发布者/包名` 或 `bundle/发布者/包名`。提交时复查计划、来源和权限。
 
 只允许管理该连接安装的包，或本机按名称委托的同源同发布者包。升级绑定原来源和核对过的摘要。成员变化或扩大委托须转回本机评审。启动和停止不移除实例。管理实例停止后，`list_instances` 返回受管的直接子实例 `owned_instances` 及其 `cleanup_revision`。确认移除时须提交当前修订，执行前再次检查归属、运行状态和嵌套依赖。移除只删除已确认范围内的实例记录，保留文件。其他引用仍会阻止卸载。卸载 Bundle 后以 `retained_packages` 列出保留的包。
+
+<a id="device-updates"></a>
+### 设备更新与 Agent 代管
+
+OIC 按安装记录管理独立 App 和 `bundle:<id>`。同一 Bundle 的成员随组合更新。列表不把成员、未托管的本地目录或直接下载的 URL 当作独立订阅。普通消费方不能通过这组设备请求安装软件。可代管的对象沿用原连接、发布者和设备委托。更换来源、删除后重装均不继承原安装的自动更新授权。
+
+| 操作 | 请求与结果 |
+| --- | --- |
+| 查看 | `list_apps {}` 只读快照。可管理项的 `update` 显示 `policy`、`status`，以及可用时的 `checked_at`（UTC RFC3339）、`latest`、`previous` 和 `reason`。两个版本字段仅返回 `version` 和 `sha256`，不传递目录、凭据、下载链接或原配置 |
+| 立即检查 | `list_apps {"check_updates":true,"name":"bundle:tools"}`。省略名称时检查已授权的全部安装。按原 Registry 身份、类型、发布者、名称、OS 及架构分页检索未废弃的三段数字版本，按数值比较。检查不下载制品、不改变安装 |
+| 改策略 | `upgrade_app {"name":"bundle:tools","policy":"notify"}`。仅限设备管理员或本机，不能混入版本、摘要或重启等参数。`manual` 仅手动检查。`notify` 自动检查，等待手动确认。`idle` 明确授权空闲时自动应用。既有记录缺省为 `notify`，不产生新授权 |
+| 预览与执行 | `upgrade_app` 传 `name`、目标 `version`、`sha256` 和 `dry_run:true`，核对 `instances`、`requires_stop` 和 `busy`。忙时等待后重新预览。提交相同目标和摘要，去掉 `dry_run`，需要停启时传 `restart:true`。管理台与 Agent 都必须回读安装版本、实例就绪和实际发布状态，结果不明先查询 |
+| 回退 | 用 `previous` 的版本与摘要走同一预览、确认、提交和核验流程。设备保留同源上一次的制品树，仍须通过原 Registry 和当前委托重新核验。回退后 `previous` 可能高于当前版本，此时属于可再次升级的目标。恢复软件不会回退业务数据、目录或消费授权 |
+
+已有设备保留原安装、目录和管理委托，更新 OIC 后由首次检查建立记录。此前版本没有可验证回执时不推测 `previous`。仅更新 OIS 时，旧设备仍可按原协议查询和显式升退。仅更新 OIC 时，本机可设策略，远端可用空参数 `list_apps` 读取缓存。远端即时检查和写策略需要 OIS、OIC 都支持对应字段。旧端会拒绝未知参数，调用方不得删掉 `policy` 重试。
+
+首次自动检查在启动约 30 秒后，随后每分钟扫描到期项。正常间隔 30 分钟，来源不可达时隔 5 分钟复查。`unchecked` 尚未检查，`current` 表示版本和摘要都一致，`available` 表示发现更高版本，`blocked` 包括同版摘要变化、已安装版本更高、版本不可比较或缺少原委托。`unavailable` 表示无法确认来源或候选。`failed` 表示该摘要的自动换版未成功，等待人工复核或新制品。
+
+空闲更新重新检查原授权、成员与导出范围，不接管副本池。受影响实例和管理器的子实例最近一分钟有调用，或仍有在途请求、事件、执行租约、子进程时延后。提交前在分发锁内复查占用，新到的请求不会被当作已完成。替换前校验旧制品，保留已安装实例、启动意图与用户设置，启动失败尝试恢复原进程。回滚和失败阻止相同摘要的自动重试，手动操作仍须重新确认。其他版本可继续按原策略检查。缓存清理保留当前安装、上一个制品及有效预览，卸载后释放不再被引用的缓存。
+
+空闲更新严格核对成员名称集、Actions、导出以及能力契约，工作区契约的纯版本字段除外。受托升级和回退不使用已废弃或已下架的制品。设备离线、来源不可达时不能用本机缓存跳过来源核验。切换前启动新实例使用待验证的安装信息，启动通过后才将安装、回执和上一版本一起写盘。关机中断可从磁盘上最后一次提交恢复。
+
+管理器的握手早于子实例的恢复。原先就绪的托管子实例由管理器自行恢复，OIC 在释放生命周期锁后最多等 10 秒核对相同子实例和原聚合发布。`recovery.status=ready` 表示核对通过，`verified_children` 为已核对数。`pending` 表示仍有项目未确认，需要回读 `list_instances` 的 `owned_instances` 与子项就绪情况，再验证业务入口。未确认时不自动重启或删除子项。自动更新等待超时记为 `recovery_pending`。
+
+本机可运行 `go test ./internal/oic ./internal/procgroup -run 'Test(AppManagementLifecycle|Upgrade|PolicyAndSuppression|Idle|RecoveryNeeds|CloseReclaims)'`。覆盖受托连接、真实进程、忙时保护、失败恢复、回退后不重装及缓存复用。另见[本机命令](cli.md#包分发与实例)和[设备验收目标](../goals/packages.md#device-updates)。
 
 <a id="device-bootstrap"></a>
 ### 未提供 Registry 时的基础源
@@ -102,7 +127,7 @@ python scripts/build-workspace.py --os windows --arch amd64 --device-archive --r
 受邀设备升级 Workspace Bundle 后，如果目录绑定修订或成员改变，原消费授权不会自动转移。管理员须先确认设备上的项目目录、只读设置和实例，随后使用已配置的 OIS 管理员身份，经 HTTPS 或服务器回环地址完成以下操作。邀请签发者、设备和消费者均不能批准。
 
 1. 请求 `GET /api/v1/channels/{channel}/workspace-binding`，核对部署、通道、Host、原 Service、声明、项目 ID、包、目录策略及 `old_members`、`new_members`。服务端不提供本机真实目录路径。仅当 `active` 为 `false` 且 `confirmable` 为 `true` 时可以确认。
-2. 向同一路径发送 `POST`，JSON 正文仅包含本次已核对结果的 `service`、`old_revision`、`new_revision` 和 `review_id`。四项必填。设备必须在线，当前登记必须与预览一致。若返回 409，请重新核对，不能自动改用新结果提交。
+2. 向同一路径发送 `POST`，JSON 正文仅包含本次已核对结果的 `instance_ref`、`old_revision`、`new_revision` 和 `review_id`。四项必填。设备必须在线，当前登记必须与预览一致。若返回 409，请重新核对，不能自动改用新结果提交。
 3. 再次请求 `GET` 核对 `active`，并用原消费身份检查服务目录。响应丢失时也应先核对当前状态。
 
 此操作只恢复原邀请的消费身份和同一个项目。允许保留或删除已授予的成员，唯一可新增的是原工作区管理器的同名执行辅助动作 `directory_info`。不能增加子实例、重新加入已删除的写权限、改绑成员来源或开放管理动作。更改后以新修订和成员为准，回滚安装包不会自动恢复旧权限。
@@ -237,11 +262,11 @@ oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-
 | `get_host` | 无 | 核对目标 Host、平台、架构和管理能力 |
 | `get_config` | `section?` | 读取可见的脱敏配置与修订 |
 | `update_config` | `patch, expected_revision` | 仅按可写字段和修订更新，说明是否需重启。不能借此放宽授权、改信任源或绕过实例归属 |
-| `list_apps` | 无 | 列出已安装的包、版本和状态，区别于运行中的实例 |
+| `list_apps` | `name?, check_updates?` | 列出已安装的包、版本和状态。可按名称筛选，本机和受托设备管理员可主动[检查更新](#device-updates) |
 | `inspect_app` | `name` | 查看安装来源、契约、配置要求、共享引用与故障 |
 | `plan_install` | `source, sha256?, version?, inputs?, instance?, service?` | `inputs` 供 Bundle 使用，`instance` 供单包或[受邀设备单入口组合](#device-bootstrap)使用。预览变更、必要输入和权限差额，返回可核对的计划，未提交不启动实例 |
 | `install_app` | `plan_id` | 复核原计划，在获准范围内安装、初始化并申请发布，返回分项状态和稳定引用 |
-| `upgrade_app` | `name, source?, version?, sha256?, dry_run?, restart?` | `dry_run=true` 时可在原实例运行中[预览升级](cli.md#包分发与实例)，返回版本、摘要、宿主校验结果和需停止的实例。一般调用须先停止受影响的实例。本机或明确获准的设备管理员可用 `restart=true` 请求停机、升级和恢复运行。管理员须指定已核对的摘要。 |
+| `upgrade_app` | `name, source?, version?, sha256?, dry_run?, restart?` 或 `name, policy` | `dry_run=true` 时可在原实例运行中[预览升级](cli.md#包分发与实例)，返回版本、摘要、宿主校验结果和需停止的实例。一般调用须先停止受影响的实例。本机或明确获准的设备管理员可用 `restart=true` 请求停机、升级和恢复运行。管理员须指定已核对的摘要。更新策略须单独设置 |
 | `uninstall_app` | `name` | 核对共享引用，仅卸载不再使用的内容 |
 | `list_instances` | `package?` | 查看获准实例、管理主体、修订、就绪和登记状态 |
 | `create_instance` | `package, name, config?` | 从已安装包创建独立实例，返回稳定身份 |

@@ -128,6 +128,17 @@ instances:
 					}
 				}
 			case "request":
+				if f.Target == "registry" && f.Action == "search_packages" {
+					items := []obj{}
+					for _, item := range releases {
+						if item["name"] == f.Input["keyword"] {
+							items = append(items, item)
+						}
+					}
+					reply = protocol.ResultFrame(f.CallID, obj{"items": items})
+					reply.Type = "request_result"
+					break
+				}
 				resolutions.Add(1)
 				if f.Target != "registry" || f.Input["publisher"] != "site" || f.Input["name"] != "fixture" && f.Input["name"] != "workspace" || f.Action != "resolve_package" {
 					t.Errorf("unexpected request: %v", f)
@@ -174,7 +185,9 @@ instances:
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	// Includes upgrades, rollback and a fresh locally owned installation
+	// through real operating-system processes and the paired TLS connection.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()
 	defer func() { cancel(); <-done }()
@@ -241,6 +254,16 @@ instances:
 	if row := call("list_instances", obj{})["instances"].([]any)[0].(obj); row["manageable"] != true || row["ready"] != true {
 		t.Fatal(row)
 	}
+	update := call("list_apps", obj{"check_updates": true, "name": "fixture"})["apps"].([]any)[0].(obj)["update"].(obj)
+	if update["policy"] != "notify" || update["status"] != "available" || update["latest"].(obj)["version"] != "1.1.0" || downloads.Load() != 1 {
+		t.Fatal("an update check must return only metadata", update)
+	}
+	if request("upgrade_app", obj{"name": "fixture", "policy": "idle", "restart": true, "sha256": releases["1.1.0"]["sha256"]}).Error == nil {
+		t.Fatal("mixed policy change and install")
+	}
+	if got := call("upgrade_app", obj{"name": "fixture", "policy": "manual"})["update"].(obj); got["policy"] != "manual" {
+		t.Fatal(got)
+	}
 	preview := call("upgrade_app", obj{"name": "fixture", "version": "1.1.0", "dry_run": true})
 	if preview["requires_stop"].([]any)[0] != "active" {
 		t.Fatal(preview)
@@ -302,9 +325,32 @@ instances:
 		t.Fatal(wp)
 	}
 	call("upgrade_app", obj{"name": "bundle:workspace", "version": "1.1.0", "restart": true, "sha256": wp["sha256"]})
-	checkArtifactCount(t, h, 1)
+	checkArtifactCount(t, h, 2) // the verified previous Bundle is retained for rollback
 	if row := call("list_apps", obj{})["bundles"].([]any)[0].(obj); row["manageable"] != true || row["version"] != "1.1.0" {
 		t.Fatal(row)
+	}
+	beforeRollback := downloads.Load()
+	const bundleName = "bundle:workspace"
+	getBundle := func() obj {
+		return call("list_apps", obj{"name": bundleName})["bundles"].([]any)[0].(obj)
+	}
+	prev := getBundle()["update"].(obj)["previous"].(obj)
+	if len(prev) != 2 || prev["version"] != "1.0.0" || prev["sha256"] != releases["workspace-1.0.0"]["sha256"] {
+		t.Fatal("incorrect or non-redacted rollback receipt", prev)
+	}
+	call("upgrade_app", obj{"name": bundleName, "policy": "idle"})
+	call("upgrade_app", obj{"name": bundleName, "version": prev["version"], "sha256": prev["sha256"], "dry_run": true})
+	call("upgrade_app", obj{"name": bundleName, "version": prev["version"], "sha256": prev["sha256"], "restart": true})
+	h.pollUpdate(bundleName)
+	row := getBundle()
+	if row["version"] != "1.0.0" || row["update"].(obj)["reason"] != "rollback_held" || downloads.Load() != beforeRollback {
+		t.Fatal("rollback downloaded again or was automatically undone", row)
+	}
+	h.lifecycle.Lock()
+	retainedDirectory := h.device.Instances["workspace-manager"].Config["directory"]
+	h.lifecycle.Unlock()
+	if retainedDirectory != root {
+		t.Fatal("workspace directory changed")
 	}
 	call("stop_instance", obj{"instance_id": "workspace-manager"})
 	call("remove_instance", obj{"instance_id": "workspace-manager"})
@@ -342,7 +388,11 @@ instances:
 		peer = h.peers["default"]
 		return peer != nil && peer.registry != nil
 	})
-	call("upgrade_app", obj{"name": "bundle:workspace", "version": "1.1.0", "restart": true, "sha256": releases["workspace-1.1.0"]["sha256"]})
+	call("upgrade_app", obj{"name": bundleName, "policy": "idle"})
+	h.pollUpdate(bundleName)
+	if row := getBundle(); row["version"] != "1.1.0" || row["update"].(obj)["status"] != "current" {
+		t.Fatal("delegated idle upgrade failed", row)
+	}
 	if row := mustLocal(t, h, "list_instances", obj{})["instances"].([]any)[0].(obj); row["owner"] != "local" || row["ready"] != true {
 		t.Fatal("local ownership or readiness changed", row)
 	}

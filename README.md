@@ -55,6 +55,8 @@ python scripts/build-workspace.py --os windows --out build/standalone
 
 只需把另一台机器接到已有 OIS 时，在这台机器上用 `oic connect <url>`，由管理员确认配对范围。设备上线、管理设备、发布应用与消费 Service 分别授权。可以先不配 Registry。要管理项目时在该 Host 安装[工作区组合](scripts/workspace/bundle.yaml)，核对管理入口和各工作区的执行入口。
 
+从 Registry 安装的 App 和 Bundle 默认自动检查更新，等待你确认。运行 `oic packages` 看上次检查结果，`oic updates` 立即检查。可逐项选择手动检查、提醒或空闲升级，也可让已获委托的 Agent 预览和执行。参见[设备更新与回滚](docs/spec/reference/packages.md#device-updates)。
+
 ## 开发与验证
 
 - [规范入口](docs/spec/README.md)列出当前接口、设计边界、实现依据和待验证场景。[架构与部署](docs/spec/architecture/system.md)说明各进程的职责和数据流。

@@ -7,6 +7,8 @@ package procgroup
 import (
 	"errors"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -17,6 +19,7 @@ import (
 type Group struct {
 	mu     sync.Mutex
 	job    windows.Handle
+	root   uintptr
 	closed bool
 }
 
@@ -34,6 +37,48 @@ func New() (*Group, error) {
 	return &Group{job: h}, nil
 }
 
+// A worker and all its children are members of one private job. Only the
+// worker itself should remain when a package is replaced.
+func (g *Group) HasChildren() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	var list struct {
+		Assigned, Count uint32
+		PIDs            [2]uintptr
+	}
+	err := windows.QueryInformationJobObject(g.job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil)
+	if err != nil || list.Assigned != list.Count || list.Count > 2 {
+		return true
+	}
+	if list.Count < 2 {
+		return list.Count == 1 && list.PIDs[0] != g.root
+	}
+	// A detached Windows daemon gets a system console host for each worker.
+	// Ignore only this one helper, never arbitrary similarly named programs.
+	if list.PIDs[1] == g.root {
+		list.PIDs[0], list.PIDs[1] = list.PIDs[1], list.PIDs[0]
+	}
+	if list.PIDs[0] != g.root {
+		return true
+	}
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return true
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(list.PIDs[1]))
+	if err != nil {
+		return true
+	}
+	defer windows.CloseHandle(h)
+	var image [windows.MAX_PATH]uint16
+	n := uint32(len(image))
+	err = windows.QueryFullProcessImageName(h, 0, &image[0], &n)
+	return err != nil || !strings.EqualFold(windows.UTF16ToString(image[:]), filepath.Join(dir, "conhost.exe"))
+}
+
 // AddProcess attaches a suspended process before any user code can run. It is
 // also used by the ConPTY adapter, which creates its own STARTUPINFOEX.
 func (g *Group) AddProcess(pid int) error {
@@ -47,7 +92,13 @@ func (g *Group) AddProcess(pid int) error {
 		return err
 	}
 	defer windows.CloseHandle(h)
-	return windows.AssignProcessToJobObject(g.job, h)
+	if err := windows.AssignProcessToJobObject(g.job, h); err != nil {
+		return err
+	}
+	if g.root == 0 {
+		g.root = uintptr(pid)
+	}
+	return nil
 }
 
 func (g *Group) Start(cmd *exec.Cmd) error {

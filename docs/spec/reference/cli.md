@@ -273,6 +273,7 @@ Registry 安装和升级可以显式指定 `--version latest`，例如 `oic upgr
 | `oic search <keyword> --packages [--registry <name>]` | 在可用 Registry 查找可安装的包与版本。未带该选项的 `search` 查询远端 Service。 |
 | `oic install <source> [--sha256 digest] [--version version] [--dry-run] [--run [--name id]] [--set k=v]…` | 来源可为本地清单、获准 URL 或 Registry 包名。普通包加 `--run` 在安装计划中创建并启动实例，默认以包名为实例名。Bundle 自行声明实例，不能带 `--run`。用 `--set` 或 `--input JSON` 填写实例设置或 Bundle 输入。 |
 | `oic packages`、`oic inspect <package>` | 查询本机已安装包、来源、版本、配置要求、使用者与诊断。包可用和实例运行分别呈现。 |
+| `oic updates [<package>]`、`oic update-policy <package> manual或notify或idle` | 立即检查 Registry，或单独设置手动检查、默认提醒、空闲升级。示例为 `oic update-policy bundle:tools notify`。查看上次检查与回滚候选用 `oic packages`。见[设备更新](packages.md#device-updates) |
 | `oic upgrade <package> [source] [--dry-run 或 --restart] [--sha256 digest] [--version version]`、`oic uninstall <package>` | 正在使用的包可先预览升级。默认要求先停止受影响的实例，本机可用 `--restart` 让 OIC 处理停机和重启。卸载会核对引用关系。 |
 | `oic validate <app.yaml>` | 静态检查清单、契约和本机所需配置，报告缺失项，不启动 worker。 |
 | `oic load <app.yaml>`、`oic reload <instance>`、`oic unload <instance>` | 直接加载本机开发目录，重新读取或卸载对应实例。保留旧版按 App code 操作单实例的兼容入口。卸载实例不删除源文件。 |
@@ -295,9 +296,9 @@ oic app inspect code-mode
 
 可先运行 `oic upgrade <package> --version <version> --dry-run`。Bundle 名写成 `bundle:<id>`。未指定来源时，OIC 会核对原 Registry 的身份和服务绑定，并按原类型、发布者及包名查找目标版本。预览会下载或缓存核验过的产物，不写入安装计划或改变实例状态。成功结果中的 `version`、`sha256` 标识本次产物，`instances` 列出受影响实例，`requires_stop` 列出实际替换前须停止的实例或所属管理者。不兼容时返回错误，原实例继续服务。
 
-`service_compatible: true` 表示满足当前 Service 的名称与成员约束。`config_check: host_validated` 只覆盖宿主权限和启动帧校验。预览不启动新 worker，无法验证应用私有配置或端口可用性。实际升级可用 `--sha256` 固定预览过的产物。
+`exports_compatible: true` 表示满足当前导出约束。`config_check: host_validated` 只覆盖宿主权限和启动帧校验。预览不启动新 worker，无法验证应用私有配置或端口可用性。实际升级可用 `--sha256` 固定预览过的产物。
 
-`--restart` 仅限本机。通过校验后 OIC 只重启受影响且设置为运行的实例，返回 `restarted` 列表。新 worker 启动失败时，OIC 尝试恢复旧包、安装记录和原实例，业务数据由应用管理。原本停用的实例保持停用。服务短时下线会中断在途调用，撤回发布时 OIS 会撤销对应的消费者配对授权。重启后请核对服务发布和消费权限。工作区管理实例先就绪，再恢复子实例，可调用 `list_workspaces` 核对项目状态。
+预览中 `busy` 非空时先等待，重新预览。本机 `--restart` 或受托设备管理员的 `restart:true` 只重启受影响且设置为运行的实例，返回 `restarted` 列表。新 worker 启动失败时，OIC 尝试恢复原实例，业务数据由应用管理。原本停用的实例保持停用。工作区管理器握手后才会恢复子实例，若 `recovery.status` 仍为 `pending`，核对 `recovery.pending` 各项及 `list_workspaces` 项目状态，勿直接重试安装。重启后请核对原服务发布和消费权限。
 
 #### 本机复核 Bundle 新增授权
 

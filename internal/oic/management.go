@@ -30,6 +30,7 @@ type ManagementConfig struct {
 }
 
 type deviceState struct {
+	Updates          map[string]packageUpdate   `json:"updates,omitempty"`
 	BundlePlans      map[string]string          `json:"bundle_plans"`
 	RegistryBindings map[string]registryBinding `json:"registry_bindings,omitempty"`
 	RegistryIDs      map[string]string          `json:"registry_ids"`
@@ -80,7 +81,7 @@ func managementActions() map[string]ActionDefinition {
 			switch k {
 			case "limit":
 				typ = "integer"
-			case "dry_run", "restart":
+			case "dry_run", "restart", "check_updates":
 				typ = "boolean"
 			case "instance", "inputs", "patch", "config":
 				typ = "object"
@@ -92,11 +93,11 @@ func managementActions() map[string]ActionDefinition {
 	add("get_host", "Identify this OIC host, platform and architecture.", "")
 	add("get_config", "Read non-secret host preferences and revision.", "section?")
 	add("update_config", "Update permitted preferences at a known revision.", "patch expected_revision")
-	add("list_apps", "List installed packages and versions.", "")
+	add("list_apps", "List installed Apps and Bundles with cached update status and previous version. Set check_updates=true to refresh Registry metadata only. Optionally select one name (bundle:<id> for a Bundle).", "check_updates? name?")
 	add("inspect_app", "Inspect package origin, actions and instance references.", "name")
 	add("plan_install", "Preview the pinned release. For Apps set instance to {name, config} to start. For delegated single-entry Bundles use only {name: entry_app} and no inputs. Check exports before approval.", "source sha256? version? inputs? instance?")
 	add("install_app", "Commit the exact approved plan, including requested startup and publication.", "plan_id")
-	add("upgrade_app", "Verify a package or bundle upgrade. Set dry_run=true to preview affected instances without stopping them. With a local lifecycle grant, set restart=true to restart affected instances with the reviewed sha256.", "name source? version? sha256? dry_run? restart?")
+	add("upgrade_app", "Preview an upgrade or rollback with dry_run=true. Wait for busy to clear, then pin the reviewed version and sha256, restart=true only if required. To change policy alone, send ONLY name and policy (manual, notify [default], idle).", "name source? version? sha256? dry_run? restart? policy?")
 	add("uninstall_app", "Remove a package after checking all references.", "name")
 	add("list_instances", "List instance identities, readiness and registration.", "package?")
 	add("create_instance", "Define an instance without starting it.", "package name config?")
@@ -162,11 +163,11 @@ func (h *Host) setupManagement(c Config) error {
 
 // All device changes share the host lifecycle lock. Copy map headers and replace
 // entries, so a failed disk commit never changes the state used by dispatch.
-func (h *Host) change(fn func(*deviceState)) error {
-	if h.ctx.Err() != nil {
-		return errors.New("host is stopping")
+func (n deviceState) changed(fn func(*deviceState)) deviceState {
+	n.Updates = maps.Clone(n.Updates)
+	if n.Updates == nil {
+		n.Updates = map[string]packageUpdate{}
 	}
-	n := h.device
 	n.Settings = maps.Clone(n.Settings)
 	n.Registries = maps.Clone(n.Registries)
 	n.RegistryIDs = maps.Clone(n.RegistryIDs)
@@ -182,6 +183,14 @@ func (h *Host) change(fn func(*deviceState)) error {
 	n.Bundles = maps.Clone(n.Bundles)
 	n.BundlePlans = maps.Clone(n.BundlePlans)
 	fn(&n)
+	return n
+}
+
+func (h *Host) change(fn func(*deviceState)) error {
+	if h.ctx.Err() != nil {
+		return errors.New("host is stopping")
+	}
+	n := h.device.changed(fn)
 	b, err := json.Marshal(n)
 	if err != nil {
 		return err
@@ -328,6 +337,20 @@ func (h *Host) LocalManage(ctx context.Context, action string, input map[string]
 	return h.manage(ctx, "local", action, input)
 }
 func (h *Host) manage(ctx context.Context, actor, action string, in map[string]any) (any, error) {
+	result, err := h.manageLocked(ctx, actor, action, in)
+	// Managers issue host requests after their ready handshake. Let them
+	// acquire lifecycle before checking that the original children are back.
+	if action == "upgrade_app" && err == nil {
+		if row, ok := result.(map[string]any); ok {
+			if checks, ok := row["recovery"].([]childRecovery); ok {
+				row["recovery"] = h.observeRecovery(ctx, checks)
+			}
+		}
+	}
+	return result, err
+}
+
+func (h *Host) manageLocked(ctx context.Context, actor, action string, in map[string]any) (any, error) {
 	h.lifecycle.Lock()
 	defer h.lifecycle.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -371,6 +394,7 @@ func (h *Host) manage(ctx context.Context, actor, action string, in map[string]a
 	if err != nil {
 		return nil, err
 	}
+	requester := actor
 	actor, err = h.operatorInput(ctx, actor, action, in)
 	if err != nil {
 		return nil, err
@@ -403,26 +427,39 @@ func (h *Host) manage(ctx context.Context, actor, action string, in map[string]a
 		}
 		return map[string]any{"preferences": maps.Clone(h.device.Settings), "revision": hashValue(h.device.Settings)}, nil
 	case "list_apps":
+		if in["check_updates"] == true {
+			if err := h.refreshUpdates(ctx, actor, name); err != nil {
+				return nil, err
+			}
+		}
 		apps := []map[string]any{}
 		for _, key := range slices.Sorted(maps.Keys(h.device.Packages)) {
+			if name != "" && name != key {
+				continue
+			}
 			view := h.device.Packages[key].info()
 			if deviceGrantFor(ctx) != nil {
 				view = operatorPackageInfo(view)
 				view["manageable"], _ = h.operatorPackage(ctx, actor, key)
 			}
+			h.attachUpdate(ctx, actor, key, view)
 			apps = append(apps, view)
 		}
 		bundles := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(h.device.BundlePlans)) {
+			if name != "" && name != "bundle:"+id {
+				continue
+			}
 			p := h.device.Plans[h.device.BundlePlans[id]]
 			view := map[string]any{"name": "bundle:" + id, "version": p.Version, "packages": h.device.Bundles[id], "registry": p.Registry, "sha256": p.SHA256}
 			if deviceGrantFor(ctx) != nil {
 				view = operatorPackageInfo(view)
 				view["manageable"], _ = h.operatorPackage(ctx, actor, "bundle:"+id)
 			}
+			h.attachUpdate(ctx, actor, "bundle:"+id, view)
 			bundles = append(bundles, view)
 		}
-		if cfg := h.config.WorkspaceManager; cfg != nil && actor == "local" {
+		if cfg := h.config.WorkspaceManager; cfg != nil && actor == "local" && name == "" {
 			runtime := workspaceRuntime{h: h, config: cfg}
 			old, failures := runtime.Packages()
 			combined := []any{}
@@ -458,6 +495,12 @@ func (h *Host) manage(ctx context.Context, actor, action string, in map[string]a
 		defer h.collectArtifacts()
 		return h.install(ctx, actor, str(in, "plan_id"))
 	case "upgrade_app":
+		if _, setting := in["policy"]; setting {
+			if len(in) != 2 || requester != "local" && deviceGrantFor(ctx) == nil {
+				return nil, argumentError("policy", "requires only name and policy, and device lifecycle approval")
+			}
+			return h.setUpdatePolicy(ctx, requester, name, str(in, "policy"))
+		}
 		defer h.collectArtifacts()
 		result, err := h.upgrade(ctx, actor, name, in)
 		if err == nil && in["dry_run"] != true {
@@ -473,12 +516,14 @@ func (h *Host) manage(ctx context.Context, actor, action string, in map[string]a
 		return result, err
 	case "list_instances":
 		rows := h.instanceViews(str(in, "package"))
-		if deviceGrantFor(ctx) != nil {
+		if actor == "local" || deviceGrantFor(ctx) != nil {
 			for _, row := range rows {
 				i := h.device.Instances[str(row, "name")]
-				row["manageable"], _ = h.operatorInstance(ctx, actor, i)
-				row["bundle"] = i.Bundle
-				if row["manageable"] == true && i.Delegation != nil && i.Bundle != "" {
+				if actor != "local" {
+					row["manageable"], _ = h.operatorInstance(ctx, actor, i)
+					row["bundle"] = i.Bundle
+				}
+				if (actor == "local" || row["manageable"] == true) && i.Delegation != nil && i.Bundle != "" {
 					if children, rev := h.ownedInstanceReview(i); len(children) > 0 {
 						row["owned_instances"], row["cleanup_revision"] = children, rev
 					}

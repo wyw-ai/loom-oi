@@ -63,6 +63,11 @@ func (h *Host) cachedArtifact(source, digest string, origin RegistryOrigin) stri
 			return p.Tree
 		}
 	}
+	for _, u := range h.device.Updates {
+		if u.Previous != nil && match(*u.Previous) {
+			return u.Previous.Tree
+		}
+	}
 	for _, preview := range h.upgradeCache {
 		if time.Now().Before(preview.until) && match(preview.pkg) {
 			return preview.pkg.Tree
@@ -102,6 +107,11 @@ func (h *Host) collectArtifacts() {
 	}
 	for _, p := range h.device.Plans {
 		retain(p.Tree)
+	}
+	for _, u := range h.device.Updates {
+		if u.Previous != nil {
+			retain(u.Previous.Tree)
+		}
 	}
 	now := time.Now()
 	for k, p := range h.upgradeCache {

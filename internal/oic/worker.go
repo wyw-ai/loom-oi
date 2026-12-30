@@ -20,6 +20,7 @@ import (
 )
 
 type worker struct {
+	events        atomic.Int64
 	httpPort      int
 	identity      string
 	host          *Host
