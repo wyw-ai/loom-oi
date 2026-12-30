@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Darwin does not provide Linux's subreaper. Own a separate process group;
@@ -18,6 +20,24 @@ type Group struct {
 }
 
 func New() (*Group, error) { return &Group{}, nil }
+
+func (g *Group) HasChildren() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.pid == 0 {
+		return false
+	}
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return true
+	}
+	for _, p := range procs {
+		if int(p.Eproc.Ppid) == g.pid || int(p.Eproc.Pgid) == g.pid && int(p.Proc.P_pid) != g.pid {
+			return true
+		}
+	}
+	return false
+}
 
 func (g *Group) Start(cmd *exec.Cmd) error {
 	g.mu.Lock()

@@ -257,6 +257,10 @@ func (h *Host) dispatchEvent(parent context.Context, peer *connection, f protoco
 				defer m.events.Add(-1)
 			}
 		}
+		if target != nil {
+			target.events.Add(1)
+			defer target.events.Add(-1)
+		}
 	}
 	h.mu.RUnlock()
 	if target == nil {

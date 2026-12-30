@@ -727,7 +727,8 @@ func (h *Host) commitPlan(ctx context.Context, key string, plan installPlan, res
 }
 
 func (h *Host) applyPlan(ctx context.Context, key string, plan installPlan, start []string) (map[string]any, error) {
-	if err := h.change(func(d *deviceState) {
+	prepare := func(d *deviceState) {
+		d.recordReplacement(plan)
 		d.Plans[key] = plan
 		if plan.Bundle != "" {
 			if old := d.BundlePlans[plan.Bundle]; old != "" && old != key {
@@ -762,7 +763,19 @@ func (h *Host) applyPlan(ctx context.Context, key string, plan installPlan, star
 			}
 			d.Instances[i.Name] = i
 		}
-	}); err != nil {
+	}
+	// Install initialization is resumable, but upgrades must not make an
+	// unverified startup durable. A crash during activation must leave the
+	// original receipt on disk. All manager requests wait for lifecycle.
+	if plan.Upgrade {
+		before := h.device
+		h.device = before.changed(prepare)
+		defer func() {
+			if h.device.Completed[key] == "" {
+				h.device = before
+			}
+		}()
+	} else if err := h.change(prepare); err != nil {
 		return nil, err
 	}
 	for _, name := range start {

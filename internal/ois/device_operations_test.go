@@ -13,6 +13,28 @@ import (
 
 const enrolledDevicesPath = "/api/v1/host/devices"
 
+func TestDeviceUpdateArguments(t *testing.T) {
+	if !deviceArgumentsAllowed("list_apps", map[string]any{"check_updates": true, "name": "bundle:tools"}) {
+		t.Fatal("could not request a metadata refresh")
+	}
+	for _, policy := range []string{"manual", "notify", "idle"} {
+		in := map[string]any{"name": "editor", "policy": policy}
+		if !deviceArgumentsAllowed("upgrade_app", in) {
+			t.Fatal(policy)
+		}
+		for _, k := range []string{"version", "restart", "dry_run", "sha256", "source"} {
+			in[k] = true
+			if deviceArgumentsAllowed("upgrade_app", in) {
+				t.Fatal("policy accepted mixed argument", k)
+			}
+			delete(in, k)
+		}
+	}
+	if deviceArgumentsAllowed("upgrade_app", map[string]any{"name": "editor", "policy": "always"}) {
+		t.Fatal("unknown policy accepted")
+	}
+}
+
 func TestDeviceOperator(t *testing.T) {
 	f := invitationFixture(t, false)
 	testDeviceOperator(t, f, f)
@@ -160,6 +182,35 @@ func testDeviceOperator(t *testing.T, owner, ingress *fixture) {
 	}
 	if r := awaitReply(t, replies); r.status != 200 || r.data["instance_id"] != instance || r.data["result"].(map[string]any)["plan_id"] != "p1" {
 		t.Fatalf("invalid operator response: %d %s", r.status, r.raw)
+	}
+	// Gaining upgrade delegation is separate from metadata discovery. An
+	// explicit policy change survives the ownership relay unchanged and never
+	// adds a version, restart, digest or consumption grant.
+	policy := map[string]any{"name": "bundle:fixture", "policy": "notify"}
+	if r := call(inviteSubject, "upgrade_app", policy); r.status != 403 {
+		t.Fatalf("policy accepted without delegation: %d", r.status)
+	}
+	register("list_apps", "upgrade_app")
+	for action, args := range map[string]map[string]any{
+		"list_apps":   {"name": "bundle:fixture", "check_updates": true},
+		"upgrade_app": policy,
+	} {
+		go func() { replies <- call(inviteSubject, action, args) }()
+		frame := readTestFrame(t, conn)
+		if frame.Type != "invoke" || frame.Action != action || frame.App != "oic" || len(frame.Input) != len(args) {
+			t.Fatal("invalid device update request", frame)
+		}
+		for k, v := range args {
+			if frame.Input[k] != v {
+				t.Fatal("device update parameter changed", k)
+			}
+		}
+		if err := conn.WriteJSON(protocol.ResultFrame(frame.CallID, map[string]any{"ok": true})); err != nil {
+			t.Fatal(err)
+		}
+		if r := awaitReply(t, replies); r.status != 200 || r.data["result"].(map[string]any)["ok"] != true {
+			t.Fatalf("invalid device update response: %d %s", r.status, r.raw)
+		}
 	}
 	// Authorization is an issuer decision, not a property of the package,
 	// registration metadata, or the remote Host's own claims.

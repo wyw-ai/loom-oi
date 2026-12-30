@@ -202,7 +202,7 @@ func (h *Host) operatorInput(ctx context.Context, actor, action string, in map[s
 		}
 		in["source"] = src.name + "/" + str(in, "source")
 	case "upgrade_app", "uninstall_app":
-		if action == "upgrade_app" && (in["source"] != nil || in["dry_run"] != true && !validDigest(str(in, "sha256"))) {
+		if action == "upgrade_app" && (in["source"] != nil || in["policy"] == nil && in["dry_run"] != true && !validDigest(str(in, "sha256"))) {
 			return "", errors.New("use the original Registry and pin the reviewed upgrade SHA-256")
 		}
 		ok, local := h.operatorPackage(ctx, actor, name)

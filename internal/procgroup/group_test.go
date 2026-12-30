@@ -81,6 +81,9 @@ func groupTree(t *testing.T) (*Group, *exec.Cmd, int, int) {
 
 func TestCloseReclaimsOwnedDescendants(t *testing.T) {
 	g, cmd, parent, child := groupTree(t)
+	if !g.HasChildren() {
+		t.Fatal("live child process was not detected")
+	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}

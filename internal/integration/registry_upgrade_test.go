@@ -201,6 +201,12 @@ instance_grants:
 		if result["version"] != next || fmt.Sprint(result["restarted"]) != "["+target.instance+"]" {
 			t.Fatal(result)
 		}
+		if target.instance == manager {
+			recovery, ok := result["recovery"].(obj)
+			if !ok || recovery["status"] != "ready" || recovery["verified_children"] != float64(len(children)) {
+				t.Fatal("incomplete child recovery", result)
+			}
+		}
 		if v := run("app", "inspect", target.instance); v["version"] != next || v["ready"] != true || v["published"] != true {
 			t.Fatal(v)
 		}
@@ -224,5 +230,22 @@ instance_grants:
 	}
 	if result := d.call(author, d.instance(author, "canfuu-windows", "code-mode")["id"].(string), "code-mode", "execute", obj{"code": "return {answer=6*7}"}); result["answer"] != float64(42) {
 		t.Fatal(result)
+	}
+	// Roll back through the same pinned release API. Both versions must
+	// reconcile the original project without remapping the children.
+	const name = "bundle:workspace"
+	meta := run("updates", name)["bundles"].([]any)[0].(obj)["update"].(obj)
+	previous := meta["previous"].(obj)
+	if meta["policy"] != "notify" || meta["status"] != "current" || previous["version"] != initial {
+		t.Fatal(meta)
+	}
+	digest := previous["sha256"].(string)
+	run("upgrade", name, "--version", initial, "--sha256", digest, "--dry-run")
+	result := run("upgrade", name, "--version", initial, "--sha256", digest, "--restart")
+	if result["version"] != initial || result["recovery"].(obj)["status"] != "ready" || project()["binding_revision"] != original["binding_revision"] {
+		t.Fatal("rollback failed", result)
+	}
+	if value := file("read_file", obj{"path": "upgrade.txt"}); value["text"] != "persisted" {
+		t.Fatal(value)
 	}
 }

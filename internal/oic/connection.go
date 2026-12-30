@@ -84,6 +84,8 @@ func (h *Host) Run(ctx context.Context) error {
 	if e := reconcile(h.config); e != nil {
 		return e
 	}
+	links.Add(1)
+	go func() { defer links.Done(); h.watchUpdates() }()
 	for {
 		select {
 		case done := <-h.reloadLinks:

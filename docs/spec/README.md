@@ -4,6 +4,8 @@
 
 [分发回退与已装版本](goals/packages.md#registry-release) · [发布回执与推荐](reference/packages.md#registry-receipts) · [应用商店与设备安装](goals/packages.md) · [接口与验收](reference/packages.md)
 
+[设备更新目标](goals/packages.md#device-updates) · [自动检查、空闲升级、Agent 代管与回滚](reference/packages.md#device-updates)
+
 [应用部署与共享依赖](reference/application-deployment.md)
 
 OIS 可由 DevOps [按固定提交离线编译或从同一提交的 Release 取件](reference/server-build.md#ois-official)。主干 CI 同时构建 OIS 与 Registry 主服务，两项服务各自签收、更新和回滚。见[更新目标](goals/packages.md#server-update)和[设备分发边界](architecture/system.md#registry-delivery)。

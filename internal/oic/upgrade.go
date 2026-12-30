@@ -45,6 +45,7 @@ func (h *Host) uninstall(actor, name string) (any, error) {
 			return nil, errors.New("bundle belongs to another owner")
 		}
 		return map[string]any{"uninstalled": name, "retained_packages": h.device.Bundles[id]}, h.change(func(d *deviceState) {
+			delete(d.Updates, name)
 			delete(d.Bundles, id)
 			delete(d.BundlePlans, id)
 			for key, p := range d.Plans {
@@ -65,7 +66,11 @@ func (h *Host) uninstall(actor, name string) (any, error) {
 	if actor != "local" && p.Owner != actor {
 		return nil, errors.New("package belongs to another owner")
 	}
-	return map[string]any{"uninstalled": name}, h.change(func(d *deviceState) { delete(d.Packages, name); d.dropReceipts(name, "") })
+	return map[string]any{"uninstalled": name}, h.change(func(d *deviceState) {
+		delete(d.Updates, name)
+		delete(d.Packages, name)
+		d.dropReceipts(name, "")
+	})
 }
 func (h *Host) upgrade(ctx context.Context, actor, name string, in map[string]any) (any, error) {
 	for _, instance := range h.device.Instances {
@@ -138,6 +143,11 @@ func (h *Host) upgrade(ctx context.Context, actor, name string, in map[string]an
 	if err != nil {
 		return nil, err
 	}
+	if ctx.Value(idleUpdateKey{}) == true {
+		if err := h.checkIdlePlan(*plan); err != nil {
+			return nil, err
+		}
+	}
 	if err := h.retainInstances(plan, changes); err != nil {
 		return nil, err
 	}
@@ -164,6 +174,15 @@ func (h *Host) upgrade(ctx context.Context, actor, name string, in map[string]an
 	if preview {
 		return h.previewUpgrade(*plan)
 	}
+	if plan.Registry != nil {
+		// Verify that we can restore the running installation before retiring it.
+		if old, ok := h.device.rootPackage(name); ok && old.Registry != nil && old.SHA256 != plan.SHA256 {
+			digest, e := packageTree(ctx, h.artifactPath(old.Tree), "")
+			if e != nil || digest != old.Tree {
+				return nil, errors.New("cannot verify the previous installation for rollback")
+			}
+		}
+	}
 	result, err := h.commitPlan(ctx, hashValue(plan), *plan, restart)
 	if err == nil && plan.Bundle == "" {
 		result["instances"] = h.instanceViews(name)
@@ -177,10 +196,30 @@ func (h *Host) upgrade(ctx context.Context, actor, name string, in map[string]an
 func (h *Host) restartUpgrade(ctx context.Context, key string, plan installPlan, names []string) (map[string]any, error) {
 	before := h.device // change uses copy-on-write maps
 	var err error
-	for index, name := range names {
-		if err = h.retireDevice(before.Instances[name]); err != nil {
-			names = names[:index+1]
-			break
+	h.mu.Lock()
+	if busy := h.busyLocked(names, ctx.Value(idleUpdateKey{}) == true); len(busy) != 0 {
+		h.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", errUpgradeBusy, strings.Join(busy, ", "))
+	}
+	if ctx.Err() != nil || h.closed {
+		h.mu.Unlock()
+		return nil, errors.New("upgrade cancelled before stopping workers")
+	}
+	// Fence the entire replacement set under the dispatch lock. No caller
+	// can slip between the idle check and retiring a manager or its children.
+	checks := h.recoveryChecksLocked(ctx, names)
+	retiring := []*loadedApp{}
+	for name, a := range h.apps {
+		if slices.Contains(names, name) || slices.Contains(names, a.delegatedBy) {
+			retiring = append(retiring, a)
+			delete(h.apps, name)
+		}
+	}
+	h.mu.Unlock()
+	if len(retiring) > 0 {
+		h.publishRegistration()
+		for _, a := range retiring {
+			err = errors.Join(err, stopApp(a))
 		}
 	}
 	if err == nil {
@@ -188,13 +227,13 @@ func (h *Host) restartUpgrade(ctx context.Context, key string, plan installPlan,
 		result, err = h.applyPlan(ctx, key, plan, names)
 		if err == nil {
 			result["restarted"] = names
+			if len(checks) > 0 {
+				result["recovery"] = checks
+			}
 			return result, nil
 		}
 		for _, name := range names {
 			err = errors.Join(err, h.retireDevice(h.device.Instances[name]))
-		}
-		if restore := h.change(func(d *deviceState) { *d = before }); restore != nil {
-			return nil, errors.Join(err, fmt.Errorf("restore previous installation: %w", restore))
 		}
 	}
 	// A cancelled upgrade request must not cancel recovery of the old workers.
@@ -235,6 +274,9 @@ func (h *Host) previewUpgrade(plan installPlan) (map[string]any, error) {
 	}
 	result["instances"] = instances
 	result["requires_stop"] = stops
+	h.mu.RLock()
+	result["busy"] = h.busyLocked(stops, false)
+	h.mu.RUnlock()
 	result["exports_compatible"] = true
 	result["config_check"] = "host_validated"
 	result["worker_started"] = false
