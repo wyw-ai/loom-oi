@@ -95,12 +95,7 @@ func (s *Server) mcpCatalogLocked(bearer string, secure bool) (map[string]mcpBin
 		return nil, protocol.Err("UNAUTHENTICATED", "consumer credentials required")
 	}
 	grant, ok := s.state.ConsumerGrants[secretDigest(bearer)]
-	recognized := ok || s.workspaceCredential(bearer) || s.managementCredential(bearer)
-	for _, g := range s.cfg.InstanceGrants {
-		if matchesEnv(bearer, g.Access.CredentialEnv) && (!g.Access.RequireHTTPS || secure) {
-			recognized = true
-		}
-	}
+	recognized := ok || s.workspaceCredential(bearer) || s.managementCredential(bearer) || s.configuredConsumer(bearer, secure)
 	for _, id := range keys(s.state.Bindings) {
 		svc, identity, err := s.authorizedBindingLocked(id, bearer, secure, true)
 		if err != nil {
@@ -310,7 +305,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Method {
 	case "tools/list":
-		listed := make([]map[string]any, 0, len(bindings))
+		listed := []map[string]any{documentationTool()}
 		for _, label := range keys(bindings) {
 			b := bindings[label]
 			m := b.member
@@ -332,7 +327,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		binding, ok := bindings[p.Name]
-		if !ok {
+		if !ok && p.Name != "oi_docs" {
 			rpcError(w, req.ID, -32602, "unknown or no longer authorized instance action")
 			return
 		}
@@ -385,7 +380,21 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		id, result := s.invoke(ctx, binding.ref, binding.member.Name, arguments, token(r), r.TLS != nil, binding.identity, expected, "", binding.revision)
+		var id string
+		var result outcome
+		if p.Name == "oi_docs" {
+			raw, _ := json.Marshal(arguments)
+			var q docsRequest
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&q) != nil || q.Scope != nil {
+				result.err = protocol.Err("INVALID_REQUEST", "use only oi_docs parameters")
+			} else {
+				id, result = s.queryDocs(ctx, r, q, false, bindings)
+			}
+		} else {
+			id, result = s.invoke(ctx, binding.ref, binding.member.Name, arguments, token(r), r.TLS != nil, binding.identity, expected, "", binding.revision)
+		}
 		cancelled := ctx.Err() == context.Canceled
 		if finish != nil {
 			revoked, err := finish()

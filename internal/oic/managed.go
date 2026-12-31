@@ -133,6 +133,24 @@ func (r *workspaceRuntime) checkPackage(code string, spec *appSpec) (*appSpec, e
 		used[spec.actionRuntime[key]] = true
 	}
 	spec.definition.Actions = actions
+	// The workspace can register only its selected actions. Drop a document
+	// if any of its restrictions would otherwise disappear on this instance.
+	if d := spec.documentation; d != nil {
+		if _, ok := actions[d.Action]; !ok {
+			d.Action = ""
+		}
+		d.Documents = slices.DeleteFunc(d.Documents, func(doc protocol.Document) bool {
+			for _, name := range doc.Actions {
+				if _, ok := actions[name]; !ok {
+					return true
+				}
+			}
+			return false
+		})
+		if d.Action == "" && len(d.Documents) == 0 {
+			spec.documentation = nil
+		}
+	}
 	for key := range spec.runtimes {
 		if !used[key] {
 			delete(spec.runtimes, key)

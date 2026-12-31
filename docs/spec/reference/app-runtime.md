@@ -1,5 +1,7 @@
 # App 定义、参数绑定与 worker 运行时
 
+[随包说明、文档目录和检索接口](documentation.md)
+
 本文说明 v1 清单和 worker。OIC [识别 v1 和 v2](../../../internal/oic/config.go)。纯事件 worker、发布、动态订阅和主动调用见 [OIApp v2 事件扩展](app-events.md)。
 
 本文规定本地 App 格式、OIC 参数适配、stdio worker 协议及加载生命周期。OIS 中的 Tool 定义与固定来源见 [OIS API](ois-api.md)，OIC 本机配置见[配置参考](configuration.md)，管理命令见 [CLI](cli.md)。Bash / PowerShell 的业务参数、执行句柄与资源限额见[终端 Actions](terminal-actions.md)。
@@ -19,7 +21,7 @@ metadata:
 
 这是应用清单的可选片段。标识表示提供方愿意遵循的接口版本。清单、实例和实际发布的 Service 各自声明适用范围。识别契约的应用负责核实实际成员及语义，平台只传递获准的扩展信息。参见[托管发布与 Metadata](service.md#managed-publication)。
 
-**声明发布范围。** 清单可另加根字段 [`service.name` 和 `service.actions`](service.md#service-declaration)，由 OIC 在实例就绪、实际登记和授权核验后代申请。普通包无需实现发布处理函数，也不能通过清单取得内置管理身份。未声明自动发布范围的包也可由获授权的调用方通过管理接口发布普通 Service。
+**声明发布范围。** 清单可用根字段 [`exports`](service.md#instance-publication) 限定可发布成员。`docs` 声明供消费端发现的参考资料。OIS 根据实例登记和当前授权确定可见范围。声明本身不授予操作权限。
 
 ## 1. App 包与 YAML
 
@@ -44,6 +46,8 @@ App YAML 只接受一个文档，根、`app` 和 Action 结构中的未知字段
 | `version` | integer | 必填，`1` | App 定义版本 |
 | `app` | object | 必填 | App 标识 |
 | `app.code` | string | 必填，非空白 | OIC 内的 App 标识；用于查找 `app_config.<code>`，不是 OIS Tool 展示名 |
+| `app.version`、`app.platform`、`app.arch` | string | 分发包使用 | 与 code 一起构成可接受的 app 字段集合 |
+| `docs` | object | 可选 | [文档索引或已声明的只读 docs 操作](documentation.md) |
 | `runtime` | object | 可省略 | 各 Action 的默认执行入口；若省略，每个 Action 必须能从自身声明得到有效 `command` |
 | `runtime.command` | string[] | 每个有效 runtime 必须具有 | 非空参数数组，第一项为非空程序入口，后续项为原样传入的参数 |
 | `actions` | object | 必填，至少一项 | 键为本地 Action 名 |

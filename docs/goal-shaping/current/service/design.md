@@ -27,3 +27,7 @@ Service 接替 vMCP 的发布与访问职责。MCP Tool 呈现 Service 成员。
 用户请 Agent 看一眼 Host A 的屏幕。Agent 通过 Service 截取本次请求的真实桌面，将同一原件上传、读回，再用 `filesystem.view_image` 获得 MCP 图像。**Agent 说出的窗口、文字或画面内容与 Host A 当时的屏幕相符，才算通过。** 截图用于检验整条链路，Service 只负责组合和发布 Action。
 
 首验采用的实际存储后端和旧管理接口的兼容期限留在实施时确定。独立存储之间的限时直传属于后续扩展。封板时的方案与讨论过程见[归档设计](../../archive/service/2026-11-23-first-release/design.md)和[讨论笔记](../../archive/service/2026-11-23-first-release/notes.md)。
+
+## 应用文档发现
+
+任何授权客户端都能从 OIS 直接查阅随版本交付的 OIApp 开发规范。新应用可声明随包文档或只读文档 Action。授权变更后立即重查范围，跨实例重名时保留来源，不猜测目标。 [Spec](../../../spec/reference/documentation.md)

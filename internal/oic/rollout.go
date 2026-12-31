@@ -220,10 +220,16 @@ func (h *Host) rollPool(ctx context.Context, a *loadedApp, i, next deviceInstanc
 		if ctx.Err() != nil || a.pool.ready() != next.Rollout.Replicas {
 			err = errors.New("rollout lost readiness before commit")
 		} else {
-			err = commit()
-		}
-		if err == nil {
+			// During convergence the registration still contains the previous
+			// package's docs. Check the final snapshot before making it durable.
+			old := a.spec
 			a.spec = spec
+			if err = h.checkRegistrationLocked(); err == nil {
+				err = commit()
+			}
+			if err != nil {
+				a.spec = old
+			}
 		}
 		h.mu.Unlock()
 	}

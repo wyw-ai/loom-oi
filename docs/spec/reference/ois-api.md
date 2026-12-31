@@ -1,5 +1,7 @@
 # OIS 接口参考
 
+[随包说明、文档目录和检索接口](documentation.md)
+
 > 本分支使用[实例自动发布与调用](service.md#instance-publication)。消费目录为 `GET /api/v1/consumer/instances`，执行按 `instance_ref` 固定来源，MCP 统一使用 `/mcp`。以下含 Service 或 vMCP 的报文仅供旧部署核对，这些旧入口已移除。
 
 [标准接入协议与 OIC SDK](ois-access.md)支持 WS/WSS 或 Core 通信。对外 [SSE](#sse) 提供单向事件流。外部 SSE 与 MCP 端点分开，原有 MCP 对 GET 的限制继续适用。RA 自身的 Run 流由 RA 提供。

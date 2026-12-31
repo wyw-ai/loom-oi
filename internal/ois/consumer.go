@@ -56,13 +56,16 @@ func secretDigest(value string) string {
 }
 
 func (s *Server) registerConsumerRoutes() {
+	s.registerDocsUI()
+	s.mux.HandleFunc("POST /api/v1/docs", s.documentation)
+	s.mux.HandleFunc("POST /api/v1/consumer/docs", s.documentation)
 	s.pairings = make(map[string]*consumerPairing)
 	rand.Read(s.catalogKey[:])
 	s.mux.HandleFunc("GET /.well-known/loom-oi", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.RLock()
 		id := s.state.InstanceID
 		s.mu.RUnlock()
-		info := map[string]any{"product": "loom-oi", "protocol": "loom-oi-connect.v1", "instance_id": id}
+		info := map[string]any{"product": "loom-oi", "protocol": "loom-oi-connect.v1", "documentation": map[string]any{"version": 1, "tool": "oi_docs", "endpoint": "/api/v1/consumer/docs"}, "instance_id": id}
 		if s.native != nil {
 			info["core"] = map[string]any{"realm": s.cfg.Core.Realm, "endpoint": s.cfg.Core.Endpoint, "protocol": "loom-v1"}
 		}
@@ -81,6 +84,17 @@ func (s *Server) registerConsumerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/consumer/grants/{grant}/extend", s.extendGrant)
 }
 
+// The platform catalog remains usable before the first OIC registers.
+// Anonymous instances do not establish the identity of a supplied bearer.
+func (s *Server) configuredConsumer(bearer string, secure bool) bool {
+	for _, g := range s.cfg.InstanceGrants {
+		if g.Access.CredentialEnv != "" && matchesEnv(bearer, g.Access.CredentialEnv) && (!g.Access.RequireHTTPS || secure) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) consumerInstances(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, err := catalogPageRequest(r)
 	if err != nil {
@@ -89,20 +103,40 @@ func (s *Server) consumerInstances(w http.ResponseWriter, r *http.Request) {
 	}
 	bearer := token(r)
 	s.mu.Lock()
+	reply, instances, problem := s.consumerDirectoryLocked(r, bearer)
+	var sources []docsSource
+	if problem == nil {
+		sources = s.docSourcesLocked(instances, nil, nil)
+	}
+	s.mu.Unlock()
+	if problem != nil {
+		writeError(w, errorStatus(problem), "", problem)
+		return
+	}
+	reply["documentation"] = documentationTopics(sources)
+	if limit != 0 {
+		s.writeCatalogPage(w, bearer, limit, cursor, reply, instances)
+		return
+	}
+	if !writeBoundedJSON(w, 200, reply) {
+		writeError(w, 422, "", protocol.Err("RESULT_TOO_LARGE", "consumer catalog exceeds the transport limit"))
+	}
+}
+
+// The documentation and execution catalogs must make identical access decisions.
+func (s *Server) consumerDirectoryLocked(r *http.Request, bearer string) (map[string]any, []map[string]any, *protocol.Error) {
 	grant, paired := s.state.ConsumerGrants[secretDigest(bearer)]
 	workspaceAccess := grant.Workspaces || (!paired && s.workspaceCredential(bearer))
 	managementAccess := len(grant.WorkspaceManagers) != 0 || (!paired && s.managementCredential(bearer))
 	if (workspaceAccess || managementAccess) && s.workspaceDirty {
 		if err := s.reconcileWorkspacesLocked(); err != nil {
-			s.mu.Unlock()
-			writeError(w, 500, "", protocol.Err("INTERNAL_ERROR", "cannot persist managed workspace instances"))
-			return
+			return nil, nil, protocol.Err("INTERNAL_ERROR", "cannot persist managed workspace instances")
 		}
 	}
 	instances := []map[string]any{}
 	workspacePairing := !workspaceAccess && (s.cfg.Workspaces.CredentialEnv != "" || s.hasWorkspaceAppsLocked())
 	requiresPairing := !paired && !workspaceAccess && (len(s.state.Bindings) == 0 || workspacePairing)
-	acceptedBearer := paired || bearer == "" || workspaceAccess || managementAccess
+	acceptedBearer := paired || bearer == "" || workspaceAccess || managementAccess || s.configuredConsumer(bearer, r.TLS != nil)
 	if cfg := s.cfg.DeviceInvites; cfg != nil && matchesEnv(bearer, cfg.ConsumerEnv) {
 		// Discovery also works while the first device is still connecting.
 		acceptedBearer = true
@@ -249,18 +283,10 @@ func (s *Server) consumerInstances(w http.ResponseWriter, r *http.Request) {
 		}
 		reply["workspace_issues"] = issues
 	}
-	s.mu.Unlock()
 	if !acceptedBearer {
-		writeError(w, 401, "", protocol.Err("UNAUTHENTICATED", "consumer credential is unknown"))
-		return
+		return nil, nil, protocol.Err("UNAUTHENTICATED", "consumer credential is unknown")
 	}
-	if limit != 0 {
-		s.writeCatalogPage(w, bearer, limit, cursor, reply, instances)
-		return
-	}
-	if !writeBoundedJSON(w, 200, reply) {
-		writeError(w, 422, "", protocol.Err("RESULT_TOO_LARGE", "consumer catalog exceeds the transport limit"))
-	}
+	return reply, instances, nil
 }
 
 const maxCatalogPage = 100
