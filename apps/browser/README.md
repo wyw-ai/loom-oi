@@ -8,6 +8,8 @@ Browser 的 18 个 Action 共用一个 stdio worker。每个会话启动带沙�
 
 容器内运行而宿主镜像不提供这些系统库时，发行流程可把与基础镜像同发行版的共享库闭包并入包内 `runtime-libs/`，保持根文件系统布局（`lib/<triple>`、`usr/lib/<triple>`，如 `usr/lib/x86_64-linux-gnu`）。worker 启动时把当前平台存在的这两个目录加入 Chromium 的 `LD_LIBRARY_PATH`；目录不存在则不做任何事。库闭包不得包含 glibc 家族文件，也不得覆盖基础镜像已有的库。发布工具若支持依赖层，应以其摘要固定该目录。
 
+基础镜像没有字体时，同一层可放入 `etc/fonts/fonts.conf`（其中的字体目录指向层内 `usr/share/fonts`）与字体文件；worker 发现该文件后把它设为 `FONTCONFIG_FILE`，否则不做任何事。没有字体，Chromium 仍能读取 DOM，但截图里不渲染文字。
+
 worker 在报告 ready 之前先用同一配置实际启动并关闭一次 Chromium。启动失败时实例不会就绪，OIC 日志给出分类原因：`BROWSER_RUNTIME_MISSING`（缺某个系统库）、`BROWSER_SANDBOX_UNAVAILABLE`（宿主禁止非特权 user namespace，且无 SUID 沙箱）、`BROWSER_EXECUTABLE_MISSING`（包内缺 Chromium）、`BROWSER_START_FAILED`。因此运行健康即代表 Chromium 可启动。
 
 ```sh

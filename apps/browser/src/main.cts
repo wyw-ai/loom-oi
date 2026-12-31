@@ -7,6 +7,7 @@ import {
   check,
   config,
   failure,
+  runtimeFontConfig,
   runtimeLibraryPaths,
   startupDiagnostic,
   wire,
@@ -53,6 +54,8 @@ async function main() {
     process.env.LD_LIBRARY_PATH = [...runtimeLibs, process.env.LD_LIBRARY_PATH]
       .filter(Boolean)
       .join(':');
+  const fontConfig = runtimeFontConfig(resolve(__dirname, '..'));
+  if (fontConfig) process.env.FONTCONFIG_FILE = fontConfig;
   if (process.platform === 'win32' && !process.env.SystemDrive && process.env.SystemRoot) {
     // OIC passes SystemRoot. Chromium expands %SystemDrive% for Windows system resources.
     process.env.SystemDrive = parse(process.env.SystemRoot).root.replace(/\\$/, '');
@@ -96,6 +99,7 @@ async function main() {
           (runtime.cfg.chromium_sandbox ? 'on' : 'off') +
           ' runtime_libs=' +
           runtimeLibs.length +
+          (fontConfig ? ' fonts=layer' : '') +
           '\n',
       );
       await send({

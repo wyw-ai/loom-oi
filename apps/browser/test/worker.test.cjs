@@ -12,6 +12,7 @@ const { PNG } = require('pngjs');
 const { actions, check, config, Fault, startupDiagnostic } = require('../worker/contract.cjs');
 const {
   classifyLaunchError,
+  runtimeFontConfig,
   runtimeLibraryPaths,
 } = require('../worker/contract.cjs');
 const profileOwner = { access_identity: 'fixture', instance_ref: 'workbench' };
@@ -468,21 +469,27 @@ test('launch failures classify into actionable codes without driver text', () =>
     'BROWSER_RUNTIME_MISSING: Chromium cannot load the system library x.so',
   );
 });
-test('runtime library layers follow the rootfs layout for the current platform only', async (t) => {
+test('runtime layers follow the rootfs layout for the current platform only', async (t) => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-libs-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   assert.deepEqual(runtimeLibraryPaths(base), []);
+  assert.equal(runtimeFontConfig(base), null);
   const triple = (process.arch === 'arm64' ? 'aarch64' : 'x86_64') + '-linux-gnu';
   await fs.mkdir(path.join(base, 'runtime-libs', 'lib', triple), { recursive: true });
   await fs.mkdir(path.join(base, 'runtime-libs', 'usr', 'lib', triple), { recursive: true });
   await fs.mkdir(path.join(base, 'runtime-libs', 'lib', 'powerpc64le-linux-gnu'), {
     recursive: true,
   });
+  await fs.mkdir(path.join(base, 'runtime-libs', 'etc', 'fonts'), { recursive: true });
+  await fs.writeFile(path.join(base, 'runtime-libs', 'etc', 'fonts', 'fonts.conf'), '<fontconfig/>\n');
   const paths = runtimeLibraryPaths(base);
   if (process.platform === 'linux') {
     assert.equal(paths.length, 2);
     assert.ok(paths.every((p) => p.endsWith(triple) && !p.includes('powerpc')));
+    assert.equal(runtimeFontConfig(base), path.join(base, 'runtime-libs', 'etc', 'fonts', 'fonts.conf'));
   } else assert.deepEqual(paths, []);
+  await fs.rm(path.join(base, 'runtime-libs', 'etc'), { recursive: true, force: true });
+  assert.equal(runtimeFontConfig(base), null);
   if (process.platform !== 'win32')
     assert.deepEqual(
       [

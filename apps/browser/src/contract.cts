@@ -198,6 +198,13 @@ export function runtimeLibraryPaths(root: string): string[] {
     .map((dir) => join(base, dir, triple))
     .filter((dir) => existsSync(dir));
 }
+// The same layer may carry fonts and their fontconfig file for an image that
+// ships none; without it Chromium renders no text at all.
+export function runtimeFontConfig(root: string): string | null {
+  if (process.platform !== 'linux') return null;
+  const file = resolve(root, 'runtime-libs/etc/fonts/fonts.conf');
+  return existsSync(file) ? file : null;
+}
 // Playwright wraps every launch failure in one generic message. Classify the
 // driver text here so the caller receives an actionable code without any
 // command line, profile path or page data from the driver log.
