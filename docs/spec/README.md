@@ -23,7 +23,7 @@ OIS 可由 DevOps [按固定提交离线编译或从同一提交的 Release 取�
 | 阅读目的 | 入口 | 内容 |
 | --- | --- | --- |
 | Agent 怎样读取 GitHub 公开仓库和获准的私有仓库 | [登录与撤销验收](goals/packages.md#github-use) · [应用、OIC 与 OIS 分工](reference/app-runtime.md#github-use) | 按实例和访问身份使用 `github-use`。个人连接、自动更新授权和部署审批分开核验 |
-| 新建 Agent 如何开始工作并按需使用另一台设备 | [独立工作环境及交付验收](goals/ra-workspaces.md#first-use) · [发现、授权与装配分工](reference/ra-workspaces.md#first-use) | Workspace 按主体绑定目录，OIS 核验实例和成员。能力申请、临时选择与原任务接续由消费方负责 |
+| 新建 Agent 如何开始工作并按需使用另一台设备 | [独立工作环境及交付验收](goals/ra-workspaces.md#first-use) · [发现、授权与装配分工](reference/ra-workspaces.md#first-use) | Workspace 按主体绑定目录，OIS 核验实例和成员。RA 按 Agent 和工具记录放行、待询问或禁止。工具提供方校验业务参数 |
 | 已有部署缺少管理应用或 Registry | [发现与自举验收](goals/packages.md#device-bootstrap) · [职责边界](architecture/system.md#device-bootstrap) · [基础源和单入口 Bundle](reference/packages.md#device-bootstrap) · [本机授权](reference/cli.md#bootstrap) · [本机发布与消费增量授权](reference/cli.md#local-publication) | 先复用已授权的实例。按实际权限使用受托安装或本机管理工具，核对发布与调用资格 |
 | OI 独立运行与受托设备邀请 | [验收](goals/packages.md#device-join) · [授权与交付](reference/packages.md#device-join) · [接入命令](reference/cli.md#device-join) | 可选的邀请权限与普通配对独立，消费方不参与本机实例的托管 |
 | 无人值守服务器接入 | [验收](goals/packages.md#server-enrollment) · [登记 API](reference/ois-api.md#server-enrollment) · [接入命令](reference/cli.md#server-enrollment) | 核对站点、宿主和通道，复用连接，独立验证执行能力 |
@@ -47,7 +47,7 @@ OIS 可由 DevOps [按固定提交离线编译或从同一提交的 Release 取�
 | 两台 Host 各有同名工作区和 Browser，如何辨认实际来源 | [消费目录字段](reference/ois-api.md#consumer-source) · [RA 选择与调用](reference/ra-workspaces.md#ra-selection) · [双 Host 联验](goals/ra-workspaces.md#environment-targets) | OIS 逐成员提供固定来源。RA 负责模型工具名与目标选择，交叉操作按实际回执验证 |
 | One 如何在没有手选目录时发现资料 | [当前事项与目录发现](reference/ra-workspaces.md#matter-view) · [同名项目和撤权验收](goals/ra-workspaces.md#environment) | OI 提供已授权的目录与原件操作。动态上下文和跨 Session 选择由接入方联验 |
 | 让 Agent 直接使用共享或独立目录 | [目录策略与调用示例](reference/workspace-directories.md) · [目录验收](goals/ra-workspaces.md#directory-acceptance) | 合并目标，待实现。可信身份、按需分配、归档、可选 WebDAV 与一次性迁移 |
-| 通过 OI 管理 Remote Agent | [目标共识](../goal-shaping/current/host-events/design.md#ra-management) · [授权与路由](architecture/host-events.md#ra-management) · [六个管理 Action](reference/remote-agent.md) · [联验](goals/host-events.md#ra-management) | RA 内嵌 SDK 提供普通 App。已本地联验选定成员的发现、读写、主体授权与双副本读回 |
+| 通过 OI 管理 Remote Agent | [目标共识](../goal-shaping/current/host-events/design.md#ra-management) · [授权与路由](architecture/host-events.md#ra-management) · [七个管理 Action](reference/remote-agent.md) · [联验](goals/host-events.md#ra-management) | [工具三态与跨入口申请](reference/remote-agent.md#从原会话申请能力)由 RA 管理。外部调用者只能按委托代为申请 |
 | 组合 Host 盘点、实例授权和 Skill 读取 | [接口、配置与验收](goals/service-management.md) · [设计快照](../goal-shaping/archive/creator-workspace/2026-11-24-service-skills/design.md) | `loom-oi` 盘点 Host 能力，Service 管理仅见于现行实现，`skills` 读取目标机现有目录。既有接口通过本地集成测试，按授权组合的跨仓场景待联验 |
 | 核对首版终端能力 | [beta 目标与范围](goals/beta.md) | 首版终端流程、两端交付、Done 和证据 |
 | 开发 Filesystem 与 Browser | [扩展目标与完成判据](goals/oiapp-expansion.md) · [两个 App 的接口契约](reference/oiapps/README.md) | 25 个 Action、Schema、App 清单、部署示例与验收判据 |

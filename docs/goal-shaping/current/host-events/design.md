@@ -29,9 +29,13 @@ OIS 提供统一的标准接入协议。任何程序都能按这份协议登记 
 
 ## Agent 怎样管理自己和 Remote Agent
 
-本机和跨部署统一用 [remote-agent 的六个 Action](../../../spec/reference/remote-agent.md)。查看用 inspect，定义变更先 preview 后 apply，交办用 dispatch，控制用 control，查结果用 track。本机由当前 Run 确定身份，可在 OIS 离线时处理本地资源。跨部署由 RA 内嵌 OIC SDK 发布明确授权的成员。OIS 不推断业务目标与字段权限，RA 核验并记录修订。项目文件不能修改管理定义。
+本机和跨部署统一用 [remote-agent 的七个 Action](../../../spec/reference/remote-agent.md)。查看和发现用 inspect，按工具接入、询问和变更授权用 access，定义变更先 preview 后 apply，交办用 dispatch，控制用 control，查结果用 track。本机由当前 Run 确定身份，可在 OIS 离线时处理本地资源。跨部署由 RA 内嵌 OIC SDK 发布明确授权的成员。OIS 不推断业务目标与字段权限，RA 核验并记录修订。项目文件不能修改管理定义。
 
-明确可信归属的全新 RA 可初始化全量 Loom。普通新建默认标准能力，可指定自定义或全量。全量跟随已授权能力变化。既有部署保留原范围。管理台和 Agent 都展示实际匹配、缺项和生效时机。以创建绘图助手、装配应用、交办并查回成图为例验收。OI 的设备、应用实例和工作区仍由[管理 App](../service-management/design.md)分别管理。
+新装 RA 确认唯一可信归属后初始化全量 Loom。普通 Agent 直接使用已接入的基础工具，管理员工具默认待询问。通过 Agent 接入的外部工具默认对该 Agent 放行，对其他普通 Agent 待询问。其他 Agent 可逐项申请，也能经批准获得全量能力。显式禁止优先。保留已有 Agent 的范围、配置和历史，不能凭角色名、创建顺序或一次会话的临时许可推断长期权限。
+
+管理台和 Agent 共用[工具三态](../../../spec/reference/remote-agent.md#从原会话申请能力)。Friday 在微信里按任务需要向用户申请，共享笔记获得放行后换个会话仍可用。拒绝本次后回到待询问，明确禁止后不得申请或调用。微信、游戏等纯文本入口只需投递可核验的原消息，无需监听审批事件。工具参数和实时状态由工具提供者核验。发布新成员不会让调用者自动获得外部管理权。
+
+以创建绘图助手、装配应用、交办并查回成图为例验收。OI 的设备、应用实例和工作区仍由[管理 App](../service-management/design.md)分别管理。
 
 ## 怎样复用一次工具组合
 
