@@ -102,7 +102,7 @@ SDK 可以为原有的 Action 注册提供 `action` 辅助方法。`publish`、`
 
 ### 订阅方如何接续
 
-1. worker 发送 `{"type":"subscribe","call_id":"listen-1","service":"wechat","event":"message_received"}`。OIC 补齐实例、worker 和请求身份。首次订阅从该来源当前的位置开始，成功结果含 `subscription_id`、`active` 和初始 `cursor`。重试同一次登记沿用请求 ID，OIS 返回原订阅和起点。
+1. worker 发送 `{"type":"subscribe","call_id":"listen-1","instance_ref":"<来源实例引用>","event":"message_received"}`。OIC 补齐实例、worker 和请求身份。首次订阅从该来源当前的位置开始，成功结果含 `subscription_id`、`active` 和初始 `cursor`。重试同一次登记沿用请求 ID，OIS 返回原订阅和起点。
 2. `event` 帧含 `event_id`、`subscription_id`、`call_id`、`previous_cursor`、`cursor` 和 `payload`。先按 `event_id` 将事件幂等落盘，再以本次 `call_id` 返回 `result`。重复帧也要确认。可先持久化到本地收件箱，随后异步处理业务。每次重投使用新的 `call_id`。
 3. 允许并行和乱序。仅在 `previous_cursor` 等于已保存位置时推进到 `cursor`，再依次合并已持久化的后续位置。收到较晚的帧不能跳过缺口。订阅前就应准备好接收回调，首帧可能与登记回执交错。
 4. 新进程或需要补缺时，用新登记请求附带已连续落盘的 `cursor`。仍在使用旧订阅时先退订，避免并行消费两份订阅。游标绑定部署、接收通道与 Host、App、Service、事件及发布来源，覆盖范围不含短期密钥和进程 ID。篡改或跨范围使用会返回 `INVALID_CURSOR`。接收方应保存初始游标，以便首条事件丢失时也能补投。

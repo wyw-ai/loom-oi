@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/wyw-ai/loom-oi/apps/workspace"
+	"github.com/wyw-ai/loom-oi/internal/appdocs"
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 	"gopkg.in/yaml.v3"
 )
@@ -45,6 +46,7 @@ type AppDefinition struct {
 		Arch     string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	} `yaml:"app" json:"app"`
 	Exports   *protocol.AppExports        `yaml:"exports,omitempty" json:"exports,omitempty"`
+	Docs      *appdocs.Manifest           `yaml:"docs,omitempty" json:"docs,omitempty"`
 	Metadata  map[string]any              `yaml:"metadata,omitempty" json:"metadata,omitempty"`
 	Runtime   map[string]any              `yaml:"runtime" json:"runtime,omitempty"`
 	Actions   map[string]ActionDefinition `yaml:"actions" json:"actions"`
@@ -83,6 +85,7 @@ type runtimeSpec struct {
 }
 type appSpec struct {
 	definition      AppDefinition
+	documentation   *protocol.Documentation
 	path, dir, hash string
 	runtimes        map[string]runtimeSpec
 	actionRuntime   map[string]string
@@ -243,13 +246,27 @@ func readApp(path string, localConfig map[string]map[string]any) (*appSpec, erro
 		}
 	}
 	s.definition = d
+	if d.Docs != nil {
+		s.documentation, err = appdocs.Load(s.dir, d.Docs)
+		if err != nil {
+			return nil, fmt.Errorf("app docs: %w", err)
+		}
+		actions := make([]protocol.ActionInfo, 0, len(d.Actions))
+		for name := range d.Actions {
+			actions = append(actions, protocol.ActionInfo{Name: name})
+		}
+		if err := appdocs.ValidateActions(s.documentation, actions); err != nil {
+			return nil, err
+		}
+	}
 	// Identity is based on parsed definitions, location and local configuration,
 	// so whitespace-only YAML edits do not restart a live application.
 	canonical, err := json.Marshal(struct {
-		Definition AppDefinition
-		Directory  string
-		Config     map[string]any
-	}{d, s.dir, localConfig[d.App.Code]})
+		Definition    AppDefinition
+		Directory     string
+		Config        map[string]any
+		Documentation *protocol.Documentation `json:",omitempty"`
+	}{d, s.dir, localConfig[d.App.Code], s.documentation})
 	if err != nil {
 		return nil, fmt.Errorf("app contains non-JSON data: %w", err)
 	}

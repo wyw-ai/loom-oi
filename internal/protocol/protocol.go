@@ -121,10 +121,30 @@ func DeviceInstanceRef(host, instance string) string {
 	return "device-" + instance[:min(len(instance), 32)] + "-" + hex.EncodeToString(h[:10])
 }
 
+// Documentation is package-supplied content for OIS. It grants no actions.
+type Documentation struct {
+	Title       string     `json:"title,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Keywords    []string   `json:"keywords,omitempty"`
+	Action      string     `json:"action,omitempty"`
+	Documents   []Document `json:"documents,omitempty"`
+}
+
+// Document carries the registered text only. Package paths stay on OIC.
+type Document struct {
+	ID       string   `json:"id,omitempty"`
+	Title    string   `json:"title,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Keywords []string `json:"keywords,omitempty"`
+	Actions  []string `json:"actions,omitempty"`
+	Text     string   `json:"text,omitempty"`
+}
+
 type AppInfo struct {
-	ProjectBound    bool   `json:"project_bound,omitempty"`
-	DevicePublisher string `json:"device_publisher,omitempty"`
-	DeviceRevision  string `json:"device_revision,omitempty"`
+	Documentation   *Documentation `json:"documentation,omitempty"`
+	ProjectBound    bool           `json:"project_bound,omitempty"`
+	DevicePublisher string         `json:"device_publisher,omitempty"`
+	DeviceRevision  string         `json:"device_revision,omitempty"`
 	// Process hosts send the complete live set (including []). Embedded
 	// clients without process workers may omit it and manage logical IDs.
 	WorkerIDs    []string       `json:"worker_ids,omitzero"`

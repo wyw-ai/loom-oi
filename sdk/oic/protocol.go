@@ -15,6 +15,8 @@ type (
 	Error              = protocol.Error
 	HostInfo           = protocol.HostInfo
 	AppInfo            = protocol.AppInfo
+	Documentation      = protocol.Documentation
+	Document           = protocol.Document
 	ActionInfo         = protocol.ActionInfo
 	EventInfo          = protocol.EventInfo
 	ServiceDeclaration = protocol.AppExports

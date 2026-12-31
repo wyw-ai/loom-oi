@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>应用文档 · Loom OI</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #171b20);
+  --ink: light-dark(#18252c, #edf1f4);
+  --muted: light-dark(#52636e, #afbbc5);
+  --line: light-dark(#dae1e4, #39424a);
+  --teal: light-dark(#006a66, #71dbca);
+  --wash: light-dark(#f0f7f6, #20302f);
+  font: 16px/1.6 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none; }
+body { max-width: 54rem; margin: auto; padding: 0 clamp(1rem,4vw,2rem) 4rem; overflow-wrap: anywhere; }
+header, form { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+header { padding: 1rem 0; border-bottom: 1px solid var(--line); }
+header strong { margin-right: auto; letter-spacing: -.025em; }
+h1 { margin: 1.8rem 0 1rem; font-size: 1.7rem; line-height: 1.4; }
+h2 { font-size: 1.12rem; margin: 0; }
+p { margin: .4rem 0; }
+small, #status, #scope { font-size: .88rem; color: var(--muted); }
+input, button {
+  font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line);
+  border-radius: .5rem; padding: .5rem .9rem;
+}
+input { flex: 1 1 8rem; min-width: 0; }
+input[type=search] { flex: 3 1 13rem; }
+button { cursor: pointer; font-weight: 550; color: var(--teal); }
+button:hover { background: var(--wash); }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+button[type=submit] { border-color: var(--teal); background: var(--teal); color: var(--paper); }
+button[type=submit]:hover { opacity: .87; }
+header button { border: none; padding: .4rem; font-size: .88rem; }
+#access { margin-top: 1rem; }
+#access small { flex-basis: 100%; }
+#status { margin: 1.2rem 0 .4rem; }
+#error { color: light-dark(#aa271b, #ff9788); }
+article { padding: 1.1rem 0; }
+article + article { border-top: 1px solid var(--line); }
+article button { padding: 0; border: none; text-align: left; overflow-wrap: anywhere; }
+article button:hover { text-decoration: underline; }
+article p { font-size: .95rem; white-space: pre-wrap; }
+article:has(button) p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+article small { display: block; }
+#more { margin-top: 1rem; }
+#back { margin-top: 1.4rem; }
+pre { white-space: pre-wrap; font: 1rem/1.8 ui-monospace, Consolas, "Microsoft YaHei", monospace; margin: 1rem 0; }
+@media(max-width: 36rem) { input[type=search] { flex-basis: 100%; } }
+</style>
+<header>
+  <strong>Loom OI</strong>
+  <span id="scope">公开文档</span>
+  <button id="manage" aria-controls="access" aria-expanded="false">管理身份</button>
+</header>
+<form id="access" hidden autocomplete="off">
+  <input id="token" type="password" placeholder="管理令牌或本机授权密钥" aria-label="管理令牌或本机授权密钥" required>
+  <button type="submit">查看文档</button>
+  <small>凭据仅用于本页。若未配置管理令牌，请使用 OIS 状态文件旁的 .pairing-key。</small>
+  <small id="error" role="alert"></small>
+</form>
+<main>
+  <div id="catalog">
+    <h1>应用文档</h1>
+    <form id="search" role="search">
+      <input type="search" id="query" placeholder="搜索文档" aria-label="搜索文档">
+      <input id="app" placeholder="应用 ID（可选）" aria-label="应用 ID" spellcheck="false">
+      <button type="submit">搜索</button>
+      <button id="clear" type="button">全部</button>
+    </form>
+    <div id="results"></div>
+  </div>
+  <section id="reader" hidden>
+    <button id="back">← 返回列表</button>
+    <button id="full" hidden>阅读全文</button>
+    <h1 id="title" tabindex="-1"></h1>
+    <small id="source"></small>
+    <pre id="body"></pre>
+  </section>
+  <p role="status" id="status"></p>
+  <button id="more" hidden></button>
+</main>
+<script>
+(() => {
+  'use strict';
+  const get = id => document.getElementById(id);
+  const manage = get('manage'), access = get('access'), token = get('token');
+  const catalog = get('catalog'), reader = get('reader'), results = get('results');
+  const status = get('status'), more = get('more'), body = get('body');
+  let key = '', pending, selected, resume;
+
+  function node(tag, text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+  }
+  function source(item) {
+    return [item.app, item.doc, item.target].filter(Boolean).join(' · ');
+  }
+  function entry(item) {
+    const row = document.createElement('article');
+    const heading = document.createElement('h2');
+    const title = item.title || item.doc;
+    const section = item.section !== title ? item.section : undefined;
+    const label = section ? title + ' · ' + section : title;
+    if (item.action) {
+      heading.textContent = label;
+    } else {
+      const link = node('button', label);
+      function read(section) {
+        get('full').hidden = !section;
+        get('title').textContent = section ? label : title;
+        get('title').focus();
+        body.replaceChildren();
+        load({app:item.app, doc:item.doc, target:item.target, section});
+      }
+      link.onclick = () => {
+        selected = link;
+        resume = {title:more.textContent, action:more.onclick, status:status.textContent};
+        catalog.hidden = true;
+        reader.hidden = false;
+        get('source').textContent = source(item) + (item.revision ? ' · 修订 ' + item.revision : '');
+        get('full').onclick = () => read();
+        read(section);
+      };
+      heading.append(link);
+    }
+    row.append(heading, node('small', source(item)));
+    if (item.text || item.summary) row.append(node('p', item.text || item.summary));
+    if (item.action) row.append(node('small', '动态文档 · 通过已获授权的 ' + item.action + ' 操作读取'));
+    results.append(row);
+  }
+  function continuation(title, action) {
+    more.hidden = !action;
+    more.textContent = title;
+    more.onclick = action;
+  }
+  async function load(params) {
+    pending?.abort();
+    pending = new AbortController();
+    const {signal} = pending;
+    const reading = !!params.doc;
+    const headers = {'Content-Type':'application/json'};
+    if (key) headers.Authorization = 'Bearer ' + key;
+    results.inert = true;
+    continuation('', null);
+    status.textContent = '正在读取…';
+    try {
+      const response = await fetch(key ? 'api/v1/docs' : 'api/v1/consumer/docs', {
+        method:'POST', headers, body:JSON.stringify(params), redirect:'error', signal,
+      });
+      const data = await response.json();
+      if (signal.aborted) return;
+      if (key && response.status === 401) {
+        switchAccess('');
+        manage.click();
+        get('error').textContent = '请检查管理令牌或本机授权密钥。';
+        return;
+      }
+      if (!response.ok) throw Error(data.error?.message || '读取失败');
+      for (const item of data.items) {
+        if (reading) body.append(item.text || '');
+        else entry(item);
+      }
+      status.textContent = reading ? (body.textContent ? '' : '暂无正文') :
+        (results.childElementCount ? '已显示 ' + results.childElementCount + ' 条' : '没有匹配的文档');
+      if (data.cursor) continuation(reading ? '继续阅读' : '更多文档', () => load({...params, cursor:data.cursor}));
+    } catch (error) {
+      if (signal.aborted) return;
+      status.textContent = error.message;
+      continuation('重试', () => load(params));
+    } finally {
+      if (!signal.aborted) results.inert = false;
+    }
+  }
+  function search() {
+    reader.hidden = true;
+    catalog.hidden = false;
+    selected = resume = null;
+    get('full').onclick = null;
+    body.replaceChildren();
+    get('title').textContent = get('source').textContent = '';
+    results.replaceChildren();
+    load({query:get('query').value.trim() || undefined, app:get('app').value.trim() || undefined});
+  }
+  get('search').onsubmit = event => { event.preventDefault(); search(); };
+  get('clear').onclick = () => { get('search').reset(); search(); };
+  get('back').onclick = () => {
+    pending?.abort();
+    reader.hidden = true;
+    catalog.hidden = false;
+    results.inert = false;
+    status.textContent = resume.status;
+    continuation(resume.title, resume.action);
+    selected.focus();
+  };
+  function switchAccess(value) {
+    key = value;
+    access.reset();
+    access.hidden = true;
+    get('error').textContent = '';
+    manage.setAttribute('aria-expanded', 'false');
+    get('scope').textContent = key ? '管理文档' : '公开文档';
+    manage.textContent = key ? '退出管理身份' : '管理身份';
+    get('search').reset();
+    search();
+  }
+  manage.hidden = !window.isSecureContext;
+  manage.onclick = () => {
+    if (key) return switchAccess('');
+    get('error').textContent = '';
+    access.hidden = !access.hidden;
+    manage.setAttribute('aria-expanded', String(!access.hidden));
+    if (access.hidden) access.reset();
+    else token.focus();
+  };
+  access.onsubmit = event => { event.preventDefault(); switchAccess(token.value.trim()); };
+  search();
+})();
+</script>
+</html>

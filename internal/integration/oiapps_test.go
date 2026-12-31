@@ -150,7 +150,10 @@ func startConfiguredApp(t *testing.T, app string, settings object, config []byte
 			t.Fatalf("missing MCP tool for %s", name)
 		}
 	}
-	return c, pkg, tools
+	if len(tools) == 0 || tools[0].(object)["name"] != "oi_docs" {
+		t.Fatal("missing platform documentation")
+	}
+	return c, pkg, tools[1:]
 }
 
 // Only report the official worker's fixed startup diagnostic in this test's fresh log directory.

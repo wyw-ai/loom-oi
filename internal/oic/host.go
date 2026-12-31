@@ -556,6 +556,7 @@ func (h *Host) registrationLocked(formats []string) protocol.Frame {
 			}
 		}
 		info := protocol.AppInfo{App: s.App, Package: s.Package, Ready: s.Ready, Actions: s.Actions, Exports: a.spec.definition.Exports, Metadata: a.spec.definition.Metadata}
+		info.Documentation = a.spec.documentation
 		info.WorkerIDs = make([]string, 0, len(a.workers))
 		for _, w := range a.workers {
 			if w.alive.Load() {

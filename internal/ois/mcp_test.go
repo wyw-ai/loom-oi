@@ -47,6 +47,9 @@ func (f *fixture) mcpTool(session, action string) string {
 	if data, ok := r.data["result"].(map[string]any); ok {
 		for _, raw := range data["tools"].([]any) {
 			item := raw.(map[string]any)
+			if item["name"] == "oi_docs" {
+				continue
+			}
 			meta := item["_meta"].(map[string]any)
 			source := meta["loom.expected_source"].(map[string]any)
 			if source["channel"] == "linux-151" && source["action"] == action {
@@ -67,7 +70,7 @@ func TestMCPDiscoveryAndExecution(t *testing.T) {
 		t.Fatal(r.raw)
 	}
 	tools := r.data["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 4 {
+	if len(tools) != 5 || tools[0].(map[string]any)["name"] != "oi_docs" {
 		t.Fatal(r.raw)
 	}
 	for _, tool := range tools {

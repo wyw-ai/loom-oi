@@ -2,6 +2,7 @@ package ois
 
 import (
 	"crypto/subtle"
+	"github.com/wyw-ai/loom-oi/internal/appdocs"
 	"maps"
 	"reflect"
 	"slices"
@@ -269,6 +270,14 @@ func (s *Server) workerRegisteredLocked(channel, app, id string) bool {
 // A registration can maintain only its own explicitly approved names.
 // Interrupted links keep the definition, a complete withdrawal removes it.
 func (s *Server) publishAppsLocked(channel string, host protocol.HostInfo, apps []protocol.AppInfo, owner storage.Ownership) error {
+	for _, a := range apps {
+		if err := appdocs.Validate(a.Documentation); err != nil {
+			return protocol.Err("INVALID_REQUEST", err.Error())
+		}
+		if err := appdocs.ValidateActions(a.Documentation, a.Actions); err != nil {
+			return protocol.Err("INVALID_REQUEST", err.Error())
+		}
+	}
 	cfg := s.state.Channels[channel]
 	var next *persisted
 	edit := func() *persisted {

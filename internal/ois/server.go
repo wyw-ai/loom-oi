@@ -117,7 +117,7 @@ func (s *Server) Handler() http.Handler {
 		wrongInstance := expected != "" && expected != s.state.InstanceID
 		_, pattern := s.mux.Handler(r)
 		dav := pattern == "/api/v1/dav/{instance_ref}/{mapping}/{path...}"
-		if !closed && (dav || pattern == registryDownloadPattern || pattern == deviceActionRoute || r.Method == http.MethodPost && (r.URL.Path == "/api/v1/exec" || r.URL.Path == "/mcp")) {
+		if !closed && (dav || pattern == registryDownloadPattern || pattern == deviceActionRoute || r.Method == http.MethodPost && (r.URL.Path == "/api/v1/exec" || r.URL.Path == "/mcp" || r.URL.Path == "/api/v1/consumer/docs")) {
 			s.httpCalls++
 			defer func() { s.mu.Lock(); s.httpCalls--; s.mu.Unlock() }()
 		}
@@ -138,7 +138,7 @@ func (s *Server) Handler() http.Handler {
 		if strings.HasPrefix(token(r), pairedPrefix) {
 			path := r.URL.Path
 			execution := pattern == "GET /api/v1/executions/{operation}" || pattern == "DELETE /api/v1/executions/{operation}"
-			if !dav && !execution && path != "/api/v1/consumer/instances" && path != "/api/v1/consumer/core" && path != "/api/v1/consumer/events" && path != "/api/v1/exec" && path != "/mcp" {
+			if !dav && !execution && path != "/api/v1/consumer/docs" && path != "/api/v1/consumer/instances" && path != "/api/v1/consumer/core" && path != "/api/v1/consumer/events" && path != "/api/v1/exec" && path != "/mcp" {
 				writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "credential is restricted to instance consumption"))
 				return
 			}
@@ -146,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if (s.workspaceCredential(token(r)) || s.managementCredential(token(r))) && (r.URL.Path == "/api/v1/consumer/instances" || r.URL.Path == "/api/v1/exec") && !s.pairingTransport(w, r) {
+		if (s.workspaceCredential(token(r)) || s.managementCredential(token(r))) && (r.URL.Path == "/api/v1/consumer/instances" || r.URL.Path == "/api/v1/consumer/docs" || r.URL.Path == "/api/v1/exec") && !s.pairingTransport(w, r) {
 			return
 		}
 		if closed {
@@ -220,7 +220,7 @@ func (s *Server) validOrigin(r *http.Request) bool {
 	canonical := u.Scheme + "://" + u.Host
 	// A loopback browser can open the pairing page by its literal IP even
 	// when the listener advertised "localhost". Only accept its own origin.
-	if strings.HasPrefix(r.URL.Path, "/pair/") && r.TLS == nil && s.securePairing(r) &&
+	if (strings.HasPrefix(r.URL.Path, "/pair/") || r.URL.Path == "/api/v1/docs" || r.URL.Path == "/api/v1/consumer/docs") && r.TLS == nil && s.securePairing(r) &&
 		strings.EqualFold(canonical, "http://"+r.Host) {
 		return true
 	}
@@ -314,7 +314,7 @@ func errorStatus(e *protocol.Error) int {
 		return 404
 	case "INVALID_REQUEST":
 		return 400
-	case "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "BINDING_CHANGED", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT", "ALIAS_CONFLICT", "REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "WORKSPACE_MISMATCH":
+	case "STALE_CURSOR", "AMBIGUOUS_DOCUMENT", "RESOURCE_IN_USE", "BINDING_IMMUTABLE", "BINDING_CHANGED", "CHANNEL_CONNECTED", "SESSION_BUSY", "CALL_ID_CONFLICT", "ALIAS_CONFLICT", "REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "WORKSPACE_MISMATCH":
 		return 409
 	case "CHANNEL_UNAVAILABLE", "APP_UNAVAILABLE", "CAPACITY_EXCEEDED":
 		return 503
@@ -347,6 +347,10 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) availableLocked(src Source) bool {
+	if s.sdkPeerLocked(src.Channel) != "" {
+		_, ready := s.catalogActionLocked(src)
+		return ready
+	}
 	_, ready := s.readyActionLocked(src)
 	return ready
 }
