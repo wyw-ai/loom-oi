@@ -138,6 +138,11 @@
           "type": "boolean",
           "default": true
         },
+        "chromium_sandbox": {
+          "type": "boolean",
+          "default": true,
+          "description": "默认 true：每个 Chromium 进程使用自身沙箱。仅当 worker 已运行在强隔离容器内（非 root、只读根文件系统、丢弃全部 capabilities、no-new-privileges）且宿主不允许非特权 user namespace 时，才可由站点显式设为 false。关闭后 Chromium 失去进程内沙箱，容器成为唯一边界。"
+        },
         "viewport": {
           "type": "object",
           "properties": {

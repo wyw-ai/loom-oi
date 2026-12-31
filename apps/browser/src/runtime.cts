@@ -17,6 +17,7 @@ import {
   actions,
   assert,
   check,
+  classifyLaunchError,
   failure,
   timeout,
   wire,
@@ -56,7 +57,37 @@ export class BrowserRuntime {
       }
     }, 1000);
     this.timer.unref();
-    this.ready = this.reapOrphans();
+    // Readiness must prove the one capability this App exists for: Chromium
+    // starts with the configured sandbox and the package's runtime libraries.
+    this.ready = this.selfCheck().then(() => this.reapOrphans());
+  }
+  private async selfCheck() {
+    const dir = await mkdtemp(join(this.cfg.state_dir, 'selfcheck-'));
+    try {
+      const vp = this.cfg.viewport;
+      const ctx = await chromium.launchPersistentContext(dir, {
+        channel: 'chromium',
+        chromiumSandbox: this.cfg.chromium_sandbox,
+        headless: true,
+        acceptDownloads: false,
+        viewport: { width: vp.width, height: vp.height },
+        deviceScaleFactor: vp.device_scale_factor,
+        timeout: 10000,
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      });
+      await ctx.close();
+    } catch (e) {
+      const classified = classifyLaunchError(e);
+      throw classified
+        ? new Fault(classified.code, classified.message)
+        : new Fault('BROWSER_START_FAILED', 'Chromium did not start during the worker self-check.');
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(
+        () => {},
+      );
+    }
   }
   private async reapOrphans() {
     if (this.reaping) return;
@@ -72,10 +103,18 @@ export class BrowserRuntime {
     };
     try {
       for (const entry of await readdir(this.cfg.state_dir, { withFileTypes: true })) {
-        if (!entry.isDirectory() || !/^session-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
+        const selfCheck = /^selfcheck-[A-Za-z0-9]{6}$/.test(entry.name);
+        if (!entry.isDirectory() || (!selfCheck && !/^session-[A-Za-z0-9]{6}$/.test(entry.name)))
+          continue;
         const dir = join(this.cfg.state_dir, entry.name);
         try {
           if ((await realpath(dir)) !== dir) continue;
+          // A worker that died mid self-check leaves an empty directory behind.
+          if (selfCheck) {
+            if (Date.now() - (await lstat(dir)).mtimeMs > 3600000)
+              await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+            continue;
+          }
           const file = join(dir, '.oi-browser-owner.json'),
             stat = await lstat(file);
           if (!stat.isFile() || stat.size > 1024) continue;
@@ -127,7 +166,7 @@ export class BrowserRuntime {
       const vp = this.cfg.viewport;
       const ctx = await chromium.launchPersistentContext(dir, {
         channel: 'chromium',
-        chromiumSandbox: true,
+        chromiumSandbox: this.cfg.chromium_sandbox,
         headless: true,
         acceptDownloads: false,
         viewport: { width: vp.width, height: vp.height },
@@ -198,7 +237,18 @@ export class BrowserRuntime {
         capabilities: ['semantic_targets', 'snapshot_refs', 'frames', 'dialogs', 'screenshots'],
       };
     } catch (e) {
-      const err = failure(e, 'BROWSER_START_FAILED');
+      const classified = classifyLaunchError(e);
+      const err = classified
+        ? new Fault(classified.code, classified.message)
+        : failure(e, 'BROWSER_START_FAILED');
+      // Operators read the worker log; callers only receive the classified code.
+      const firstLine = String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300);
+      process.stderr.write(
+        'Browser worker: create_session failed: ' +
+          err.code +
+          (classified ? '' : ' ' + firstLine) +
+          '\n',
+      );
       s.fault = err.data();
       s.state = 'failed';
       void this.close(s).catch(() => {});

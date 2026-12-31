@@ -7,6 +7,7 @@ import {
   check,
   config,
   failure,
+  runtimeLibraryPaths,
   startupDiagnostic,
   wire,
 } from './contract.cjs';
@@ -45,6 +46,13 @@ function decodeFrame(raw: Buffer): Data {
 }
 async function main() {
   process.env.PLAYWRIGHT_BROWSERS_PATH = resolve(__dirname, '../browsers');
+  // Chromium inherits this process environment. A package layer supplies the
+  // shared libraries the host image lacks; nothing is added when it is absent.
+  const runtimeLibs = runtimeLibraryPaths(resolve(__dirname, '..'));
+  if (runtimeLibs.length)
+    process.env.LD_LIBRARY_PATH = [...runtimeLibs, process.env.LD_LIBRARY_PATH]
+      .filter(Boolean)
+      .join(':');
   if (process.platform === 'win32' && !process.env.SystemDrive && process.env.SystemRoot) {
     // OIC passes SystemRoot. Chromium expands %SystemDrive% for Windows system resources.
     process.env.SystemDrive = parse(process.env.SystemRoot).root.replace(/\\$/, '');
@@ -83,6 +91,13 @@ async function main() {
       );
       runtime = new BrowserRuntime(config(f.config ?? {}));
       await runtime.ready;
+      process.stderr.write(
+        'Browser worker ready: sandbox=' +
+          (runtime.cfg.chromium_sandbox ? 'on' : 'off') +
+          ' runtime_libs=' +
+          runtimeLibs.length +
+          '\n',
+      );
       await send({
         type: 'ready',
         protocol: 1,
