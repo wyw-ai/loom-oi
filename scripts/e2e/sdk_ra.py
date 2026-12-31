@@ -1,6 +1,7 @@
 """Exercise the embedded RA SDK via a real OIS and private Redis.
 Supply --ra <loom-remote-agent checkout>, --ois <OIS executable>,
 LOOM_TEST_BIN and LOOM_TEST_REDIS_URL. Uses only a local fixture model.
+Add --access <OIC executable> to exercise a delegated request with inventory.
 """
 import argparse
 import json
@@ -49,7 +50,7 @@ def run(args, path, stack):
                SDK_ADMIN=secrets.token_hex(32), SDK_REDIS=os.environ["LOOM_TEST_REDIS_URL"])
     app = "remote-agent"
     ref = instance_ref("ra-main", "ra", app)
-    actions = ["dispatch", "track", "inspect", "preview", "apply", "control"]
+    actions = ["dispatch", "track", "inspect", "access", "preview", "apply", "control"]
     entries = [
         {"instance_ref": ref, "action": action,
          "expected_source": {"channel":"ra-main", "app":app, "action":action},
@@ -90,6 +91,14 @@ def run(args, path, stack):
         "LOOM_MODEL_ROUTES": json.dumps({"test": {"base_url": f"http://127.0.0.1:{model.server_port}",
                                                    "model": "fixture"}}),
     }
+    if args.access:
+        from inventory import game
+        inventory = stack.enter_context(game(args.ois, args.access))
+        settings.update(LOOM_OI_LOCAL_URL=inventory.url, LOOM_OI_LOCAL_INSTANCE_ID=inventory.identity,
+                        LOOM_OI_LOCAL_WORKSPACE_TOKEN=inventory.token, LOOM_OI_LOCAL_OWNER="qa")
+        entry = next(e for e in entries if e["action"] == "access")
+        entry["operations"] = ["capability.acquire"]
+        settings["LOOM_OI_PEERS"] = json.dumps({identity: peer})
     first = settings
     if args.failover:
         from sdk_cut import cut_before_receipt
@@ -180,7 +189,16 @@ def run(args, path, stack):
     call("apply", {"plan_ref":stale["plan_ref"]}, reject=True)
     call("inspect", {"target":"excluded"}, reject=True)
     assert call("inspect", request_agent)["revision"] == after["revision"]
-    print("Verified two deliveries, one Session, two SSE events, scoped plan and revision checks", session["id"])
+    if args.access:
+        verify_access(ra, call, inventory, eventually)
+    else:
+        # Publishing this member alone does not delegate capability.acquire.
+        request_read = {"target": "a", "session_id": session["id"], "ref": ref,
+                        "actions": ["inspect"], "reason": "read the selected Agent"}
+        call("access", request_read, reject=True)
+        call("access", {**request_read, "target": "excluded"}, reject=True)
+        call("access", {**request_read, "evidence": "current"}, reject=True)
+    print("Verified seven members, two deliveries, two SSE events, tool access and revision checks", session["id"])
     if args.failover:
         ra.stop()
         # The catalog can still advertise the same action when the allowed
@@ -199,6 +217,72 @@ def run(args, path, stack):
         print("The previous principal was denied after entry revocation.")
 
 
+def verify_access(ra, call, inventory, eventually):
+    def admin(method, path, body=None, key=None):
+        return ra.api(method, path, body, token="admin-token", key=key)
+
+    def live_inventory():
+        rows = admin("GET", "agents/a/capabilities?all=true")
+        return next((r for r in rows if r["instance_ref"] == inventory.ref and r["ready"]), None)
+
+    row = eventually(live_inventory)
+    choice = {"ref": row["ref"], "actions": [row["actions"][0]["id"]]}
+    def state(agent="a"):
+        rows = admin("GET", f"agents/{agent}/access")["items"]
+        return next(r for r in rows if r["ref"] == choice["ref"] and r["actions"] == choice["actions"])
+
+    def decide(action):
+        row = state()
+        body = {"request_id": row["request_id"]} if row.get("pending") else {}
+        return admin("POST", f"agents/a/access/{row['id']}/{action}", body, secrets.token_hex(8))
+
+    # Both visibility and permission are per Agent. Explicitly expose the test
+    # tool to the two fixture Agents, with no pending decision for either one.
+    for agent in ("a", "excluded"):
+        admin("PATCH", f"agents/{agent}", {"allowed_selection": [choice], "default_selection": []})
+    assert decide("ask")["status"] == "ask"
+    control = state("excluded")["status"]
+    session = ra.api("POST", "sessions", {"agent_id": "a"})
+    second = ra.api("POST", "sessions", {"agent_id": "a"})
+    other = ra.api("POST", "sessions", {"agent_id": "excluded"})
+    fixed = ra.api("POST", "sessions", {"agent_id": "a", "selection": []})
+    target = {"target": "a", "session_id": session["id"]}
+    proposal = {**target, **choice, "reason": "take an item from the player's inventory"}
+    for invalid in ({"target": "excluded"}, {"session_id": fixed["id"]},
+                    {"session_id": other["id"]}, {"ref": "not-visible"},
+                    {"actions": ["missing"]}, {"actions": ["take", "list"]},
+                    {"ref": "admin", "actions": ["remote_agent.apply"]},
+                    {"ref": "builtin", "actions": ["harness.inspect"]},
+                    {"evidence": "current"}, {"scope": "persistent"},
+                    {"resource": inventory.args}, {"operation": "revoke"},
+                    {"operation": "ban"}, {"operation": "allow"}):
+        call("access", {**proposal, **invalid}, reject=True)
+    assert state()["status"] == "ask" and not state().get("pending")
+
+    pending = call("access", proposal, decision="proposal-one")
+    assert pending["status"] == "ask" and pending["pending"]
+    assert call("access", proposal, decision="proposal-one") == pending
+    assert state()["request_id"] == pending["request_id"]
+    again = {**proposal, "session_id": second["id"]}
+    foreign = call("access", again)
+    assert foreign["pending"] and not {"reason", "request_id"}.intersection(foreign)
+    assert state()["request_id"] == pending["request_id"]
+    assert decide("deny")["status"] == "ask" and not state().get("pending")
+    fresh = call("access", proposal, decision="proposal-two")
+    assert fresh["status"] == "ask" and fresh["pending"]
+    assert fresh["request_id"] != pending["request_id"]
+    assert decide("allow")["status"] == "allow"
+    # A different session sees the same tool permission, never the other Agent's.
+    assert call("access", again)["status"] == "allow"
+    assert decide("ban")["status"] == "ban"
+    blocked = call("access", again)
+    assert blocked["status"] == "ban" and not blocked.get("pending")
+    assert not state().get("pending")
+    assert state("excluded")["status"] == control
+    assert inventory.inventory()["taken"] == 0
+    print("Delegated tool access passed: ask, deny, re-request, allow across sessions, ban and caller isolation")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ra", type=Path, required=True)
@@ -206,5 +290,6 @@ if __name__ == "__main__":
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--failover", action="store_true", help="require LOOM_TEST_PG and isolated loopback Redis")
     mode.add_argument("--events", type=Path, metavar="OIC", help="use two OIC processes and three local fixture apps")
+    mode.add_argument("--access", type=Path, metavar="OIC", help="test delegated access against a local inventory")
     with tempfile.TemporaryDirectory(prefix="oi-sdk-") as tmp, ExitStack() as stack:
         run(p.parse_args(), Path(tmp), stack)
