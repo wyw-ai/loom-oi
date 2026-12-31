@@ -197,7 +197,7 @@ def run(args, path, stack):
                         "actions": ["inspect"], "reason": "read the selected Agent"}
         call("access", request_read, reject=True)
         call("access", {**request_read, "target": "excluded"}, reject=True)
-        call("access", {**request_read, "evidence": "current"}, reject=True)
+        call("access", {**request_read, "operation": "allow"}, reject=True)
     print("Verified seven members, two deliveries, two SSE events, tool access and revision checks", session["id"])
     if args.failover:
         ra.stop()
@@ -253,7 +253,7 @@ def verify_access(ra, call, inventory, eventually):
                     {"actions": ["missing"]}, {"actions": ["take", "list"]},
                     {"ref": "admin", "actions": ["remote_agent.apply"]},
                     {"ref": "builtin", "actions": ["harness.inspect"]},
-                    {"evidence": "current"}, {"scope": "persistent"},
+                    {"operation": "deny"}, {"scope": "persistent"},
                     {"resource": inventory.args}, {"operation": "revoke"},
                     {"operation": "ban"}, {"operation": "allow"}):
         call("access", {**proposal, **invalid}, reject=True)
