@@ -497,7 +497,7 @@ test('disabling the Chromium sandbox requires measured Linux isolation', () => {
     platform: 'linux',
     uid: 1000,
     status: 'NoNewPrivs:\t1\nCapEff:\t0000000000000000\n',
-    rootfsFlags: 1,
+    rootfsReadOnly: true,
   };
   requireIsolatedLinux(isolated);
   assert.throws(
@@ -509,7 +509,11 @@ test('disabling the Chromium sandbox requires measured Linux isolation', () => {
     () => requireIsolatedLinux({ ...isolated, status: 'NoNewPrivs:\t0\nCapEff:\t0\n' }),
     /no-new-privileges/,
   );
-  assert.throws(() => requireIsolatedLinux({ ...isolated, rootfsFlags: 0 }), /read-only/);
+  assert.throws(() => requireIsolatedLinux({ ...isolated, rootfsReadOnly: false }), /read-only/);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, status: 'NoNewPrivs:\t1\nCapEff:\t1\n' }),
+    /dropped capabilities/,
+  );
   assert.throws(() => requireIsolatedLinux({ ...isolated, status: null }), /no-new-privileges/);
 });
 async function eventually(read, pattern, ms = 5000) {

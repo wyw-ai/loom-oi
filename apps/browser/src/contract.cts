@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync, statSync, statfsSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -192,30 +192,31 @@ export type SandboxBoundaryFacts = {
   platform: string;
   uid: number | null;
   status: string | null;
-  rootfsFlags: number | null;
+  rootfsReadOnly: boolean;
 };
 export function sandboxBoundaryFacts(): SandboxBoundaryFacts {
   let status: string | null = null;
-  let rootfsFlags: number | null = null;
+  let rootfsReadOnly = false;
   try {
     status = readFileSync('/proc/self/status', 'utf8');
-    rootfsFlags = (statfsSync('/') as { flags?: number }).flags ?? null;
+    const root = /^(\S+)\s+\/\s+\S+\s+(\S+)/m.exec(readFileSync('/proc/self/mounts', 'utf8'));
+    rootfsReadOnly = root?.[2].split(',').includes('ro') === true;
   } catch {
     status = null;
-    rootfsFlags = null;
+    rootfsReadOnly = false;
   }
-  return { platform: process.platform, uid: process.getuid?.() ?? null, status, rootfsFlags };
+  return { platform: process.platform, uid: process.getuid?.() ?? null, status, rootfsReadOnly };
 }
 export function requireIsolatedLinux(facts: SandboxBoundaryFacts = sandboxBoundaryFacts()) {
   const status = facts.status ?? '';
   const noNewPrivileges = /^NoNewPrivs:\s+1$/m.test(status);
   const capabilities = /^CapEff:\s+([0-9a-fA-F]+)$/m.exec(status)?.[1];
-  const readOnlyRoot = facts.rootfsFlags !== null && (facts.rootfsFlags & 1) === 1;
+  const readOnlyRoot = facts.rootfsReadOnly;
   const missing = [
     ...(facts.platform !== 'linux' ? ['strong-isolation Linux'] : []),
     ...(facts.uid === null || facts.uid === 0 ? ['non-root worker'] : []),
     ...(noNewPrivileges ? [] : ['no-new-privileges']),
-    ...(!capabilities || BigInt('0x' + capabilities) === 0n ? [] : []),
+    ...(!capabilities || BigInt('0x' + capabilities) !== 0n ? ['dropped capabilities'] : []),
     ...(readOnlyRoot ? [] : ['read-only root filesystem']),
   ];
   if (missing.length)
