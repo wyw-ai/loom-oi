@@ -57,6 +57,10 @@ func TestAdoptedDescendantsAreReapedWhileTheWorkerLives(t *testing.T) {
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
+		if processAlive(middle) {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
 		if _, err := os.Stat("/proc/" + strconv.Itoa(leaf)); os.IsNotExist(err) {
 			if !processAlive(parent) {
 				t.Fatalf("worker %d exited while waiting for the orphan to be reaped", parent)
