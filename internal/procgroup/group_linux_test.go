@@ -124,9 +124,17 @@ func TestReapAdoptedWaitsOnlyForZombieChildren(t *testing.T) {
 	if processState(exiting.Process.Pid) != "Z" {
 		t.Fatal("excluded child was reaped")
 	}
-	reapAdopted(living.Process.Pid)
-	if processState(exiting.Process.Pid) != "" {
-		t.Fatal("zombie child was not reaped")
+	// A multi-threaded child's leader is reported as a zombie before its last
+	// thread is released, and until then a non-blocking wait returns without
+	// reaping it. Collect it as the supervisor's tick does: retry until the
+	// deadline and fail only if it is still there.
+	deadline = time.Now().Add(5 * time.Second)
+	for processState(exiting.Process.Pid) != "" && time.Now().Before(deadline) {
+		reapAdopted(living.Process.Pid)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if state := processState(exiting.Process.Pid); state != "" {
+		t.Fatalf("zombie child %d was not reaped: state=%s", exiting.Process.Pid, state)
 	}
 	if !processAlive(living.Process.Pid) {
 		t.Fatal("live child was reaped")

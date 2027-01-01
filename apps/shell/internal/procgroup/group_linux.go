@@ -26,7 +26,9 @@ import (
 const supervisorEnv = "LOOM_OI_PROCESS_SUPERVISOR_V1"
 
 // reapInterval backs SIGCHLD up: an orphan reparented after it died may arrive
-// without a signal, so the slow tick collects it as well.
+// without a signal, and a multi-threaded orphan is not reapable until its last
+// thread is released, after the signal has already fired. The slow tick
+// collects both.
 const reapInterval = time.Second
 
 type launchSpec struct {
