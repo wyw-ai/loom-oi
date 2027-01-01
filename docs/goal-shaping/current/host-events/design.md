@@ -99,6 +99,8 @@ RA 不启动额外 OIC 或代理 worker 即可读取设备文件，并让获准�
 
 ## 应用部署与共享依赖
 
-OIS、OIC、Registry 可从同一仓库独立接入和发布。使用同一套 Loom 的消费者复用一个逻辑 OIS，安装不改变授权对象、设备上的包或既有数据。使用者仍可单独运行 OI。
+OIS、OIC、Registry 可从同一仓库独立接入和发布。使用同一套 Loom 的消费者复用一个逻辑 OIS，安装这些基础服务不改变授权对象、设备上的包或既有数据。使用者仍可单独运行 OI。
+
+在商店选择一个同时依赖容器和 OIApp 的条目时，DevOps 负责解析依赖、复用已核实的实例并提供配置。目标 OIC 核对安装计划和制品，启动实例并向指定连接登记。消费方仍按原有授权使用实例。见[混合安装目标](../../../spec/goals/packages.md#mixed-install)。
 
 [应用部署约定](../../../spec/reference/application-deployment.md)

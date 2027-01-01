@@ -4,6 +4,8 @@
 
 [标准安装和复用](goals/packages.md#standard) · [OI seed 与 DevOps](reference/application-deployment.md#standard) · [Registry 自动装配与升级](reference/application-deployment.md#registry)
 
+[容器与 OIApp 混合安装目标](goals/packages.md#mixed-install) · [本机安装、配置与登记核验](reference/packages.md#mixed-install)
+
 [分发回退与已装版本](goals/packages.md#registry-release) · [发布回执与推荐](reference/packages.md#registry-receipts) · [应用商店与设备安装](goals/packages.md) · [接口与验收](reference/packages.md)
 
 [设备更新目标](goals/packages.md#device-updates) · [自动检查、空闲升级、Agent 代管与回滚](reference/packages.md#device-updates)

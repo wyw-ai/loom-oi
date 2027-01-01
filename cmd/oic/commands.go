@@ -35,7 +35,7 @@ func parse(args []string) (command, error) {
 	for i := 0; i < len(args); i++ {
 		name := args[i]
 		switch name {
-		case "--consumer-env", "--grant-id", "--package", "--bootstrap-manifest", "--bootstrap-sha256", "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation":
+		case "--consumer-env", "--grant-id", "--package", "--bootstrap-manifest", "--bootstrap-sha256", "--publisher", "--expect-host", "--expect-instance", "--workspace-root", "--delegate", "--limit", "--cursor", "--config", "--connection", "--host-id", "--name", "--invite", "--bundle", "--ca-file", "--request-id", "--input", "--set", "--sha256", "--version", "--registry", "--revision", "--approve-delegation", "--plan-id":
 			i++
 			if i >= len(args) {
 				return c, fmt.Errorf("%s needs a value", name)
@@ -43,6 +43,9 @@ func parse(args []string) (command, error) {
 			value := args[i]
 			if value == "" {
 				return c, fmt.Errorf("%s requires a nonempty value", name)
+			}
+			if name == "--plan-id" && c.flags[name] != "" {
+				return c, errors.New("provide only one --plan-id")
 			}
 			if name == "--limit" {
 				n, err := strconv.Atoi(value)
@@ -271,7 +274,7 @@ oic join --invite <secret-file> --bundle <workspace-bundle/bundle.yaml> [--ca-fi
 oic app-management enable --publisher <name> [--connection <name>] [--delegate <package,bundle:id>] [--bootstrap-manifest <file> --bootstrap-sha256 <digest>] [--workspace-root <folder>] [--expect-host <id>] [--expect-instance <id>] [--restart]
 oic app-management disable [--connection <name>] [--expect-host <id>] [--expect-instance <id>] [--restart]
 oic trust <url> --sha256 <digest>
-oic install <source> [--version <version|latest>] [--sha256 digest] [--dry-run] [--run [--name instance]] [--set key=value ... | --input JSON]
+oic install <source> [--version <version|latest>] [--sha256 digest] [--dry-run | --plan-id id] [--run [--name instance]] [--set key=value ... | --input JSON]
 oic packages | inspect <name> | uninstall <name>
 oic updates [<name>]
 oic update-policy <name> manual|notify|idle
@@ -372,7 +375,7 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		}
 		return c.manage("trust", map[string]any{"source": sourcePath(a[1]), "sha256": f["--sha256"]}, out)
 	case "install":
-		if e = c.validateFlags("--set", "--input", "--run", "--name", "--dry-run", "--sha256", "--version"); e != nil {
+		if e = c.validateFlags("--set", "--input", "--run", "--name", "--dry-run", "--sha256", "--version", "--plan-id"); e != nil {
 			return e
 		}
 		if len(a) != 2 {
@@ -381,7 +384,11 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		if f["--name"] != "" && f["--run"] == "" {
 			return errors.New("install --name requires --run")
 		}
-		if f["--run"] == "" && f["--input"] == "" && len(c.settings) == 0 && f["--dry-run"] == "" && f["--version"] == "" && f["--sha256"] == "" && oic.LegacyWorkspacePackage(c.config, a[1]) {
+		approved := f["--plan-id"]
+		if approved != "" && f["--dry-run"] != "" {
+			return errors.New("choose --dry-run or --plan-id")
+		}
+		if approved == "" && f["--run"] == "" && f["--input"] == "" && len(c.settings) == 0 && f["--dry-run"] == "" && f["--version"] == "" && f["--sha256"] == "" && oic.LegacyWorkspacePackage(c.config, a[1]) {
 			return c.svc(a, out)
 		}
 		body, e := c.body()
@@ -400,6 +407,9 @@ oic subscriptions | subscribe <file> | unsubscribe <id> [--connection name]`)
 		}
 		if f["--dry-run"] != "" {
 			return json.NewEncoder(out).Encode(p)
+		}
+		if approved != "" && p["plan_id"] != approved {
+			return errors.New("installation plan changed; review a new --dry-run before installing")
 		}
 		return c.manage("install_app", map[string]any{"plan_id": p["plan_id"]}, out)
 	case "updates", "update-policy":

@@ -71,12 +71,12 @@ oic --config oic.yaml app-management enable --connection default --expect-host "
 已有工具能在目标 Host 上以获准的身份进行软件准备，并可访问对应 OIC 的本机控制端时，可通过该工具执行下列命令。只获准读文件、运行受限任务或消费其他实例时，应先请设备所有者补齐授权。容器内进程只能操作获准的文件、运行时和控制端。不得自行开放管理接口或更换目标连接。
 
 1. 在设备上核对 `oic --config oic.yaml connections` 和 `oic --config oic.yaml packages`。有现成实例先查 `oic app inspect`。普通实例可在安装前预估 `instance_ref`。若应用还要维护访问白名单，配对消费者用 `--grant-id` 指定消费目录返回的本配对 ID，静态消费者用 `--consumer-env` 指定 OIS 的 `instance_grants[].access.credential_env` 变量名。两个选项互斥，均不得传入令牌值。
-2. 以下展示首次安装一个单 App。`--dry-run` 可以暂存制品和安装计划，不启动实例。核准来源和摘要后执行安装，读取真实登记。`--input` 是实例配置本身。敏感项用受保护的引用。包已安装但无实例时改用 `oic run "$PKG" --name "$APP" --input @instance.json`，已存在的实例不重复创建。Bundle 使用清单中声明的实例和安装参数。
+2. 以下展示首次安装一个单 App。`--dry-run` 可以暂存制品和安装计划，不启动实例。核准来源、摘要和实例配置后，将预览的 `plan_id` 赋给 `PLAN`，用相同的安装参数提交并读取实际登记。`--input` 是实例配置本身。敏感项用受保护的引用。包已安装但无实例时改用 `oic run "$PKG" --name "$APP" --input @instance.json`，已存在的实例不重复创建。Bundle 使用清单中声明的实例和安装参数。
 
 ```sh
 oic --config oic.yaml app publication "$APP" --package "$PKG" --connection default --grant-id "$GRANT"
 oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --input @instance.json --dry-run
-oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --input @instance.json
+oic --config oic.yaml install "$SOURCE" --sha256 "$PIN" --run --name "$APP" --input @instance.json --plan-id "$PLAN"
 oic --config oic.yaml app publication "$APP" --connection default --grant-id "$GRANT"
 ```
 
@@ -271,7 +271,7 @@ Registry 安装和升级可以显式指定 `--version latest`，例如 `oic upgr
 | `oic registries`、`oic registry add <name> <endpoint>`、`oic registry remove <name>` | 列出、添加或移除可选发行源。管理源需独立授权，移除源保留已装内容。 |
 | `oic trust <url> --sha256 <digest>` | 在本机登记经过核实的可信来源和摘要，远程安装无法自行添加信任。 |
 | `oic search <keyword> --packages [--registry <name>]` | 在可用 Registry 查找可安装的包与版本。未带该选项的 `search` 查询远端 Service。 |
-| `oic install <source> [--sha256 digest] [--version version] [--dry-run] [--run [--name id]] [--set k=v]…` | 来源可为本地清单、获准 URL 或 Registry 包名。普通包加 `--run` 在安装计划中创建并启动实例，默认以包名为实例名。Bundle 自行声明实例，不能带 `--run`。用 `--set` 或 `--input JSON` 填写实例设置或 Bundle 输入。 |
+| `oic install <source> [--sha256 digest] [--version version] [--dry-run 或 --plan-id id] [--run [--name id]] [--set k=v]…` | 来源可为本地清单、ZIP、获准 URL 或 Registry 包名。普通包加 `--run` 在安装计划中创建并启动实例，默认以包名为实例名。Bundle 自行声明实例，不能带 `--run`。用 `--set` 或 `--input JSON` 填写实例设置或 Bundle 输入。 |
 | `oic packages`、`oic inspect <package>` | 查询本机已安装包、来源、版本、配置要求、使用者与诊断。包可用和实例运行分别呈现。 |
 | `oic updates [<package>]`、`oic update-policy <package> manual或notify或idle` | 立即检查 Registry，或单独设置手动检查、默认提醒、空闲升级。示例为 `oic update-policy bundle:tools notify`。查看上次检查与回滚候选用 `oic packages`。见[设备更新](packages.md#device-updates) |
 | `oic upgrade <package> [source] [--dry-run 或 --restart] [--sha256 digest] [--version version]`、`oic uninstall <package>` | 正在使用的包可先预览升级。默认要求先停止受影响的实例，本机可用 `--restart` 让 OIC 处理停机和重启。卸载会核对引用关系。 |
@@ -282,6 +282,8 @@ Registry 安装和升级可以显式指定 `--version latest`，例如 `oic upgr
 | `oic app start <id>`、`oic app stop <id>`、`oic app restart <id>` | 管理单个实例。受工作区等管理者托管的实例应遵守归属和授权，不能绕过管理者改变期望状态。 |
 | `oic app configure <id> [--set k=v]…`、`oic app logs <id>`、`oic app remove <id>` | 校验和更新实例设置、查看该实例日志、释放实例。配置变更说明是否需要重启。释放前列出仍在使用的引用。 |
 | `oic test <instance.action> --input <input>` | 按本机权限直接验证实例的 Action，可能产生真实效果。该结果只说明本机执行情况。端到端验证另用 `call`。 |
+
+`install --plan-id` 仅用于提交。CLI 按这次传入的来源和完整参数重新调用 `plan_install`，仅当返回的 `plan_id` 与批准值一致时才调用 `install_app`。例如同一 ZIP 改了实例名或传入的配置，即使摘要相同，也要重新预览。不要省略先前的 `--run`、实例设置或 Bundle 输入。省略 `--plan-id` 时，CLI 直接提交本次生成的计划。核对目标连接、宿主预置配置和调用权限仍须单独进行。见[本机验证示例](#local-publication)及[混合安装要求](packages.md#mixed-install)。
 
 例如在 Windows 上从 `office` 安装 Workspace Bundle 和 Code Mode。示例使用[集成测试](../../../internal/integration/registry_upgrade_test.go)的初始版本和发布者，请按目标源的搜索结果替换。工作区默认只读。给 Code Mode 指定独立、持久且位于安装包之外的绝对目录，用于保存程序及执行记录。
 

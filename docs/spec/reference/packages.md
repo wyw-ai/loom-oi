@@ -12,6 +12,17 @@
 
 **现行实现。** 以下安装参数和命令按当前版本核对。[设备管理接口](../../../internal/oic/management.go) · [安装器](../../../internal/oic/install.go) · [CLI](cli.md) · [目标时序](../architecture/system.md#distribution) · [新版联验](../goals/packages.md)
 
+<a id="mixed-install"></a>
+### 混合安装中的本机 OIApp
+
+[标准环境](application-deployment.md#standard)中的本机执行器使用站点登记的 OIC 程序和配置文件。DevOps 负责解析容器和应用之间的依赖。OIC 只接收已选定的来源、安装参数和实例配置，按普通 App 或 Bundle 处理。商店套件无需转换成 OIC Bundle。标准消费身份仍然只有三项只读设备管理操作。
+
+1. 核对 OIS 实例、Host 和通道。用 `oic inspect <包名>` 和 `oic app inspect <实例>` 查已有安装，核对包来源、版本、摘要、实例归属和修订。已停用或由其他主体管理的实例须先核实使用意图。
+2. 通过[本机 CLI](cli.md#包分发与实例)预览。普通 App 使用 `install <source> --run --name <实例> --input - --dry-run`，标准输入为实例配置对象。OIC 启动时以实例字段覆盖宿主 `app_config.<包名>` 中的同名字段。Bundle 去掉 `--run` 和 `--name`，改传清单声明的输入。预览可能包含本机路径和配置，向商店只返回经核对的安装范围和标识，敏感设置使用引用。
+3. 确认后由 OIC 安装并管理 worker。本机 CLI 可以通过 `--sha256` 和 `--plan-id` 分别核对制品与安装计划。核对安装回执，再用 `app inspect` 比对包和实例修订。普通实例还可按[指定连接检查发布](cli.md#local-publication)，核对 `instance_id` 指向预期的 OIS，`host`、`channel`、`instance_ref` 匹配，且 `connected`、`ready`、`registered` 为真。需要消费时再检查 `published` 及实际消费者的目录和获准调用。重复提交已完成的计划不会重新启动已停实例。
+
+本机安装不发放消费授权。[受邀设备管理接口](#device-operator)的 `grant` 只适用于受托的设备安装流程。对其他连接按原有实例成员策略检查权限。
+
 <a id="device-join"></a>
 ## 受托设备邀请
 
