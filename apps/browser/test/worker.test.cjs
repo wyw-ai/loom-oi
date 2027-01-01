@@ -17,6 +17,26 @@ const {
   requireIsolatedLinux,
 } = require('../worker/contract.cjs');
 const profileOwner = { access_identity: 'fixture', instance_ref: 'workbench' };
+// Worker environment that loads the test-only driver recorder; the extra variables
+// select its opt-in hooks.
+const recorderPreload = path
+  .join(__dirname, 'fixtures', 'launch-recorder.cjs')
+  .replace(/\\/g, '/');
+const recorderEnv = (extra) => ({
+  NODE_OPTIONS:
+    (process.env.NODE_OPTIONS ? process.env.NODE_OPTIONS + ' ' : '') +
+    '--require "' +
+    recorderPreload +
+    '"',
+  ...extra,
+});
+const recorded = async (file) =>
+  fs
+    .readFile(file, 'utf8')
+    .then(
+      (text) => text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+      () => [],
+    );
 async function fixture(t, options = {}, beforeStart = async () => {}, extraEnv = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-test-'));
   if (process.platform === 'win32') {
@@ -452,6 +472,110 @@ test(
       { code: 'IMAGE_PREVIEW_TOO_LARGE' },
     );
     await call('close_session', { session_id: p.session_id });
+  },
+);
+test(
+  'three sessions close together without a capacity rejection and leave no session behind',
+  { timeout: 120000 },
+  async (t) => {
+    const { call } = await fixture(t, { limits: { max_inflight_calls: 8, max_sessions: 8 } });
+    // Sessions are opened one by one so this test isolates closing from launch
+    // serialisation. Three scope profiles finish together in production.
+    const created = [];
+    for (let index = 0; index < 3; index += 1)
+      created.push(
+        await call('create_session', { timeout_ms: 20000, ...(index === 0 ? { profile: 'reports' } : {}) }),
+      );
+    assert.equal(new Set(created.map((c) => c.session_id)).size, 3);
+    // Before the fix the third close was rejected with CAPACITY_EXCEEDED ("Control
+    // capacity reached") and that session stayed open with its profile lock held.
+    const closed = await Promise.all(
+      created.map((c) => call('close_session', { session_id: c.session_id })),
+    );
+    assert.deepEqual(
+      closed.map((c) => c.status),
+      ['closed', 'closed', 'closed'],
+    );
+    assert.deepEqual((await call('list_sessions', {})).sessions, []);
+    // The persistent profile lock was released by the concurrent close.
+    assert.equal((await call('create_session', { profile: 'reports' })).state, 'ready');
+  },
+);
+test(
+  'a close that leaves the browser connected keeps the session and its profile for a retry',
+  { timeout: 120000 },
+  async (t) => {
+    let eventLog;
+    const { call, stderr } = await fixture(
+      t,
+      {},
+      async () => {},
+      (base) => {
+        eventLog = path.join(base, 'events.jsonl');
+        return recorderEnv({
+          OI_TEST_EVENT_LOG: eventLog,
+          OI_TEST_FAIL_CLOSE_ONCE_DIR: path.join(base, 'profile'),
+        });
+      },
+    );
+    const made = await call('create_session', { profile: 'reports' });
+    // The driver throws before closing anything and the browser stays connected.
+    await assert.rejects(call('close_session', { session_id: made.session_id }));
+    const kept = (await call('list_sessions', {})).sessions;
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].state, 'closing');
+    // The live browser still owns the profile, so the next caller is told it is busy.
+    await assert.rejects(call('create_session', { profile: 'reports' }), { code: 'PROFILE_BUSY' });
+    assert.match(stderr(), /still connected \(attempt 1, retry scheduled\)/);
+    // An explicit retry reaches the driver's real close; only then does the session
+    // retire and release the profile.
+    const closed = await call('close_session', { session_id: made.session_id });
+    assert.equal(closed.status, 'closed');
+    assert.deepEqual((await call('list_sessions', {})).sessions, []);
+    assert.equal((await call('create_session', { profile: 'reports' })).state, 'ready');
+    const closes = (await recorded(eventLog)).filter((e) => e.event === 'close');
+    assert.deepEqual(
+      closes.map((e) => [e.ok, e.connected]),
+      [
+        [false, true],
+        [true, false],
+      ],
+    );
+  },
+);
+test(
+  'a temporary directory left behind after the browser closed is released and cleaned up later',
+  { timeout: 120000 },
+  async (t) => {
+    let eventLog;
+    const { call, state, stderr } = await fixture(
+      t,
+      {},
+      async () => {},
+      (base) => {
+        eventLog = path.join(base, 'events.jsonl');
+        return recorderEnv({
+          OI_TEST_EVENT_LOG: eventLog,
+          OI_TEST_FAIL_RM_ONCE_UNDER: path.join(base, 'state'),
+        });
+      },
+    );
+    const sessionDirs = async () =>
+      (await fs.readdir(state)).filter((name) => name.startsWith('session-'));
+    const made = await call('create_session', {});
+    assert.equal((await sessionDirs()).length, 1);
+    const closed = await call('close_session', { session_id: made.session_id });
+    assert.equal(closed.status, 'closed');
+    // The browser is gone, so the session and its slot are released at once; only
+    // the directory waits for the maintenance timer.
+    assert.deepEqual((await call('list_sessions', {})).sessions, []);
+    assert.match(stderr(), /temporary directory cleanup deferred/);
+    assert.equal((await sessionDirs()).length, 1);
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && (await sessionDirs()).length)
+      await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(await sessionDirs(), []);
+    assert.equal((await recorded(eventLog)).filter((e) => e.event === 'rm-fail').length, 1);
   },
 );
 test('launch failures classify into actionable codes without driver text', () => {

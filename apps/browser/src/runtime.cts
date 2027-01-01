@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { chromium } from 'playwright-core';
+import type { BrowserContext } from 'playwright-core';
 import {
   Config,
   Data,
@@ -28,6 +29,21 @@ import { inputChecks, mutation } from './actions.cjs';
 import { snapshot, waitFor } from './observe.cjs';
 import { screenshot } from './image.cjs';
 
+// A close that left the browser connected is retried on this cadence, at most this
+// many times, before it needs an explicit close_session again.
+const closeRetryLimit = 3;
+const closeRetryEveryMs = 5000;
+// A temporary directory that could not be removed after the browser closed is
+// retried by the maintenance timer, at most this many times.
+const cleanupRetryLimit = 5;
+function connected(context: BrowserContext) {
+  try {
+    return !!context.browser()?.isConnected();
+  } catch {
+    return false;
+  }
+}
+
 export class BrowserRuntime {
   private sessions = new Map<string, Session>();
   private removed = new Map<string, { owner: string; until: number }>();
@@ -35,6 +51,9 @@ export class BrowserRuntime {
   private locks = new Map<string, string>();
   private starting = new Map<string, Promise<void>>();
   private closing = new Map<string, Promise<string[]>>();
+  // Temporary directories of retired sessions whose removal failed after the
+  // browser closed. They no longer hold a session or a profile lock.
+  private cleanup = new Map<string, { attempts: number }>();
   // Chromium starts are serialised: concurrent launchPersistentContext calls in one
   // worker race on the shared profile/state area and the loser dies with
   // "Target page, context or browser has been closed" before it ever becomes ready.
@@ -47,6 +66,7 @@ export class BrowserRuntime {
   private timer: NodeJS.Timeout;
   private reaping = false;
   private nextReap = 0;
+  private nextCloseRetry = 0;
   readonly ready: Promise<void>;
   constructor(public cfg: Config) {
     this.timer = setInterval(() => {
@@ -58,8 +78,27 @@ export class BrowserRuntime {
       for (const [key, r] of this.removed) if (r.until <= time) this.removed.delete(key);
       for (const s of this.sessions.values()) {
         s.prune();
-        if (s.active + cfg.limits.session_idle_timeout_ms <= time)
+        if (s.active + cfg.limits.session_idle_timeout_ms <= time && s.closeAttempts === 0)
           void this.close(s).catch(() => {});
+      }
+      for (const [dir, task] of this.cleanup) {
+        if (task.attempts >= cleanupRetryLimit) {
+          this.cleanup.delete(dir);
+          process.stderr.write(
+            'Browser worker: temporary directory cleanup gave up: ' + basename(dir) + '\n',
+          );
+          continue;
+        }
+        task.attempts++;
+        void this.removeTemporary(dir)
+          .then(() => this.cleanup.delete(dir))
+          .catch(() => {});
+      }
+      if (time >= this.nextCloseRetry) {
+        this.nextCloseRetry = time + closeRetryEveryMs;
+        for (const s of this.sessions.values())
+          if (s.state === 'closing' && s.closeAttempts < closeRetryLimit)
+            void this.close(s).catch(() => {});
       }
     }, 1000);
     this.timer.unref();
@@ -327,6 +366,19 @@ export class BrowserRuntime {
       throw new Fault(err.code, err.message, { session_id: s.id, state: 'failed' });
     }
   }
+  private async removeTemporary(dir: string) {
+    const real = await realpath(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    });
+    if (real === null) return;
+    assert(
+      dirname(real) === this.cfg.state_dir && real === dir,
+      'INTERNAL_ERROR',
+      'Temporary directory changed identity.',
+    );
+    await rm(real, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
   private close(s: Session): Promise<string[]> {
     const other = this.closing.get(s.id);
     if (other) return other;
@@ -334,17 +386,48 @@ export class BrowserRuntime {
       s.state = 'closing';
       await this.starting.get(s.id)?.catch(() => {});
       const tabs = [...s.tabs.keys()];
-      await s.context?.close();
+      s.closeAttempts++;
+      const context = s.context;
+      if (context) {
+        try {
+          await context.close();
+        } catch (e) {
+          if (connected(context)) {
+            // The browser is still up. The session stays with its profile lock so the
+            // owner or the bounded timer retry can close it again: reporting it closed
+            // would strand a live browser on a profile the next caller is told is free.
+            s.fault = failure(e).data();
+            process.stderr.write(
+              'Browser worker: session close failed with the browser still connected (attempt ' +
+                s.closeAttempts +
+                (s.closeAttempts < closeRetryLimit ? ', retry scheduled' : ', explicit close only') +
+                '): ' +
+                String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300) +
+                '\n',
+            );
+            throw e;
+          }
+          // The driver reported an error but the browser is gone, so the profile is free.
+          process.stderr.write(
+            'Browser worker: session close reported an error with the browser disconnected; the session retires\n',
+          );
+        }
+      }
       const dir = this.temporary.get(s.id);
       if (dir) {
-        const real = await realpath(dir);
-        assert(
-          dirname(real) === this.cfg.state_dir && real === dir,
-          'INTERNAL_ERROR',
-          'Temporary directory changed identity.',
-        );
-        await rm(real, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         this.temporary.delete(s.id);
+        try {
+          await this.removeTemporary(dir);
+        } catch (e) {
+          // The browser is closed, so the session and its lock are released now; the
+          // directory alone becomes a bounded cleanup task for the maintenance timer.
+          this.cleanup.set(dir, { attempts: 0 });
+          process.stderr.write(
+            'Browser worker: temporary directory cleanup deferred: ' +
+              String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300) +
+              '\n',
+          );
+        }
       }
       for (const [path, owner] of this.locks) if (owner === s.id) this.locks.delete(path);
       this.sessions.delete(s.id);
@@ -354,8 +437,10 @@ export class BrowserRuntime {
       });
       return tabs;
     })().catch((e) => {
-      s.state = 'failed';
-      s.fault = failure(e).data();
+      // Only a browser that is still connected gets here: the session is kept in its
+      // closing state, so page mutations stay blocked and a later close can finish it.
+      s.state = this.sessions.has(s.id) ? 'closing' : 'failed';
+      s.fault ??= failure(e).data();
       throw e;
     });
     this.closing.set(s.id, job);
@@ -386,17 +471,20 @@ export class BrowserRuntime {
         action === 'create_session'
           ? Math.min(a.timeout_ms ?? 30000, 30000)
           : Math.min(a.timeout_ms ?? cfg.operation_timeout_ms, cfg.operation_timeout_ms);
-    // Session creation is a lifecycle operation bounded by max_inflight_calls and
-    // max_sessions, not a two-slot control query: three profiles must be able to
-    // start together. The launch gate serialises the actual Chromium starts.
-    const control = ['list_sessions', 'list_tabs', 'close_session', 'close_tab'].includes(action);
+    // Read-only control queries keep a two-slot budget. Closing is a lifecycle
+    // operation and is never rejected for capacity: it is the only way an owner can
+    // release a session and its profile lock, three profiles must be able to stop
+    // together, and a rejected close strands the profile as PROFILE_BUSY. Closes of
+    // one session coalesce; distinct concurrent closes are bounded by max_sessions.
+    const control = ['list_sessions', 'list_tabs'].includes(action);
+    const lifecycle = action === 'close_session' || action === 'close_tab';
     if (control) {
       assert(this.controls < 2, 'CAPACITY_EXCEEDED', 'Control capacity reached.');
       this.controls++;
     } else if (action === 'handle_dialog') {
       assert(this.dialogCalls < 2, 'CAPACITY_EXCEEDED', 'Dialog control capacity reached.');
       this.dialogCalls++;
-    } else {
+    } else if (!lifecycle) {
       assert(this.ordinary < cfg.max_inflight_calls, 'CAPACITY_EXCEEDED', 'Call capacity reached.');
       this.ordinary++;
     }
@@ -554,7 +642,7 @@ export class BrowserRuntime {
     } finally {
       if (control) this.controls--;
       else if (action === 'handle_dialog') this.dialogCalls--;
-      else this.ordinary--;
+      else if (!lifecycle) this.ordinary--;
     }
   }
 }
