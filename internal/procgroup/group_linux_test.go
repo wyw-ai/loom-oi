@@ -51,7 +51,7 @@ func adoptedTree(t *testing.T) (*Group, *exec.Cmd, int, int, int) {
 }
 
 func TestAdoptedDescendantsAreReapedWhileTheWorkerLives(t *testing.T) {
-	group, cmd, parent, _, leaf := adoptedTree(t)
+	group, cmd, parent, middle, leaf := adoptedTree(t)
 	if !group.HasChildren() {
 		t.Fatal("live child process was not detected")
 	}
