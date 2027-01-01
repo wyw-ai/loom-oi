@@ -508,6 +508,23 @@ test('an expired handoff grants no access and releases the owner', { timeout: 30
   assert.equal((await call('list_sessions', {})).sessions[0].handoff, undefined);
   await call('close_session', { session_id: made.session_id });
 });
+
+test('a handoff cannot be claimed after its session starts closing', { timeout: 30000 }, async (t) => {
+  const operator = { access_identity: 'late-operator', instance_ref: 'operator-workbench' };
+  const { call } = await fixture(t);
+  const made = await call('create_session', {});
+  const handoff = await call('create_handoff', {
+    session_id: made.session_id,
+    reason: 'Complete ordinary site verification',
+    ttl_seconds: 60,
+  });
+  const closing = call('close_session', { session_id: made.session_id });
+  await assert.rejects(
+    call('claim_handoff', { handoff_id: handoff.handoff_id, token: handoff.token }, operator),
+    { code: 'HANDOFF_NOT_FOUND' },
+  );
+  await closing;
+});
 test(
   'one CSS viewport chooses original PNG, original JPEG or a resized overview under the frame cap',
   { timeout: 90000 },

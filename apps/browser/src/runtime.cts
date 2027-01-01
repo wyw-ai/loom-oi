@@ -350,7 +350,8 @@ export class BrowserRuntime {
     const s = [...this.sessions.values()].find((item) => item.handoff?.id === a.handoff_id);
     const handoff = s?.handoff;
     assert(
-      s && handoff && handoff.state === 'pending' && handoff.expiresAt > Date.now(),
+      s?.state === 'ready' && handoff && handoff.state === 'pending' &&
+        handoff.expiresAt > Date.now(),
       'HANDOFF_NOT_FOUND',
       'The handoff is unavailable, expired, or already claimed.',
     );
