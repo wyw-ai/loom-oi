@@ -454,6 +454,33 @@ test(
     await call('close_session', { session_id: p.session_id });
   },
 );
+test(
+  'three sessions close together without a capacity rejection and leave no session behind',
+  { timeout: 120000 },
+  async (t) => {
+    const { call } = await fixture(t, { limits: { max_inflight_calls: 8, max_sessions: 8 } });
+    // Sessions are opened one by one so this test isolates closing from launch
+    // serialisation. Three scope profiles finish together in production.
+    const created = [];
+    for (let index = 0; index < 3; index += 1)
+      created.push(
+        await call('create_session', { timeout_ms: 20000, ...(index === 0 ? { profile: 'reports' } : {}) }),
+      );
+    assert.equal(new Set(created.map((c) => c.session_id)).size, 3);
+    // Before the fix the third close was rejected with CAPACITY_EXCEEDED ("Control
+    // capacity reached") and that session stayed open with its profile lock held.
+    const closed = await Promise.all(
+      created.map((c) => call('close_session', { session_id: c.session_id })),
+    );
+    assert.deepEqual(
+      closed.map((c) => c.status),
+      ['closed', 'closed', 'closed'],
+    );
+    assert.deepEqual((await call('list_sessions', {})).sessions, []);
+    // The persistent profile lock was released by the concurrent close.
+    assert.equal((await call('create_session', { profile: 'reports' })).state, 'ready');
+  },
+);
 test('launch failures classify into actionable codes without driver text', () => {
   const missing = classifyLaunchError(
     new Error(

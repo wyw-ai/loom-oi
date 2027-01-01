@@ -334,28 +334,39 @@ export class BrowserRuntime {
       s.state = 'closing';
       await this.starting.get(s.id)?.catch(() => {});
       const tabs = [...s.tabs.keys()];
-      await s.context?.close();
-      const dir = this.temporary.get(s.id);
-      if (dir) {
-        const real = await realpath(dir);
-        assert(
-          dirname(real) === this.cfg.state_dir && real === dir,
-          'INTERNAL_ERROR',
-          'Temporary directory changed identity.',
-        );
-        await rm(real, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-        this.temporary.delete(s.id);
+      try {
+        await s.context?.close();
+        const dir = this.temporary.get(s.id);
+        if (dir) {
+          const real = await realpath(dir);
+          assert(
+            dirname(real) === this.cfg.state_dir && real === dir,
+            'INTERNAL_ERROR',
+            'Temporary directory changed identity.',
+          );
+          await rm(real, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          this.temporary.delete(s.id);
+        }
+      } finally {
+        // A close that fails part-way must still release the profile lock and the
+        // session slot. Keeping them would leave the profile PROFILE_BUSY until the
+        // worker restarts, and the owner has no other way to retry the release.
+        for (const [path, owner] of this.locks) if (owner === s.id) this.locks.delete(path);
+        this.sessions.delete(s.id);
+        this.removed.set(s.id, {
+          owner: s.owner,
+          until: Date.now() + this.cfg.limits.operation_retention_ms,
+        });
       }
-      for (const [path, owner] of this.locks) if (owner === s.id) this.locks.delete(path);
-      this.sessions.delete(s.id);
-      this.removed.set(s.id, {
-        owner: s.owner,
-        until: Date.now() + this.cfg.limits.operation_retention_ms,
-      });
       return tabs;
     })().catch((e) => {
       s.state = 'failed';
       s.fault = failure(e).data();
+      process.stderr.write(
+        'Browser worker: session close failed; its lock was released: ' +
+          String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300) +
+          '\n',
+      );
       throw e;
     });
     this.closing.set(s.id, job);
@@ -386,17 +397,20 @@ export class BrowserRuntime {
         action === 'create_session'
           ? Math.min(a.timeout_ms ?? 30000, 30000)
           : Math.min(a.timeout_ms ?? cfg.operation_timeout_ms, cfg.operation_timeout_ms);
-    // Session creation is a lifecycle operation bounded by max_inflight_calls and
-    // max_sessions, not a two-slot control query: three profiles must be able to
-    // start together. The launch gate serialises the actual Chromium starts.
-    const control = ['list_sessions', 'list_tabs', 'close_session', 'close_tab'].includes(action);
+    // Read-only control queries keep a two-slot budget. Closing is a lifecycle
+    // operation and is never rejected for capacity: it is the only way an owner can
+    // release a session and its profile lock, three profiles must be able to stop
+    // together, and a rejected close strands the profile as PROFILE_BUSY. Closes of
+    // one session coalesce; distinct concurrent closes are bounded by max_sessions.
+    const control = ['list_sessions', 'list_tabs'].includes(action);
+    const lifecycle = action === 'close_session' || action === 'close_tab';
     if (control) {
       assert(this.controls < 2, 'CAPACITY_EXCEEDED', 'Control capacity reached.');
       this.controls++;
     } else if (action === 'handle_dialog') {
       assert(this.dialogCalls < 2, 'CAPACITY_EXCEEDED', 'Dialog control capacity reached.');
       this.dialogCalls++;
-    } else {
+    } else if (!lifecycle) {
       assert(this.ordinary < cfg.max_inflight_calls, 'CAPACITY_EXCEEDED', 'Call capacity reached.');
       this.ordinary++;
     }
@@ -554,7 +568,7 @@ export class BrowserRuntime {
     } finally {
       if (control) this.controls--;
       else if (action === 'handle_dialog') this.dialogCalls--;
-      else this.ordinary--;
+      else if (!lifecycle) this.ordinary--;
     }
   }
 }
