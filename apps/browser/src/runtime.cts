@@ -263,6 +263,7 @@ export class BrowserRuntime {
     if (other) return other;
     const job = (async () => {
       s.state = 'closing';
+      s.handoff = null;
       await this.starting.get(s.id)?.catch(() => {});
       const tabs = [...s.tabs.keys()];
       await s.context?.close();
@@ -278,7 +279,6 @@ export class BrowserRuntime {
         this.temporary.delete(s.id);
       }
       for (const [path, owner] of this.locks) if (owner === s.id) this.locks.delete(path);
-      s.handoff = null;
       this.sessions.delete(s.id);
       this.removed.set(s.id, {
         owner: s.owner,
@@ -355,6 +355,7 @@ export class BrowserRuntime {
       'HANDOFF_NOT_FOUND',
       'The handoff is unavailable, expired, or already claimed.',
     );
+    assert(owner !== s.owner, 'HANDOFF_DENIED', 'The handoff holder must differ from the session owner.');
     const supplied = createHash('sha256').update(String(a.token)).digest();
     assert(
       supplied.length === handoff.tokenHash.length &&

@@ -1,6 +1,6 @@
 # Browser oiapp
 
-Browser 的 21 个 Action 共用一个 stdio worker。每个会话启动带沙箱的独立无头 Chromium，使用专用 profile。解压对应平台的发行包，将其中的 `app.yaml` 交给 OIC 加载。程序目录可以只读，状态和 profile 放在服务账户能读写的私有本机目录。
+Browser 的 21 个 Action 共用一个 stdio worker。每个会话启动带沙箱的独立无头 Chromium，使用专用 profile。解压对应平台的发行包，将其中的 `app.yaml` 交给 OIC 加载。程序目录可以只读，状态和 profile 放在服务账户能读写的私有本机目录。人工接管只能由不同于会话所有者的可信身份凭一次性 token 认领，并在会话开始关闭时立即失效。
 
 ## 构建与验证
 

@@ -426,6 +426,10 @@ test('handoff transfers one session to a token holder and is revocable', { timeo
     call('claim_handoff', { handoff_id: handoff.handoff_id, token: 'x'.repeat(43) }, operator),
     { code: 'HANDOFF_DENIED' },
   );
+  await assert.rejects(
+    call('claim_handoff', { handoff_id: handoff.handoff_id, token: handoff.token }),
+    { code: 'HANDOFF_DENIED' },
+  );
   const claimed = await call(
     'claim_handoff',
     { handoff_id: handoff.handoff_id, token: handoff.token },

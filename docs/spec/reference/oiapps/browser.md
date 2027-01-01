@@ -20,7 +20,7 @@ worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再
 | --- | --- | --- |
 | `create_session` | `profile?` | 校验授权、配额及独占锁，启动浏览器，安装监听后返回 `ready`、初始 `about:blank` 页的 session/tab/document ID、视口及后端能力。 |
 | `create_handoff` | `session_id, reason, ttl_seconds?` | 会话所有者为普通人工验证创建一次性短时接管凭证。返回 handoff ID、到期时间和仅出现一次的 token；worker 只保存 token 摘要。 |
-| `claim_handoff` | `handoff_id, token` | 另一可信调用身份用 token 认领接管，获得该 session 的临时操作权及当前 tab/event 状态。错误 token、过期、已认领或已结束均不授予访问。 |
+| `claim_handoff` | `handoff_id, token` | 另一可信调用身份用 token 认领接管，获得该 session 的临时操作权及当前 tab/event 状态。所有者不能自认领；错误 token、过期、已认领、已结束或正在关闭均不授予访问。 |
 | `end_handoff` | `session_id, handoff_id` | 所有者或当前接管者立即撤销操作权；原所有者恢复页面变更能力。 |
 | `list_sessions` | `{}` | 列出当前身份仍可查询的会话及状态，可找回创建中或中断的会话；含 handoff 状态但不含 token。 |
 | `close_session` | `session_id` | 关闭所属标签和进程，释放锁，清理临时目录，保留持久 profile。返回 `closed` 或 `already_closed`、关闭的 tab ID 和告警。 |
