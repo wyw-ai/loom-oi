@@ -20,6 +20,7 @@ export class Session {
   readonly created = now();
   state = 'starting';
   active = Date.now();
+  closeAttempts = 0;
   context?: BrowserContext;
   fault: Data | null = null;
   tabs = new Map<string, Tab>();

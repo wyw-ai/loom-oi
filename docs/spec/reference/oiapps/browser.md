@@ -20,7 +20,7 @@ worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再
 | --- | --- | --- |
 | `create_session` | `profile?` | 校验授权、配额及独占锁，启动浏览器，安装监听后返回 `ready`、初始 `about:blank` 页的 session/tab/document ID、视口及后端能力。 |
 | `list_sessions` | `{}` | 列出当前身份仍可查询的会话及状态，可找回创建中或中断的会话。 |
-| `close_session` | `session_id` | 关闭所属标签和进程，释放锁，清理临时目录，保留持久 profile。返回 `closed` 或 `already_closed`、关闭的 tab ID 和告警。关闭不受普通并发或查询容量拒绝，多个 profile 可同时关闭；关闭中途出错也先释放锁和会话名额并写 worker 日志，避免 profile 永久 `PROFILE_BUSY`。 |
+| `close_session` | `session_id` | 关闭所属标签和进程，释放锁，清理临时目录，保留持久 profile。返回 `closed` 或 `already_closed`、关闭的 tab ID 和告警。关闭不受普通并发或查询容量拒绝，多个 profile 可同时关闭。只有确认浏览器已关闭或已断开后，会话才标记为 `closed` 并释放 profile：关闭出错但浏览器仍连接时会话保持 `closing` 并保留 profile 占用，调用方再次 `close_session` 即可重试，worker 每 5 秒也会自动重试，连同首次最多 3 次尝试；仅临时目录清理失败时会话与锁照常释放，目录由维护定时器有限次重试清理并写 worker 日志。 |
 | `list_tabs` | `session_id, after_sequence?, operation_id?` | 返回标签、frame 摘要、待处理 dialog、在途操作和增量事件。指定操作时另给出其状态、原回执或错误。页面自行打开的标签也可找回。 |
 | `open_tab` | `session_id, url?, wait_until?` | 先登记新页并监听事件，再导航，默认打开空白页。回执含新 tab、实际 URL、HTTP 状态与导航阶段。建页后导航失败时错误保留 tab ID。 |
 | `close_tab` | `Page` | 直接关闭该标签，跳过 beforeunload，未提交表单可能丢失。返回关闭状态与告警。关掉最后一个标签后仍可用同一会话开新页。 |
