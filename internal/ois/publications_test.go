@@ -12,16 +12,51 @@ func TestWithdrawRemovesInstanceAndPreservesEmptyGrant(t *testing.T) {
 	const id = "host/app"
 	const digest = "grant-digest"
 	access := Access{CredentialEnv: "TEST"}
-	st := persisted{ConsumerGrants: map[string]consumerGrant{
+	st := persisted{Published: map[string]hostPublication{id: {Channel: "host"}}, ConsumerGrants: map[string]consumerGrant{
 		digest: {ID: "grant", Instances: map[string]Access{id: access}, Subjects: map[string]subjectGrant{id: {}}},
 	}}
 	withdraw(&st, id)
 	grant, ok := st.ConsumerGrants[digest]
-	if !ok || grant.ID != "grant" || len(grant.Instances) != 0 || len(grant.Subjects) != 0 {
+	if !ok || grant.ID != "grant" || len(grant.Instances) != 0 || len(grant.Subjects) != 0 || !grant.Withdrawn["host"] {
 		t.Fatalf("unexpected grant after withdrawal: %+v", grant)
 	}
 	if grant.permits(id, access) {
 		t.Fatal("withdrawn instance still permitted")
+	}
+}
+
+func TestDeleteChannelRetiresOnlyDependentIdentities(t *testing.T) {
+	const host, other = "host", "other"
+	const alpha, beta = "host/alpha", "other/beta"
+	access := Access{CredentialEnv: "TEST"}
+	st := &persisted{
+		Published:      map[string]hostPublication{alpha: {Channel: host}, beta: {Channel: other}},
+		Bindings:       map[string]instanceBinding{alpha: {}, beta: {}},
+		ConsumerGrants: map[string]consumerGrant{},
+	}
+	for digest, grant := range map[string]consumerGrant{
+		"dependent": {ID: "dependent", Instances: map[string]Access{alpha: access}},
+		"scoped":    {ID: "scoped", Instances: map[string]Access{alpha: access, beta: access}},
+		"workspace": {ID: "workspace", Instances: map[string]Access{alpha: access}, Workspaces: true},
+		"dormant":   {ID: "dormant", Withdrawn: map[string]bool{host: true}},
+		"elsewhere": {ID: "elsewhere", Instances: map[string]Access{beta: access}},
+	} {
+		st.ConsumerGrants[digest] = grant
+	}
+	deleteChannel(st, host)
+	scoped := st.ConsumerGrants["scoped"]
+	_, dependent := st.ConsumerGrants["dependent"]
+	_, dormant := st.ConsumerGrants["dormant"]
+	if len(st.ConsumerGrants) != 3 || dependent || dormant || len(scoped.Instances) != 1 ||
+		scoped.Instances[beta] != access || scoped.Withdrawn != nil {
+		t.Fatalf("unexpected grants after deleting %s: %+v", host, st.ConsumerGrants)
+	}
+	if _, ok := st.Published[alpha]; ok {
+		t.Fatal("publication survived its channel")
+	}
+	deleteChannel(st, other)
+	if len(st.ConsumerGrants) != 1 || st.ConsumerGrants["workspace"].Workspaces != true || len(st.Published) != 0 || len(st.Bindings) != 0 {
+		t.Fatalf("unexpected grants after deleting %s: %+v", other, st.ConsumerGrants)
 	}
 }
 

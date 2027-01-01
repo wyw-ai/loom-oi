@@ -60,7 +60,7 @@ Service 的 `access.require_https` 默认 `false`，与 Token 开关独立。设
 | 开始 | `POST /api/v1/consumer/pairings` 返回 201，含 `id, device_code, user_code, verification_path, expires_in`。配对窗口为十分钟。用户只需打开发起方展示的 OIS 授权页面，核对配对码。 |
 | 授权 | OIS 页面 `/pair/{id}` 使用管理员凭据获取实例并显式勾选。管理 API 未配置令牌时，可使用仅存放在 OIS 所在机的本机授权密钥（`server.data_file` 加后缀 `.pairing-key`）。`GET /pair/{id}/instances` 读取可选的受保护实例、管理入口和已经可用的公开实例，`POST /pair/{id}/approve` 提交 `{user_code,instances,workspaces?,workspace_managers?,subjects?}`，返回 `grant_id`。管理令牌只提交至 OIS。 |
 | 兑换 | 发起方在 `POST /api/v1/consumer/pairings/{id}/token` 的 JSON 正文提交 `device_code`。等待返回 202，授权后返回 200 和 `access_token`。同一设备在有效期内重复兑换可取回同一令牌。OIS 重启或窗口过期使未完成的配对返回 410，已经保存的授权继续生效。 |
-| 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的实例，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。撤回实例发布会解除该实例的既有授权；仅剩零实例的授权保留身份但不暴露目录，重新发布后可用增量授权恢复。 |
+| 撤销 | 用同一管理身份调用 `GET /api/v1/consumer/grants` 列出授权 ID 与关联的实例，`DELETE /api/v1/consumer/grants/{id}` 即时撤销。撤回实例发布会解除该实例的既有授权；仅剩零实例的授权保留身份但不暴露目录，重新发布后可用增量授权恢复。显式删除 Channel 时，仅依赖该 Channel 且没有其他范围的授权随之撤销；仍能访问其他 Channel、工作区或管理入口的授权保留。 |
 
 配对页面、配对流程、配对令牌均使用 HTTPS 或本机回环连接。容器端口只绑定到宿主回环时，可按[配置参考](configuration.md)显式指定单个宿主 bridge 对端。调用方提供的转发头不会改变传输判定。有效的配对令牌可访问消费目录，并通过 REST 或已发布的 MCP 使用公开实例和授权时明确选择的受保护实例。公开实例的调用沿用匿名身份。对受保护实例的调用使用 `paired:<grant_id>:<instance_ref>`。两种调用均遵从实例的 HTTPS 要求及 App 自己的访问规则。撤销后的令牌即使访问公开实例也会被拒绝。HTTP 执行正文可携带 `expected_source: {channel,app,action}`，与当前发布名所指来源不一致时返回 `409 BINDING_CHANGED`，不执行调用。
 
