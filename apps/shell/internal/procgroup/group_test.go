@@ -37,6 +37,7 @@ func TestGroupHelper(t *testing.T) {
 			os.Exit(71)
 		}
 		time.Sleep(400 * time.Millisecond)
+		return
 	} else if mode == "leaf" {
 		_ = os.WriteFile(path+".leaf", []byte(strconv.Itoa(os.Getpid())), 0600)
 		time.Sleep(300 * time.Millisecond)
