@@ -53,6 +53,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     cwd: app,
+    env: { ...process.env, OI_BROWSER_TEST_LAUNCH_TRACE: '1' },
   });
   // Consume the operator log so a chatty worker never blocks on a full pipe.
   let stderr = '';
@@ -470,6 +471,41 @@ test('launch failures classify into actionable codes without driver text', () =>
     'BROWSER_RUNTIME_MISSING: Chromium cannot load the system library x.so',
   );
 });
+test(
+  'concurrent create_session calls start serially and none fails or times out while queued',
+  { timeout: 120000 },
+  async (t) => {
+    const { call, stderr } = await fixture(t, { limits: { max_inflight_calls: 8, max_sessions: 8 } });
+    // Three temporary sessions arrive together with a launch timeout that is tight for a
+    // cold Chromium start: before the launch gate the second and third lost the race
+    // ("Target page, context or browser has been closed") or timed out while waiting.
+    const started = Date.now();
+    const created = await Promise.all(
+      [1, 2, 3].map(() => call('create_session', { timeout_ms: 15000 })),
+    );
+    assert.equal(created.length, 3);
+    assert.equal(new Set(created.map((c) => c.session_id)).size, 3);
+    for (const c of created) assert.equal(c.state, 'ready');
+    assert.ok(Date.now() - started < 60000, 'burst start took too long');
+    assert.doesNotMatch(stderr(), /create_session failed/);
+    assert.doesNotMatch(stderr(), /retrying after a transient launch failure/);
+    // The worker's launch trace proves the gate: every launch ends before the next begins.
+    const events = [...stderr().matchAll(/launch (begin|end) (\d+)/g)].map((m) => [m[1], Number(m[2])]);
+    assert.ok(events.length >= 6, 'launch trace missing');
+    let open = 0,
+      maxOpen = 0;
+    for (const [kind] of events) {
+      open += kind === 'begin' ? 1 : -1;
+      assert.ok(open >= 0 && open <= 1, 'concurrent Chromium launches observed');
+      maxOpen = Math.max(maxOpen, open);
+    }
+    assert.equal(maxOpen, 1);
+    assert.equal(open, 0);
+    // Control queries keep their two-slot budget by design; close the burst in pairs.
+    for (const pair of [created.slice(0, 2), created.slice(2)])
+      await Promise.all(pair.map((c) => call('close_session', { session_id: c.session_id })));
+  },
+);
 test('runtime layers follow the rootfs layout for the current platform only', async (t) => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-libs-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));

@@ -10,6 +10,8 @@ OIC 的 `app_config.browser.state_dir` 是唯一必填项，须为服务账户�
 
 worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再用同一配置实际启动并关闭一次 Chromium，因此实例就绪即代表浏览器可用；失败时实例不就绪，并以 `BROWSER_RUNTIME_MISSING`、`BROWSER_SANDBOX_UNAVAILABLE`、`BROWSER_SANDBOX_BOUNDARY`、`BROWSER_EXECUTABLE_MISSING` 或 `BROWSER_START_FAILED` 分类报告原因，消息只含公共库名、边界要求或策略说明，不含驱动路径。
 
+同一 worker 内的 Chromium 启动（含就绪自检）依次进行：多个调用同时 `create_session` 时各自登记会话并排队，启动预算从该次启动真正开始时计算，排队不消耗调用方的 `timeout_ms`，取消在排队期间同样生效。因此不同 profile 可以同时发起创建，但不会出现多个 Chromium 进程在同一瞬间争抢启动；启动途中出现未分类的驱动失败时以剩余预算重试一次，已分类的运行库、沙箱、可执行文件缺失不重试。
+
 ## 18 个 Action
 
 表中 `Page` 表示必填的 `session_id` 和 `tab_id`，问号表示可省略。除 `list_sessions` 和 `list_tabs` 外，均可传 `timeout_ms`，默认 10 秒，`create_session` 默认 30 秒，单次请求最长 30 秒，并受实例配置约束。每个 Action 在机器契约中各有一组 `$defs.<action>_input` 和 `$defs.<action>_output`。调用参数拒绝未知字段和显式 null，worker 补齐分支默认值，并校验跨字段关系、字节预算及实时页面状态。[输入输出 Schema](browser.schemas.json) · [逐项调用参数](examples/arguments.yaml)
