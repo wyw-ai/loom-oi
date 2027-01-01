@@ -27,6 +27,23 @@ func processAlive(pid int) bool {
 	return len(parts) > 0 && parts[0] != "Z"
 }
 
+func processParentAndState(pid int) (int, string) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, "gone"
+	}
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return 0, "invalid"
+	}
+	parts := strings.Fields(string(b)[i+1:])
+	if len(parts) < 2 {
+		return 0, "invalid"
+	}
+	parent, _ := strconv.Atoi(parts[1])
+	return parent, parts[0]
+}
+
 func adoptedTree(t *testing.T) (*Group, *exec.Cmd, int, int, int) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "adopted")
@@ -83,5 +100,9 @@ func TestAdoptedDescendantsAreReapedWhileTheWorkerLives(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("orphan %d was not reaped", leaf)
+	leafParent, leafState := processParentAndState(leaf)
+	parentParent, parentState := processParentAndState(parent)
+	middleParent, middleState := processParentAndState(middle)
+	t.Fatalf("orphan %d was not reaped: leaf=%s/%d parent=%s/%d middle=%s/%d",
+		leaf, leafState, leafParent, parentState, parentParent, middleState, middleParent)
 }
