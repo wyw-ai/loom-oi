@@ -19,10 +19,27 @@ const { chromium } = require(
 const log = process.env.OI_TEST_LAUNCH_LOG;
 const delayDir = process.env.OI_TEST_LAUNCH_DELAY_DIR;
 const delayMs = Number(process.env.OI_TEST_LAUNCH_DELAY_MS || 0);
+// Real paths on both sides: the worker canonicalises configured directories
+// (drive-letter casing, 8.3 aliases) and Windows names are case-insensitive.
+const real = (p) => {
+  try {
+    return fs.realpathSync.native(path.resolve(p));
+  } catch {
+    return path.resolve(p);
+  }
+};
+const same = (a, b) => {
+  if (!a || !b) return false;
+  const left = real(a),
+    right = real(b);
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+};
 const original = chromium.launchPersistentContext.bind(chromium);
 chromium.launchPersistentContext = async (dir, options) => {
   if (log) fs.appendFileSync(log, JSON.stringify({ t: Date.now(), dir }) + '\n');
-  if (delayDir && delayMs > 0 && path.resolve(dir) === path.resolve(delayDir))
+  if (delayDir && delayMs > 0 && same(dir, delayDir))
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   return original(dir, options);
 };
