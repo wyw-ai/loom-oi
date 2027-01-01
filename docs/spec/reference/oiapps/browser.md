@@ -1,23 +1,28 @@
 # Browser oiapp
 
-Browser 让 Agent 在受控端建立独立浏览器会话，用页面快照找到控件，操作网页，再观察页面或查询原操作的结果。已确认首版共 18 个 Action，17 个返回普通 JSON，`screenshot` 返回图片。本分支已在 Windows 11 x64 与 Ubuntu 24.04 x64 使用包内 Chromium 跑通 18 项和 OIS/OIC 端到端调用。[源码与构建](../../../../apps/browser/README.md) [官方 App 索引](README.md) · [版本目标与验收](../../goals/oiapp-expansion.md)
+Browser 让 Agent 在受控端建立独立浏览器会话，用页面快照找到控件，操作网页，再观察页面或查询原操作的结果。现行契约共 21 个 Action，20 个返回普通 JSON，`screenshot` 返回图片。首版 18 项已在 Windows 11 x64 与 Ubuntu 24.04 x64 使用包内 Chromium 跑通 OIS/OIC 端到端调用；新增三项 handoff 用于普通人工验证的临时、可撤销操作权。[源码与构建](../../../../apps/browser/README.md) [官方 App 索引](README.md) · [版本目标与验收](../../goals/oiapp-expansion.md)
 
 ## App 的安装和配置
 
-一个安装包提供一个 `app.code: browser`，18 项共用根 `runtime.command` 和一个常驻 Node.js / TypeScript worker。每个会话独占受管理的无头 Chromium 进程及浏览器上下文。源码规划在 `apps/browser/`，其中 `contract/` 保存契约和 Action 注册表，`src/protocol/` 负责 JSONL 收发，`src/runtime/` 管会话、事件和操作记录，`src/observations/` 管快照、元素身份与图像，`src/actions/` 实现各项操作。OIC 启动 worker、传递可信上下文与配置，OIS 按 `channel/app/action` 固定绑定提供给调用方的工具。[完整 Linux app.yaml](examples/browser/app.yaml) · [App 运行时协议](../app-runtime.md)
+一个安装包提供一个 `app.code: browser`，21 项共用根 `runtime.command` 和一个常驻 Node.js / TypeScript worker。每个会话独占受管理的无头 Chromium 进程及浏览器上下文。源码规划在 `apps/browser/`，其中 `contract/` 保存契约和 Action 注册表，`src/protocol/` 负责 JSONL 收发，`src/runtime/` 管会话、事件和操作记录，`src/observations/` 管快照、元素身份与图像，`src/actions/` 实现各项操作。OIC 启动 worker、传递可信上下文与配置，OIS 按 `channel/app/action` 固定绑定提供给调用方的工具。[完整 Linux app.yaml](examples/browser/app.yaml) · [App 运行时协议](../app-runtime.md)
 
 OIC 的 `app_config.browser.state_dir` 是唯一必填项，须为服务账户有权读写的本机专用绝对目录，由提供方预先创建。默认视口为 1280 × 720 CSS 像素，设备像素比为 1，`headless=true`，`network_policy=environment` 沿用部署环境的网络边界。`chromium_sandbox` 默认 `true`；只有 worker 的运行时事实满足强隔离 Linux 容器边界（非 root、只读根文件系统、丢弃全部 capabilities、`no-new-privileges`）时，站点才可显式设为 `false`，worker 在就绪前校验这些事实，此时容器成为唯一边界。持久登录使用提供方配置的 `profiles[].alias/path/allowed_callers`，名单同时匹配可信的 `access_identity` 和 `instance_ref`。同一实际 profile 目录同时只允许一个会话，获准共用目录的主体共享网站登录态。省略别名即使用临时 profile。[配置结构与限额](browser.schemas.json)
 
 worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再用同一配置实际启动并关闭一次 Chromium，因此实例就绪即代表浏览器可用；失败时实例不就绪，并以 `BROWSER_RUNTIME_MISSING`、`BROWSER_SANDBOX_UNAVAILABLE`、`BROWSER_SANDBOX_BOUNDARY`、`BROWSER_EXECUTABLE_MISSING` 或 `BROWSER_START_FAILED` 分类报告原因，消息只含公共库名、边界要求或策略说明，不含驱动路径。
 
-## 18 个 Action
+同一 worker 内的 Chromium 启动（含就绪自检）依次进行：多个调用同时 `create_session` 时各自登记会话并排队，启动预算从该次启动真正开始时计算，排队不消耗调用方的 `timeout_ms`，取消在排队期间同样生效。因此不同 profile 可以同时发起创建，但不会出现多个 Chromium 进程在同一瞬间争抢启动；启动途中出现未分类的驱动失败时以剩余预算重试一次，已分类的运行库、沙箱、可执行文件缺失不重试。
+
+## 21 个 Action
 
 表中 `Page` 表示必填的 `session_id` 和 `tab_id`，问号表示可省略。除 `list_sessions` 和 `list_tabs` 外，均可传 `timeout_ms`，默认 10 秒，`create_session` 默认 30 秒，单次请求最长 30 秒，并受实例配置约束。每个 Action 在机器契约中各有一组 `$defs.<action>_input` 和 `$defs.<action>_output`。调用参数拒绝未知字段和显式 null，worker 补齐分支默认值，并校验跨字段关系、字节预算及实时页面状态。[输入输出 Schema](browser.schemas.json) · [逐项调用参数](examples/arguments.yaml)
 
 | Action | 业务输入 | 实现及成功结果 |
 | --- | --- | --- |
 | `create_session` | `profile?` | 校验授权、配额及独占锁，启动浏览器，安装监听后返回 `ready`、初始 `about:blank` 页的 session/tab/document ID、视口及后端能力。 |
-| `list_sessions` | `{}` | 列出当前身份仍可查询的会话及状态，可找回创建中或中断的会话。 |
+| `create_handoff` | `session_id, reason, ttl_seconds?` | 会话所有者为普通人工验证创建一次性短时接管凭证。返回 handoff ID、到期时间和仅出现一次的 token；worker 只保存 token 摘要。 |
+| `claim_handoff` | `handoff_id, token` | 另一可信调用身份用 token 认领接管，获得该 session 的临时操作权及当前 tab/event 状态。错误 token、过期、已认领或已结束均不授予访问。 |
+| `end_handoff` | `session_id, handoff_id` | 所有者或当前接管者立即撤销操作权；原所有者恢复页面变更能力。 |
+| `list_sessions` | `{}` | 列出当前身份仍可查询的会话及状态，可找回创建中或中断的会话；含 handoff 状态但不含 token。 |
 | `close_session` | `session_id` | 关闭所属标签和进程，释放锁，清理临时目录，保留持久 profile。返回 `closed` 或 `already_closed`、关闭的 tab ID 和告警。 |
 | `list_tabs` | `session_id, after_sequence?, operation_id?` | 返回标签、frame 摘要、待处理 dialog、在途操作和增量事件。指定操作时另给出其状态、原回执或错误。页面自行打开的标签也可找回。 |
 | `open_tab` | `session_id, url?, wait_until?` | 先登记新页并监听事件，再导航，默认打开空白页。回执含新 tab、实际 URL、HTTP 状态与导航阶段。建页后导航失败时错误保留 tab ID。 |
@@ -36,6 +41,10 @@ worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再
 | `handle_dialog` | `Page, dialog_id, action, prompt_text?` | 在独立控制通道上按该弹窗允许的响应执行 `accept` 或 `dismiss`。仅接受 prompt 时可带文本。回执确认此弹窗已处理，原动作的终态通过其 operation ID 查询。 |
 
 导航只开放 HTTP、HTTPS 与 `about:blank`。`wait_until` 可选 `commit`、`domcontentloaded`（默认）或 `load`。网页返回 HTTP 4xx/5xx 也可能构成已提交导航，回执报告实际状态码。网页文件选择、上传、下载管理与跨端文件传输均在本版范围之外。worker 在输入前拒绝直接操作文件控件，对间接触发的 chooser/download 执行抑制或清理，不设置文件、不交付文件路径。首版也不提供任意 JS、CDP、宿主命令、个人浏览器附着接口。
+
+### 人工接管边界
+
+handoff 只转移当前受控 session 的临时操作权，不创建桌面、宿主命令、任意脚本或 CDP 通道。所有者创建 pending handoff 时得到一次性 token；操作者必须以自己的可信 `access_identity + instance_ref` 认领。认领后原所有者的页面变更返回 `HANDOFF_ACTIVE`，但仍可 `list_sessions`、`list_tabs`、`snapshot`、`screenshot`、`wait_for`、关闭会话或结束 handoff。操作者只能访问已认领的 session，不能列出所有者的其他会话。默认 5 分钟、最长 15 分钟；到期、结束、关闭 session 或 worker 重启都会失效。该能力用于让获授权的人完成普通网站验证，不用于绕过验证码、风控、登录或站点策略。
 
 ## 元素定位与会话恢复
 

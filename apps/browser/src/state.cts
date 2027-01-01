@@ -15,6 +15,14 @@ export type Op = {
   wake: () => void;
   continuationEnd?: number;
 };
+export type Handoff = {
+  id: string;
+  tokenHash: Buffer;
+  expiresAt: number;
+  state: 'pending' | 'active';
+  operator: string | null;
+  reason: string;
+};
 export class Session {
   readonly id = id();
   readonly created = now();
@@ -28,6 +36,7 @@ export class Session {
   operations = new Map<string, Op>();
   openingTabs = 0;
   seq = 0;
+  handoff: Handoff | null = null;
   private ring: Data[] = [];
   constructor(
     public owner: string,
@@ -71,6 +80,15 @@ export class Session {
       created_at: this.created,
       tab_count: this.tabs.size,
       fault: this.fault,
+      ...(this.handoff
+        ? {
+            handoff: {
+              handoff_id: this.handoff.id,
+              state: this.handoff.state,
+              expires_at: new Date(this.handoff.expiresAt).toISOString(),
+            },
+          }
+        : {}),
     };
   }
   attach(page: Page): Tab {

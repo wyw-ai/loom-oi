@@ -51,6 +51,19 @@ browser_list_sessions: {}
 browser_close_session:
   session_id: s_demo
 
+browser_create_handoff:
+  session_id: s_demo
+  reason: '人工完成登录验证'
+  ttl_seconds: 300
+
+browser_claim_handoff:
+  handoff_id: h_demo
+  token: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+browser_end_handoff:
+  session_id: s_demo
+  handoff_id: h_demo
+
 browser_list_tabs:
   session_id: s_demo
   after_sequence: 3

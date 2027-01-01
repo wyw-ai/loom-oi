@@ -88,7 +88,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
     }
   });
   child.on('exit', () => {
-    const err = Error('Worker exited.');
+    const err = Error('Worker exited.\n' + stderr);
     readyReject(err);
     for (const p of handlers.values()) p.reject(err);
   });
@@ -128,7 +128,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
     },
   });
   const first = await ready;
-  assert.equal(first.handlers.length, 18);
+  assert.equal(first.handlers.length, actions.length);
   assert.deepEqual(first.result_formats, ['json', 'content.v1']);
   function call(action, input, context = profileOwner) {
     if (process.env.OI_BROWSER_TEST_TRACE) console.error('fixture call', action);
@@ -384,9 +384,130 @@ test(
     const tmp = await call('create_session', {});
     await call('close_session', { session_id: tmp.session_id });
     assert.deepEqual(await fs.readdir(state), []);
-    assert.deepEqual([...calls].sort(), [...actions].sort());
+    assert.deepEqual(
+      [...calls].sort(),
+      actions.filter((action) => !action.endsWith('handoff')).sort(),
+    );
   },
 );
+test('handoff transfers one session to a token holder and is revocable', { timeout: 30000 }, async (t) => {
+  const operator = { access_identity: 'human-operator', instance_ref: 'operator-workbench' };
+  const local = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<title>Handoff</title><h1>Handoff ready</h1>');
+  });
+  await new Promise((r) => local.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    local.closeAllConnections();
+    return new Promise((r) => local.close(r));
+  });
+  const url = 'http://127.0.0.1:' + local.address().port;
+  const { call } = await fixture(t);
+  const made = await call('create_session', { profile: 'reports' });
+  const session = { session_id: made.session_id };
+  const page = { ...session, tab_id: made.tab_id };
+  const handoff = await call('create_handoff', {
+    ...session,
+    reason: 'Complete ordinary site verification',
+    ttl_seconds: 60,
+  });
+  assert.equal(handoff.state, 'pending');
+  assert.match(handoff.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(
+    (await call('list_sessions', {})).sessions[0].handoff.handoff_id,
+    handoff.handoff_id,
+  );
+  assert.doesNotMatch(JSON.stringify((await call('list_sessions', {})).sessions[0]), /token/);
+  await assert.rejects(
+    call('navigate', { ...page, url }, operator),
+    { code: 'RESOURCE_NOT_FOUND' },
+  );
+  await assert.rejects(
+    call('claim_handoff', { handoff_id: handoff.handoff_id, token: 'x'.repeat(43) }, operator),
+    { code: 'HANDOFF_DENIED' },
+  );
+  const claimed = await call(
+    'claim_handoff',
+    { handoff_id: handoff.handoff_id, token: handoff.token },
+    operator,
+  );
+  assert.equal(claimed.state, 'active');
+  assert.equal(claimed.session_id, made.session_id);
+  assert.equal(claimed.tabs.length, 1);
+  await assert.rejects(
+    call('navigate', { ...page, url }),
+    { code: 'HANDOFF_ACTIVE' },
+  );
+  await call('navigate', { ...page, url }, operator);
+  assert.match((await call('snapshot', page, operator)).text, /Handoff ready/);
+  assert.equal(
+    (await call('list_sessions', {}, operator)).sessions[0].session_id,
+    made.session_id,
+  );
+  const ended = await call('end_handoff', {
+    session_id: made.session_id,
+    handoff_id: handoff.handoff_id,
+  });
+  assert.equal(ended.status, 'ended');
+  await assert.rejects(
+    call('snapshot', page, operator),
+    { code: 'RESOURCE_NOT_FOUND' },
+  );
+  await assert.rejects(
+    call('claim_handoff', { handoff_id: handoff.handoff_id, token: handoff.token }, operator),
+    { code: 'HANDOFF_NOT_FOUND' },
+  );
+  await call('close_session', session);
+});
+test('an expired handoff grants no access and releases the owner', { timeout: 30000 }, async (t) => {
+  const operator = { access_identity: 'late-operator', instance_ref: 'operator-workbench' };
+  const local = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<title>Recovered</title>');
+  });
+  await new Promise((r) => local.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    local.closeAllConnections();
+    return new Promise((r) => local.close(r));
+  });
+  const url = 'http://127.0.0.1:' + local.address().port;
+  const { call } = await fixture(t);
+  const made = await call('create_session', {});
+  const handoff = await call('create_handoff', {
+    session_id: made.session_id,
+    reason: 'Short-lived verification',
+    ttl_seconds: 1,
+  });
+  await new Promise((r) => setTimeout(r, 1200));
+  await assert.rejects(
+    call('claim_handoff', { handoff_id: handoff.handoff_id, token: handoff.token }, operator),
+    { code: 'HANDOFF_NOT_FOUND' },
+  );
+  await assert.rejects(
+    call('snapshot', { session_id: made.session_id, tab_id: made.tab_id }, operator),
+    { code: 'RESOURCE_NOT_FOUND' },
+  );
+  const listed = await call('list_sessions', {});
+  assert.equal(listed.sessions[0].handoff, undefined);
+  const active = await call('create_handoff', {
+    session_id: made.session_id,
+    reason: 'Claim before expiry',
+    ttl_seconds: 1,
+  });
+  const claimed = await call(
+    'claim_handoff',
+    { handoff_id: active.handoff_id, token: active.token },
+    operator,
+  );
+  assert.equal(claimed.state, 'active');
+  await new Promise((r) => setTimeout(r, 1200));
+  const page = { session_id: made.session_id, tab_id: made.tab_id };
+  const navigated = await call('navigate', { ...page, url });
+  assert.equal(navigated.result.http_status, 200);
+  await assert.rejects(call('snapshot', page, operator), { code: 'RESOURCE_NOT_FOUND' });
+  assert.equal((await call('list_sessions', {})).sessions[0].handoff, undefined);
+  await call('close_session', { session_id: made.session_id });
+});
 test(
   'one CSS viewport chooses original PNG, original JPEG or a resized overview under the frame cap',
   { timeout: 90000 },
