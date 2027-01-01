@@ -14,6 +14,7 @@ const {
   classifyLaunchError,
   runtimeFontConfig,
   runtimeLibraryPaths,
+  requireIsolatedLinux,
 } = require('../worker/contract.cjs');
 const profileOwner = { access_identity: 'fixture', instance_ref: 'workbench' };
 async function fixture(t, options = {}, beforeStart = async () => {}) {
@@ -490,14 +491,26 @@ test('runtime layers follow the rootfs layout for the current platform only', as
   } else assert.deepEqual(paths, []);
   await fs.rm(path.join(base, 'runtime-libs', 'etc'), { recursive: true, force: true });
   assert.equal(runtimeFontConfig(base), null);
-  if (process.platform !== 'win32')
-    assert.deepEqual(
-      [
-        config({ state_dir: base }).chromium_sandbox,
-        config({ state_dir: base, chromium_sandbox: false }).chromium_sandbox,
-      ],
-      [true, false],
-    );
+});
+test('disabling the Chromium sandbox requires measured Linux isolation', () => {
+  const isolated = {
+    platform: 'linux',
+    uid: 1000,
+    status: 'NoNewPrivs:\t1\nCapEff:\t0000000000000000\n',
+    rootfsFlags: 1,
+  };
+  requireIsolatedLinux(isolated);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, platform: 'win32' }),
+    /strong-isolation Linux/,
+  );
+  assert.throws(() => requireIsolatedLinux({ ...isolated, uid: 0 }), /non-root worker/);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, status: 'NoNewPrivs:\t0\nCapEff:\t0\n' }),
+    /no-new-privileges/,
+  );
+  assert.throws(() => requireIsolatedLinux({ ...isolated, rootfsFlags: 0 }), /read-only/);
+  assert.throws(() => requireIsolatedLinux({ ...isolated, status: null }), /no-new-privileges/);
 });
 async function eventually(read, pattern, ms = 5000) {
   const end = Date.now() + ms;
@@ -512,12 +525,10 @@ test(
   'readiness proves a Chromium launch and reports the effective sandbox policy',
   { timeout: 60000 },
   async (t) => {
-    const { call, stderr } = await fixture(t, { chromium_sandbox: false });
-    await eventually(stderr, /Browser worker ready: sandbox=off runtime_libs=\d+/);
+    const { call, stderr } = await fixture(t);
+    await eventually(stderr, /Browser worker ready: sandbox=on runtime_libs=\d+/);
     const made = await call('create_session', {});
     assert.equal(made.state, 'ready');
     await call('close_session', { session_id: made.session_id });
-    const sandboxed = await fixture(t);
-    await eventually(sandboxed.stderr, /Browser worker ready: sandbox=on runtime_libs=\d+/);
   },
 );

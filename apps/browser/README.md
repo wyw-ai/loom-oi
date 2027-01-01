@@ -27,6 +27,6 @@ npm run package
 
 在 OIC 中至少配置 `app_config.browser.state_dir`，再在 OIS 绑定需要开放的 Action。启动前创建状态目录。Linux 要求当前账户拥有该目录，权限设为 0700。Windows 要求私有 DACL，目录所有者与允许访问的主体限定为当前服务账户、SYSTEM 或本机 Administrators。持久 profile 使用独立目录和别名，名单须同时匹配可信的 `access_identity` 和 `instance_ref`。使用同一 profile 新建会话可复用网站登录态。[配置及 18 项输入输出契约](contract/schemas.json)
 
-`chromium_sandbox` 默认 `true`，每个 Chromium 进程使用自身沙箱。只有当 worker 已经运行在强隔离容器内（非 root、只读根文件系统、丢弃全部 capabilities、`no-new-privileges`），而宿主又不允许非特权 user namespace 时，站点才可显式设为 `false`。此时 Chromium 失去进程内沙箱，容器成为唯一边界；worker 日志会记录 `sandbox=off`。
+`chromium_sandbox` 默认 `true`，每个 Chromium 进程使用自身沙箱。只有当 worker 的运行时事实满足强隔离 Linux 容器边界（非 root、只读根文件系统、丢弃全部 capabilities、`no-new-privileges`）时，站点才可显式设为 `false`；worker 在就绪前校验这些事实，不满足则不加载。此时 Chromium 失去进程内沙箱，容器成为唯一边界；worker 日志会记录 `sandbox=off`。
 
 `screenshot` 使用 `content.v1` 交付一帧可见视口图像。显式 CSS 像素 `clip` 返回原像素无损 PNG。网页 confirm 等原生弹窗可用 `handle_dialog` 处理，再用 `list_tabs` 查询原操作的终态。网页文件上传下载、整页截图和系统桌面不在此 App 的接口范围内。
