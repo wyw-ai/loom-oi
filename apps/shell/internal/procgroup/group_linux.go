@@ -25,6 +25,10 @@ import (
 // The supervisor is a re-exec of the importing binary and runs before main.
 const supervisorEnv = "LOOM_OI_PROCESS_SUPERVISOR_V1"
 
+// reapInterval backs SIGCHLD up: an orphan reparented after it died may arrive
+// without a signal, so the slow tick collects it as well.
+const reapInterval = time.Second
+
 type launchSpec struct {
 	Path       string
 	Args       []string
@@ -205,7 +209,7 @@ func init() {
 	}
 	direct := child.Process.Pid
 	go func() {
-		ticker := time.NewTicker(50 * time.Millisecond)
+		ticker := time.NewTicker(reapInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -318,24 +322,20 @@ func reapChildren() {
 	}
 }
 
-// reapAdopted waits for zombies whose parent is this supervisor, excluding the
-// direct worker whose exit status belongs to exec.Cmd.Wait. Scanning /proc
-// instead of Wait4(-1) leaves that status intact and reaches every adopted
-// zombie. waitid targets the adopted PID explicitly; Wait4 may leave such
-// zombies waitable even when they are parented by a subreaper. Signals
-// coalesce, so each delivery rescans the whole set.
+// reapAdopted waits for zombies among the processes parented to this
+// supervisor, excluding the direct worker whose exit status belongs to
+// exec.Cmd.Wait. The supervisor's own children lists replace Wait4(-1), which
+// would steal that status, and name every adopted zombie without walking
+// each PID on the host. waitid targets the adopted PID explicitly; Wait4 may
+// leave such zombies waitable even when they are parented by a subreaper.
+// Signals coalesce, so each delivery rescans the whole set.
 func reapAdopted(direct int) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return
-	}
 	self := os.Getpid()
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid == direct {
+	for _, pid := range supervisorChildren() {
+		if pid == direct {
 			continue
 		}
-		data, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 		if err != nil {
 			continue
 		}
@@ -353,4 +353,29 @@ func reapAdopted(direct int) {
 		}
 		_ = unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOHANG, nil)
 	}
+}
+
+// supervisorChildren lists the processes whose parent is this process. A
+// child is linked to the thread that forked it and an orphan to the thread
+// that reparented it, so every thread's children file is read. The files need
+// CONFIG_PROC_CHILDREN; without them orphans are reaped once the worker exits,
+// as before. A thread that exited since the listing is skipped.
+func supervisorChildren() []int {
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, task := range tasks {
+		data, err := os.ReadFile("/proc/self/task/" + task.Name() + "/children")
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(data)) {
+			if pid, err := strconv.Atoi(field); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return pids
 }

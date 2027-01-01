@@ -14,17 +14,24 @@ import (
 )
 
 func prepareDetachedLeaf(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
-func processAlive(pid int) bool {
+func processState(pid int) string {
 	b, e := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if e != nil {
-		return false
+		return ""
 	}
 	i := strings.LastIndexByte(string(b), ')')
 	if i < 0 {
-		return false
+		return ""
 	}
 	parts := strings.Fields(string(b)[i+1:])
-	return len(parts) > 0 && parts[0] != "Z"
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts[0]
+}
+func processAlive(pid int) bool {
+	state := processState(pid)
+	return state != "" && state != "Z"
 }
 
 func adoptedTree(t *testing.T) (*Group, *exec.Cmd, int, int, int) {
@@ -51,37 +58,77 @@ func adoptedTree(t *testing.T) (*Group, *exec.Cmd, int, int, int) {
 }
 
 func TestAdoptedDescendantsAreReapedWhileTheWorkerLives(t *testing.T) {
-	group, cmd, parent, middle, leaf := adoptedTree(t)
+	group, cmd, parent, _, leaf := adoptedTree(t)
 	if !group.HasChildren() {
 		t.Fatal("live child process was not detected")
 	}
-	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
-		if processAlive(middle) {
-			time.Sleep(10 * time.Millisecond)
-			continue
+	// The leaf dies before its parent, so the supervisor receives it as an
+	// already dead orphan, possibly without a SIGCHLD, and collects it on its slow tick.
+	// Only an orphan still present at the deadline is unreaped.
+	deadline := time.Now().Add(5 * reapInterval)
+	for processState(leaf) != "" {
+		time.Sleep(10 * time.Millisecond)
+		if !processAlive(parent) {
+			t.Fatalf("worker %d exited while waiting for the orphan to be reaped", parent)
 		}
-		if _, err := os.Stat("/proc/" + strconv.Itoa(leaf)); os.IsNotExist(err) {
-			if !processAlive(parent) {
-				t.Fatalf("worker %d exited while waiting for the orphan to be reaped", parent)
-			}
-			if err = group.Close(); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("group close timed out")
-			}
-			assertDead(t, parent)
-			return
+		if time.Now().After(deadline) {
+			t.Fatalf("orphan %d was not reaped", leaf)
 		}
-		if !processAlive(leaf) {
-			t.Fatalf("orphan %d became an unreaped zombie", leaf)
+	}
+	if err := group.Close(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("group close timed out")
+	}
+	assertDead(t, parent)
+}
+
+func TestReapAdoptedWaitsOnlyForZombieChildren(t *testing.T) {
+	start := func(mode string) *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestGroupHelper$", "--", mode, filepath.Join(t.TempDir(), mode))
+		cmd.Env = append(os.Environ(), "LOOM_GROUP_TEST_HELPER=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
 		}
+		return cmd
+	}
+	exiting, living := start("exiting"), start("living")
+	defer func() {
+		_ = living.Process.Kill()
+		_, _ = living.Process.Wait()
+		_, _ = exiting.Process.Wait()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for processState(exiting.Process.Pid) != "Z" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("orphan %d was not reaped", leaf)
+	if processState(exiting.Process.Pid) != "Z" {
+		t.Fatalf("child %d did not exit", exiting.Process.Pid)
+	}
+	children := map[int]bool{}
+	for _, pid := range supervisorChildren() {
+		children[pid] = true
+	}
+	if !children[exiting.Process.Pid] || !children[living.Process.Pid] {
+		t.Fatalf("own children not listed: %v", children)
+	}
+	// The excluded PID keeps its status for exec.Cmd.Wait; a live child is
+	// left alone even when another child is reaped.
+	reapAdopted(exiting.Process.Pid)
+	if processState(exiting.Process.Pid) != "Z" {
+		t.Fatal("excluded child was reaped")
+	}
+	reapAdopted(living.Process.Pid)
+	if processState(exiting.Process.Pid) != "" {
+		t.Fatal("zombie child was not reaped")
+	}
+	if !processAlive(living.Process.Pid) {
+		t.Fatal("live child was reaped")
+	}
 }

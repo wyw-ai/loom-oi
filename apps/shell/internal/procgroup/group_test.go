@@ -52,6 +52,8 @@ func TestGroupHelper(t *testing.T) {
 		}
 	} else if mode == "direct-child" {
 		_ = os.WriteFile(path+".child", []byte(strconv.Itoa(os.Getpid())), 0600)
+	} else if mode == "exiting" {
+		return
 	} else {
 		_ = os.WriteFile(path+".child", []byte(strconv.Itoa(os.Getpid())), 0600)
 	}
