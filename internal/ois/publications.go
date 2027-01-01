@@ -138,9 +138,7 @@ func withdraw(st *persisted, id string) {
 		}
 		delete(g.Instances, id)
 		delete(g.Subjects, id)
-		if len(g.Instances) == 0 && !g.Workspaces && len(g.WorkspaceManagers) == 0 {
-			delete(st.ConsumerGrants, digest)
-		}
+		st.ConsumerGrants[digest] = g
 	}
 }
 func publicationFor(channel string, cfg Channel, app protocol.AppInfo) (string, hostPublication, instanceBinding) {

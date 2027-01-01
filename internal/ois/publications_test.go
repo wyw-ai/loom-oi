@@ -8,6 +8,23 @@ import (
 	"github.com/wyw-ai/loom-oi/internal/protocol"
 )
 
+func TestWithdrawRemovesInstanceAndPreservesEmptyGrant(t *testing.T) {
+	const id = "host/app"
+	const digest = "grant-digest"
+	access := Access{CredentialEnv: "TEST"}
+	st := persisted{ConsumerGrants: map[string]consumerGrant{
+		digest: {ID: "grant", Instances: map[string]Access{id: access}, Subjects: map[string]subjectGrant{id: {}}},
+	}}
+	withdraw(&st, id)
+	grant, ok := st.ConsumerGrants[digest]
+	if !ok || grant.ID != "grant" || len(grant.Instances) != 0 || len(grant.Subjects) != 0 {
+		t.Fatalf("unexpected grant after withdrawal: %+v", grant)
+	}
+	if grant.permits(id, access) {
+		t.Fatal("withdrawn instance still permitted")
+	}
+}
+
 // Two approved managers, each using its original bundle and project IDs.
 // A deployment alias must not become an implicit grant or leak into the
 // Host's internal publication lookup.
