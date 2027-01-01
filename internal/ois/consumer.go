@@ -36,6 +36,9 @@ type consumerGrant struct {
 	Instances         map[string]Access       `json:"instances"`
 	Workspaces        bool                    `json:"workspaces,omitempty"`
 	WorkspaceManagers map[string]bool         `json:"workspace_managers,omitempty"`
+	// Channels whose publications were withdrawn from this identity. The
+	// identity stays dormant for them until the channel itself is deleted.
+	Withdrawn map[string]bool `json:"withdrawn_channels,omitempty"`
 }
 
 func (g consumerGrant) permits(id string, access Access) bool {

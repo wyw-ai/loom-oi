@@ -89,10 +89,14 @@ func TestExtendGrantRequiresSpecificReviewedLivePublication(t *testing.T) {
 	if !next.state.ConsumerGrants[secretDigest(bearer)].permits(target, Access{CredentialEnv: pairedOnly}) {
 		t.Fatal("lost extension on restart")
 	}
-	// Publication withdrawal removes the added permission, even after reappearance.
+	// Publication withdrawal removes the added permission while preserving the
+	// consumer identity; a fresh review can restore it after reappearance.
 	register(fakeApps("alpha"))
 	register(apps)
 	check(bearer, grant, 1)
+	commit["revision"] = f.must("POST", path+"/extend", admin, req, 200).data["revision"]
+	f.must("POST", path+"/extend", admin, commit, 200)
+	check(bearer, grant, 2)
 	f.must("DELETE", path, admin, nil, 204)
 	f.must("POST", path+"/extend", admin, commit, 404)
 	check(otherBearer, other, 1)

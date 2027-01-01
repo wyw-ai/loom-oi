@@ -129,20 +129,62 @@ func (s *Server) hostMatchesLocked(id, t string) bool {
 	}
 	return matchesEnv(t, cfg.CredentialEnv)
 }
-func withdraw(st *persisted, id string) {
-	delete(st.Published, id)
-	delete(st.Bindings, id)
+
+// ungrant removes one instance from every consumer grant. The identity itself
+// stays and remembers the channel the instance came from, so the same pairing
+// can be approved again once the instance is published anew.
+func ungrant(st *persisted, id string) {
+	channel := st.Published[id].Channel
 	for digest, g := range st.ConsumerGrants {
 		if _, ok := g.Instances[id]; !ok {
 			continue
 		}
 		delete(g.Instances, id)
 		delete(g.Subjects, id)
-		if len(g.Instances) == 0 && !g.Workspaces && len(g.WorkspaceManagers) == 0 {
-			delete(st.ConsumerGrants, digest)
+		if channel != "" {
+			if g.Withdrawn == nil {
+				g.Withdrawn = map[string]bool{}
+			}
+			g.Withdrawn[channel] = true
 		}
+		st.ConsumerGrants[digest] = g
 	}
 }
+
+// withdraw retires a publication temporarily: its instances leave every
+// consumer grant while the identities stay.
+func withdraw(st *persisted, id string) {
+	ungrant(st, id)
+	delete(st.Published, id)
+	delete(st.Bindings, id)
+}
+
+// deleteChannel retires every publication of a channel for good. An identity
+// that depended only on this channel and holds no other scope goes with it;
+// grants that still reach other channels, workspaces or workspace management
+// keep their identity.
+func deleteChannel(st *persisted, channel string) {
+	for id, pub := range st.Published {
+		if pub.Channel == channel {
+			withdraw(st, id)
+		}
+	}
+	for digest, g := range st.ConsumerGrants {
+		if !g.Withdrawn[channel] {
+			continue
+		}
+		delete(g.Withdrawn, channel)
+		if len(g.Instances) == 0 && !g.Workspaces && len(g.WorkspaceManagers) == 0 && len(g.Withdrawn) == 0 {
+			delete(st.ConsumerGrants, digest)
+			continue
+		}
+		if len(g.Withdrawn) == 0 {
+			g.Withdrawn = nil
+		}
+		st.ConsumerGrants[digest] = g
+	}
+}
+
 func publicationFor(channel string, cfg Channel, app protocol.AppInfo) (string, hostPublication, instanceBinding) {
 	p := hostPublication{Channel: channel, Host: cfg.ExpectedHostID, App: app.App, Package: app.Package}
 	if app.Exports == nil || !validID(app.Exports.Name) || app.Workspace != nil {

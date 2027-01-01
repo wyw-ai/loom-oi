@@ -161,9 +161,15 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		for sid, pub := range next.Published {
-			if pub.Channel == id && (r.Method == http.MethodDelete || changed) {
-				withdraw(&next, sid)
+		if r.Method == http.MethodDelete {
+			// An explicit deletion also retires identities that depended only
+			// on this channel; a temporary withdrawal keeps them.
+			deleteChannel(&next, id)
+		} else {
+			for sid, pub := range next.Published {
+				if pub.Channel == id && changed {
+					withdraw(&next, sid)
+				}
 			}
 		}
 		if r.Method == http.MethodDelete {
