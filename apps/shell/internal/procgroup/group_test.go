@@ -20,14 +20,40 @@ func TestGroupHelper(t *testing.T) {
 	args := os.Args
 	mode := args[len(args)-2]
 	path := args[len(args)-1]
-	if mode == "parent" {
+	if mode == "adopting-parent" {
 		_ = os.WriteFile(path+".parent", []byte(strconv.Itoa(os.Getpid())), 0600)
+		next := exec.Command(os.Args[0], "-test.run=^TestGroupHelper$", "--", "middle", path)
+		next.Env = os.Environ()
+		prepareDetachedLeaf(next)
+		if err := next.Start(); err != nil {
+			os.Exit(71)
+		}
+	} else if mode == "middle" {
+		_ = os.WriteFile(path+".middle", []byte(strconv.Itoa(os.Getpid())), 0600)
 		leaf := exec.Command(os.Args[0], "-test.run=^TestGroupHelper$", "--", "leaf", path)
 		leaf.Env = os.Environ()
 		prepareDetachedLeaf(leaf)
 		if err := leaf.Start(); err != nil {
 			os.Exit(71)
 		}
+		time.Sleep(400 * time.Millisecond)
+		return
+	} else if mode == "leaf" {
+		_ = os.WriteFile(path+".leaf", []byte(strconv.Itoa(os.Getpid())), 0600)
+		time.Sleep(300 * time.Millisecond)
+		return
+	} else if mode == "parent" {
+		_ = os.WriteFile(path+".parent", []byte(strconv.Itoa(os.Getpid())), 0600)
+		child := exec.Command(os.Args[0], "-test.run=^TestGroupHelper$", "--", "direct-child", path)
+		child.Env = os.Environ()
+		prepareDetachedLeaf(child)
+		if err := child.Start(); err != nil {
+			os.Exit(71)
+		}
+	} else if mode == "direct-child" {
+		_ = os.WriteFile(path+".child", []byte(strconv.Itoa(os.Getpid())), 0600)
+	} else if mode == "exiting" {
+		return
 	} else {
 		_ = os.WriteFile(path+".child", []byte(strconv.Itoa(os.Getpid())), 0600)
 	}
@@ -79,6 +105,17 @@ func groupTree(t *testing.T) (*Group, *exec.Cmd, int, int) {
 	parent := waitPID(t, path+".parent")
 	child := waitPID(t, path+".child")
 	return g, cmd, parent, child
+}
+
+func assertLiveOrReaped(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if processAlive(pid) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestCloseReclaimsOwnedDescendants(t *testing.T) {
