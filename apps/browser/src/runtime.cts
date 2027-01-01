@@ -9,6 +9,7 @@ import {
   rename,
 } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chromium } from 'playwright-core';
 import type { BrowserContext } from 'playwright-core';
 import {
@@ -18,6 +19,7 @@ import {
   actions,
   abortable,
   assert,
+  bound,
   check,
   classifyLaunchError,
   failure,
@@ -76,6 +78,7 @@ export class BrowserRuntime {
         void this.reapOrphans().catch(() => {});
       }
       for (const [key, r] of this.removed) if (r.until <= time) this.removed.delete(key);
+      this.expireDueHandoffs();
       for (const s of this.sessions.values()) {
         s.prune();
         if (s.active + cfg.limits.session_idle_timeout_ms <= time && s.closeAttempts === 0)
@@ -384,6 +387,7 @@ export class BrowserRuntime {
     if (other) return other;
     const job = (async () => {
       s.state = 'closing';
+      s.handoff = null;
       await this.starting.get(s.id)?.catch(() => {});
       const tabs = [...s.tabs.keys()];
       s.closeAttempts++;
@@ -447,6 +451,109 @@ export class BrowserRuntime {
     void job.finally(() => this.closing.delete(s.id)).catch(() => {});
     return job;
   }
+  private isHandoffOperator(s: Session | undefined, owner: string): boolean {
+    return !!s?.handoff && s.handoff.state === 'active' && s.handoff.operator === owner &&
+      s.handoff.expiresAt > Date.now();
+  }
+  private expireDueHandoffs() {
+    const time = Date.now();
+    for (const s of this.sessions.values())
+      if (s.handoff && s.handoff.expiresAt <= time) this.expireHandoff(s);
+  }
+  private expireHandoff(s: Session) {
+    if (!s.handoff || s.handoff.expiresAt > Date.now()) return;
+    const handoffId = s.handoff.id;
+    s.handoff = null;
+    s.emit('handoff_expired', null, handoffId);
+  }
+  private createHandoff(owner: string, a: Data) {
+    const s = this.sessions.get(a.session_id);
+    assert(s && s.owner === owner, 'RESOURCE_NOT_FOUND', 'Resource is unavailable.');
+    assert(s.state === 'ready', 'BROWSER_DISCONNECTED', 'Session is unavailable for handoff.');
+    if (s.handoff) {
+      if (s.handoff.expiresAt <= Date.now()) this.expireHandoff(s);
+      else
+        throw new Fault(
+          'HANDOFF_BUSY',
+          'The session already has an active or pending handoff.',
+          { handoff_id: s.handoff.id, state: s.handoff.state },
+        );
+    }
+    const handoffId = 'h_' + randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    const ttl = Math.min(900, Math.max(1, Number(a.ttl_seconds ?? 300)));
+    s.handoff = {
+      id: handoffId,
+      tokenHash: createHash('sha256').update(token).digest(),
+      expiresAt: Date.now() + ttl * 1000,
+      state: 'pending',
+      operator: null,
+      reason: bound(a.reason, 512),
+    };
+    s.active = Date.now();
+    s.emit('handoff_created', null, handoffId);
+    return {
+      handoff_id: handoffId,
+      session_id: s.id,
+      state: 'pending',
+      expires_at: new Date(s.handoff.expiresAt).toISOString(),
+      profile: s.profile,
+      persistent: !!s.profile,
+      tab_count: s.tabs.size,
+      token,
+    };
+  }
+  private claimHandoff(owner: string, a: Data) {
+    const s = [...this.sessions.values()].find((item) => item.handoff?.id === a.handoff_id);
+    const handoff = s?.handoff;
+    assert(
+      s?.state === 'ready' && handoff && handoff.state === 'pending' &&
+        handoff.expiresAt > Date.now(),
+      'HANDOFF_NOT_FOUND',
+      'The handoff is unavailable, expired, or already claimed.',
+    );
+    assert(owner !== s.owner, 'HANDOFF_DENIED', 'The handoff holder must differ from the session owner.');
+    const supplied = createHash('sha256').update(String(a.token)).digest();
+    assert(
+      supplied.length === handoff.tokenHash.length &&
+        timingSafeEqual(supplied, handoff.tokenHash),
+      'HANDOFF_DENIED',
+      'The handoff token is invalid.',
+    );
+    assert(
+      handoff.expiresAt > Date.now(),
+      'HANDOFF_NOT_FOUND',
+      'The handoff is unavailable, expired, or already claimed.',
+    );
+    handoff.state = 'active';
+    handoff.operator = owner;
+    s.active = Date.now();
+    s.emit('handoff_claimed', null, handoff.id);
+    return {
+      handoff_id: handoff.id,
+      session_id: s.id,
+      state: 'active',
+      expires_at: new Date(handoff.expiresAt).toISOString(),
+      profile: s.profile,
+      persistent: !!s.profile,
+      tabs: [...s.tabs.values()].map((t) => t.record()),
+      events: s.events(),
+    };
+  }
+  private endHandoff(owner: string, a: Data) {
+    const s = this.sessions.get(a.session_id);
+    const handoff = s?.handoff;
+    assert(
+      s && handoff && handoff.id === a.handoff_id &&
+        (s.owner === owner || this.isHandoffOperator(s, owner)),
+      'HANDOFF_NOT_FOUND',
+      'The handoff is unavailable.',
+    );
+    s.handoff = null;
+    s.active = Date.now();
+    s.emit('handoff_ended', null, handoff.id);
+    return { handoff_id: handoff.id, session_id: s.id, status: 'ended' };
+  }
   async invoke(
     action: string,
     a: Data,
@@ -489,11 +596,13 @@ export class BrowserRuntime {
       this.ordinary++;
     }
     try {
+      this.expireDueHandoffs();
+      if (action === 'claim_handoff') return this.claimHandoff(owner, a);
       if (action === 'create_session') return await this.create(owner, context, a, ms, signal);
       if (action === 'list_sessions')
         return {
           sessions: [...this.sessions.values()]
-            .filter((s) => s.owner === owner)
+            .filter((s) => s.owner === owner || this.isHandoffOperator(s, owner))
             .map((s) => s.record()),
         };
       if (action === 'close_session' && this.removed.get(a.session_id)?.owner === owner)
@@ -504,7 +613,20 @@ export class BrowserRuntime {
           warnings: [],
         };
       const s = this.sessions.get(a.session_id);
-      assert(s && s.owner === owner, 'RESOURCE_NOT_FOUND', 'Resource is unavailable.');
+      const isOwner = s?.owner === owner;
+      const isOperator = this.isHandoffOperator(s, owner);
+      assert(s && (isOwner || isOperator), 'RESOURCE_NOT_FOUND', 'Resource is unavailable.');
+      if (action === 'create_handoff') return this.createHandoff(owner, a);
+      if (action === 'end_handoff') return this.endHandoff(owner, a);
+      if (s.handoff?.state === 'active' && isOwner && !isOperator) {
+        const readOnly = ['list_sessions', 'list_tabs', 'snapshot', 'screenshot', 'wait_for'];
+        if (!readOnly.includes(action) && action !== 'close_session')
+          throw new Fault(
+            'HANDOFF_ACTIVE',
+            'The session is controlled by an active handoff; end it before mutating the page.',
+            { handoff_id: s.handoff.id },
+          );
+      }
       s.active = Date.now();
       s.prune();
       if (action === 'close_session')

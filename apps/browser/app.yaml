@@ -1,6 +1,6 @@
 # Browser oiapp · Linux x64 发行包设计样例
 # Windows x64 的 runtime.command 使用 [./runtime/node.exe, ./worker/main.cjs]。
-# 18 个 Action 共用根 runtime。handler 省略时，OIC 使用 Action 名。
+# 21 个 Action 共用根 runtime。handler 省略时，OIC 使用 Action 名。
 # 锚点和别名复用同一份文档中的输入定义。screenshot 要求支持 content.v1 的 OIC/OIS。
 version: 1
 app: {code: browser}
@@ -51,6 +51,46 @@ actions:
           maximum: 30000
           description: 省略10000；create_session省略30000。无Schema default，防止上游提前注入。
       required: [session_id]
+      additionalProperties: false
+
+  create_handoff:
+    description: 为所属会话创建一次性短时人工接管凭证；token只在本次回执返回。
+    input_schema:
+      type: object
+      properties:
+        session_id: *id
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: 人工接管原因；只用于审计，不进入列表或日志。
+        ttl_seconds: {type: integer, minimum: 1, maximum: 900}
+      required: [session_id, reason]
+      additionalProperties: false
+
+  claim_handoff:
+    description: 使用一次性凭证认领人工接管；认领后仅该可信身份可操作会话，直到到期或撤销。
+    input_schema:
+      type: object
+      properties:
+        handoff_id: *id
+        token:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: ^[A-Za-z0-9_-]{43}$
+          description: 一次性短时持有凭证；worker仅保存其SHA-256摘要。
+      required: [handoff_id, token]
+      additionalProperties: false
+
+  end_handoff:
+    description: 会话所有者或当前接管者结束人工接管，立即撤销操作者访问。
+    input_schema:
+      type: object
+      properties:
+        session_id: *id
+        handoff_id: *id
+      required: [session_id, handoff_id]
       additionalProperties: false
 
   list_tabs:

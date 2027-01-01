@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:loom-oi:browser:schemas:1",
   "title": "Browser oiapp 配置与 Action Schema",
-  "description": "本轮设计。配置和18组Action输入输出含17项普通JSON与1项视口/局部原生图像结果。通过#/$defs/<action>_input或_output引用。",
+  "description": "本轮设计。配置和21组Action输入输出含20项普通JSON与1项视口/局部原生图像结果。通过#/$defs/<action>_input或_output引用。",
   "$comment": "未知字段通过additionalProperties拒绝。重复JSON键、原始UTF-8和孤立surrogate必须在HTTP/JSONL等各首个解码点校验；worker只能校验收到的原始帧与解码后数据，不能还原上游已覆盖或替换的信息。UTF-8字节预算、配置目录与可信身份、运行时前置条件、预算交叉关系及最终帧预算需运行时另行校验。输入默认由worker应用，不通过default提前注入互斥字段。 screenshot使用显式content.v1，由OIC/OIS通用扩展映射到MCP result.content原生ImageContent；单装App不能完成视觉链路。运行时校验PNG/JPEG实际字节和像素尺寸、Base64、元信息一致性与完整帧预算。",
   "$defs": {
     "id": {
@@ -625,7 +625,11 @@
             "dialog_closed",
             "dialog_expired",
             "operation_updated",
-            "resource_expired"
+            "resource_expired",
+            "handoff_created",
+            "handoff_claimed",
+            "handoff_ended",
+            "handoff_expired"
           ]
         },
         "tab_id": {
@@ -945,6 +949,217 @@
       ],
       "additionalProperties": false
     },
+    "handoff_token": {
+      "type": "string",
+      "minLength": 43,
+      "maxLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "一次性短时持有凭证；只在创建回执中出现一次，worker仅保存其SHA-256摘要。"
+    },
+    "handoff_record": {
+      "type": "object",
+      "properties": {
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "active"
+          ]
+        },
+        "expires_at": {
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "handoff_id",
+        "state",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "create_handoff_input": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "人工接管原因；只用于审计，不进入列表或日志。"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 900
+        }
+      },
+      "required": [
+        "session_id",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "create_handoff_output": {
+      "type": "object",
+      "properties": {
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "const": "pending",
+          "type": "string"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/alias"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persistent": {
+          "type": "boolean"
+        },
+        "tab_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "token": {
+          "$ref": "#/$defs/handoff_token"
+        }
+      },
+      "required": [
+        "handoff_id",
+        "session_id",
+        "state",
+        "expires_at",
+        "profile",
+        "persistent",
+        "tab_count",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "claim_handoff_input": {
+      "type": "object",
+      "properties": {
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        },
+        "token": {
+          "$ref": "#/$defs/handoff_token"
+        }
+      },
+      "required": [
+        "handoff_id",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "claim_handoff_output": {
+      "type": "object",
+      "properties": {
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "const": "active",
+          "type": "string"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/alias"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persistent": {
+          "type": "boolean"
+        },
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tab_record"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "events": {
+          "$ref": "#/$defs/events"
+        }
+      },
+      "required": [
+        "handoff_id",
+        "session_id",
+        "state",
+        "expires_at",
+        "profile",
+        "persistent",
+        "tabs",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "end_handoff_input": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "session_id",
+        "handoff_id"
+      ],
+      "additionalProperties": false
+    },
+    "end_handoff_output": {
+      "type": "object",
+      "properties": {
+        "handoff_id": {
+          "$ref": "#/$defs/id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "status": {
+          "const": "ended",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoff_id",
+        "session_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
     "session_record": {
       "type": "object",
       "properties": {
@@ -986,6 +1201,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/warning"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/handoff_record"
             },
             {
               "type": "null"

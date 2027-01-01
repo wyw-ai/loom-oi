@@ -50,3 +50,6 @@ instance_grants:
       - hover
       - scroll
       - handle_dialog
+      - create_handoff
+      - claim_handoff
+      - end_handoff
