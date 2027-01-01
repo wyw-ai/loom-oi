@@ -8,7 +8,14 @@ const path = require('node:path');
 // otherwise resolve the default browser cache; point it at the bundled browsers
 // exactly as the entry point does.
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.resolve(process.cwd(), 'browsers');
-const { chromium } = require(require.resolve('playwright-core', { paths: [process.cwd()] }));
+// The worker is either exercised from the source tree (dependencies beside it)
+// or from an unpacked package (dependencies nested under worker/). Resolve the
+// same copy the worker's runtime module loads so its export is patched.
+const { chromium } = require(
+  require.resolve('playwright-core', {
+    paths: [path.join(process.cwd(), 'worker'), process.cwd()],
+  })
+);
 const log = process.env.OI_TEST_LAUNCH_LOG;
 const delayDir = process.env.OI_TEST_LAUNCH_DELAY_DIR;
 const delayMs = Number(process.env.OI_TEST_LAUNCH_DELAY_MS || 0);
