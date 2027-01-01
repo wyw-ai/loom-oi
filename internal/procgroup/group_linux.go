@@ -178,6 +178,14 @@ func init() {
 	// decides whether to stop; a terminal interrupt is not a management kill.
 	terminalSignals := make(chan os.Signal, 1)
 	signal.Notify(terminalSignals, syscall.SIGINT, syscall.SIGQUIT)
+	// Orphaned descendants are adopted by this subreaper as soon as their own
+	// parent exits, not only once the direct child exits. Reap them while the
+	// worker lives: a browser that crashes or is killed leaves its process
+	// tree behind, and every unreaped zombie keeps counting against the
+	// container's pids limit until the worker stops. The registration precedes
+	// Start so no early delivery is missed.
+	adopted := make(chan os.Signal, 1)
+	signal.Notify(adopted, syscall.SIGCHLD)
 	if os.Getppid() == 1 {
 		os.Exit(125)
 	}
@@ -197,6 +205,12 @@ func init() {
 		_ = ack.Close()
 		os.Exit(126)
 	}
+	direct := child.Process.Pid
+	go func() {
+		for range adopted {
+			reapAdopted(direct)
+		}
+	}()
 	_, _ = ack.Write([]byte{0})
 	_ = ack.Close()
 	done := make(chan error, 1)
@@ -297,5 +311,41 @@ func reapChildren() {
 		if pid <= 0 {
 			return
 		}
+	}
+}
+
+// reapAdopted waits for zombies whose parent is this supervisor, excluding the
+// direct worker whose exit status belongs to exec.Cmd.Wait. Scanning /proc
+// instead of Wait4(-1) leaves that status intact and reaches every adopted
+// zombie; signals coalesce, so each delivery rescans the whole set.
+func reapAdopted(direct int) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	self := os.Getpid()
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == direct {
+			continue
+		}
+		data, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		i := strings.LastIndexByte(string(data), ')')
+		if i < 0 {
+			continue
+		}
+		fields := strings.Fields(string(data)[i+1:])
+		if len(fields) < 2 || fields[0] != "Z" {
+			continue
+		}
+		parent, _ := strconv.Atoi(fields[1])
+		if parent != self {
+			continue
+		}
+		var st syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &st, syscall.WNOHANG, nil)
 	}
 }
