@@ -17,7 +17,7 @@ const {
   requireIsolatedLinux,
 } = require('../worker/contract.cjs');
 const profileOwner = { access_identity: 'fixture', instance_ref: 'workbench' };
-async function fixture(t, options = {}, beforeStart = async () => {}) {
+async function fixture(t, options = {}, beforeStart = async () => {}, extraEnv = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-test-'));
   if (process.platform === 'win32') {
     const identity = JSON.parse(
@@ -44,6 +44,11 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
   await fs.mkdir(state, { mode: 0o700 });
   await fs.mkdir(profile, { mode: 0o700 });
   await beforeStart(state);
+  // Functions receive the ACL-restricted base, so a test can add its own profile
+  // directories there before the worker validates the configuration, and derive
+  // worker environment from those paths.
+  const resolved = typeof options === 'function' ? await options(base) : options;
+  const env = typeof extraEnv === 'function' ? await extraEnv(base) : extraEnv;
   const archive = process.env.OI_BROWSER_TEST_ROOT;
   const app = archive ? path.resolve(archive) : path.resolve(__dirname, '..');
   const executable = archive
@@ -53,6 +58,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     cwd: app,
+    env: { ...process.env, OI_BROWSER_TEST_LAUNCH_TRACE: '1', ...env },
   });
   // Consume the operator log so a chatty worker never blocks on a full pipe.
   let stderr = '';
@@ -124,7 +130,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
           ? state.replace(/^[A-Z]:/i, (drive) => drive.toLowerCase())
           : state,
       profiles: [{ alias: 'reports', path: profile, allowed_callers: [profileOwner] }],
-      ...options,
+      ...resolved,
     },
   });
   const first = await ready;
@@ -138,12 +144,17 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
       handlers.set(call_id, { resolve, reject, action }),
     );
     send({ type: 'invoke', call_id, handler: action, input, context });
-    return wait.then((f) => {
+    const pending = wait.then((f) => {
       assert.equal(f.result_format, action === 'screenshot' ? 'content.v1' : undefined);
       return f.result;
     });
+    pending.call_id = call_id;
+    return pending;
   }
-  return { call, calls, state, stderr: () => stderr };
+  function cancel(pending) {
+    send({ type: 'cancel', call_id: pending.call_id });
+  }
+  return { call, cancel, calls, state, stderr: () => stderr };
 }
 test(
   'record admission, bounded DOM scans, stale focus and expired input preserve page state',
@@ -470,6 +481,113 @@ test('launch failures classify into actionable codes without driver text', () =>
     'BROWSER_RUNTIME_MISSING: Chromium cannot load the system library x.so',
   );
 });
+test(
+  'concurrent create_session calls start serially and none fails or times out while queued',
+  { timeout: 120000 },
+  async (t) => {
+    const { call, stderr } = await fixture(t, { limits: { max_inflight_calls: 8, max_sessions: 8 } });
+    // Three temporary sessions arrive together with a launch timeout that is tight for a
+    // cold Chromium start: before the launch gate the second and third lost the race
+    // ("Target page, context or browser has been closed") or timed out while waiting.
+    const started = Date.now();
+    const created = await Promise.all(
+      [1, 2, 3].map(() => call('create_session', { timeout_ms: 15000 })),
+    );
+    assert.equal(created.length, 3);
+    assert.equal(new Set(created.map((c) => c.session_id)).size, 3);
+    for (const c of created) assert.equal(c.state, 'ready');
+    assert.ok(Date.now() - started < 60000, 'burst start took too long');
+    assert.doesNotMatch(stderr(), /create_session failed/);
+    assert.doesNotMatch(stderr(), /retrying after a transient launch failure/);
+    // The worker's launch trace proves the gate: every launch ends before the next begins.
+    const events = [...stderr().matchAll(/launch (begin|end) (\d+)/g)].map((m) => [m[1], Number(m[2])]);
+    assert.ok(events.length >= 6, 'launch trace missing');
+    let open = 0,
+      maxOpen = 0;
+    for (const [kind] of events) {
+      open += kind === 'begin' ? 1 : -1;
+      assert.ok(open >= 0 && open <= 1, 'concurrent Chromium launches observed');
+      maxOpen = Math.max(maxOpen, open);
+    }
+    assert.equal(maxOpen, 1);
+    assert.equal(open, 0);
+    // Control queries keep their two-slot budget by design; close the burst in pairs.
+    for (const pair of [created.slice(0, 2), created.slice(2)])
+      await Promise.all(pair.map((c) => call('close_session', { session_id: c.session_id })));
+  },
+);
+test(
+  'a queued launch keeps its own budget and a cancelled launch never reaches the driver',
+  { timeout: 120000 },
+  async (t) => {
+    const dirs = {};
+    let log;
+    // The driver holds A's launch for 2.6 s on top of its own start, so B waits in the
+    // gate longer than B's 2 s budget. B can only succeed if its budget begins when the
+    // gate grants its start, and C, cancelled while queued, must never be started.
+    const preload = path.join(__dirname, 'fixtures', 'launch-recorder.cjs').replace(/\\/g, '/');
+    const { call, cancel, stderr } = await fixture(
+      t,
+      async (base) => {
+        // Profiles live under the fixture's ACL-restricted base so the worker
+        // accepts them on Windows as well.
+        for (const alias of ['A', 'B', 'C']) {
+          dirs[alias] = path.join(base, alias);
+          await fs.mkdir(dirs[alias], { mode: 0o700 });
+        }
+        log = path.join(base, 'launches.jsonl');
+        return {
+          limits: { max_inflight_calls: 8, max_sessions: 8 },
+          profiles: ['A', 'B', 'C'].map((alias) => ({
+            alias,
+            path: dirs[alias],
+            allowed_callers: [profileOwner],
+          })),
+        };
+      },
+      async () => {},
+      () => ({
+        NODE_OPTIONS:
+          (process.env.NODE_OPTIONS ? process.env.NODE_OPTIONS + ' ' : '') +
+          '--require "' +
+          preload +
+          '"',
+        OI_TEST_LAUNCH_LOG: log,
+        OI_TEST_LAUNCH_DELAY_DIR: dirs.A,
+        OI_TEST_LAUNCH_DELAY_MS: '2600',
+      }),
+    );
+    const launched = async () =>
+      (await fs.readFile(log, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => path.basename(JSON.parse(line).dir));
+    const startedAt = Date.now();
+    const a = call('create_session', { profile: 'A', timeout_ms: 12000 });
+    const b = call('create_session', { profile: 'B', timeout_ms: 2000 });
+    const c = call('create_session', { profile: 'C', timeout_ms: 12000 });
+    await new Promise((r) => setTimeout(r, 50));
+    cancel(c);
+    await assert.rejects(c, { code: 'CANCELLED' });
+    const [madeA, madeB] = await Promise.all([a, b]);
+    assert.equal(madeA.state, 'ready');
+    assert.equal(madeB.state, 'ready');
+    assert.ok(Date.now() - startedAt > 2600, "A's hold did not precede B's start");
+    // Let the gate drain the skipped launch before reading the driver's record.
+    await new Promise((r) => setTimeout(r, 500));
+    const profiles = await launched();
+    assert.ok(profiles.includes('A') && profiles.includes('B'));
+    assert.ok(profiles.indexOf('A') < profiles.indexOf('B'), 'launches left the gate out of order');
+    assert.ok(!profiles.includes('C'), 'a cancelled queued launch reached the driver');
+    assert.doesNotMatch(stderr(), /create_session failed/);
+    // The cancelled session released C's profile, so the profile is usable again.
+    const again = await call('create_session', { profile: 'C', timeout_ms: 12000 });
+    assert.equal(again.state, 'ready');
+    for (const made of [madeA, madeB, again])
+      await call('close_session', { session_id: made.session_id });
+    assert.equal((await launched()).filter((name) => name === 'C').length, 1);
+  },
+);
 test('runtime layers follow the rootfs layout for the current platform only', async (t) => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-libs-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));

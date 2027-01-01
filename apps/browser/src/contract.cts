@@ -313,6 +313,15 @@ export function timeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal
     });
   });
 }
+export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  // Waits without a deadline, so a caller only leaves through its own cancellation.
+  return new Promise((accept, reject) => {
+    const abort = () => reject(new Fault('CANCELLED', 'Call cancelled.'));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+    promise.then(accept, reject).finally(() => signal?.removeEventListener('abort', abort));
+  });
+}
 export function wire(callId: string, action: string, result: Data) {
   return {
     type: 'result',

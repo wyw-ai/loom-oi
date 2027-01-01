@@ -12,6 +12,8 @@ Browser 的 18 个 Action 共用一个 stdio worker。每个会话启动带沙�
 
 worker 在报告 ready 之前先用同一配置实际启动并关闭一次 Chromium。启动失败时实例不会就绪，OIC 日志给出分类原因：`BROWSER_RUNTIME_MISSING`（缺某个系统库）、`BROWSER_SANDBOX_UNAVAILABLE`（宿主禁止非特权 user namespace，且无 SUID 沙箱）、`BROWSER_EXECUTABLE_MISSING`（包内缺 Chromium）、`BROWSER_START_FAILED`。因此运行健康即代表 Chromium 可启动。
 
+worker 内的 Chromium 启动依次排队（自检与 `create_session` 共用同一队列）。同时到达的多个 `create_session` 各自登记会话后等待，启动预算从真正开始启动时计算，排队不占用调用方的 `timeout_ms`；排队期间被取消或已进入关闭的会话在轮到时直接跳过，不会启动 Chromium，其 profile 随即释放。未分类的瞬时启动失败以剩余预算重试一次，已分类的运行库、沙箱、可执行文件错误直接报告。设置 `OI_BROWSER_TEST_LAUNCH_TRACE=1` 时 worker 日志记录每次启动的开始与结束，供测试核对不重叠。
+
 ```sh
 npm ci
 npm run install-browser

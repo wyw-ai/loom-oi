@@ -15,6 +15,7 @@ import {
   Data,
   Fault,
   actions,
+  abortable,
   assert,
   check,
   classifyLaunchError,
@@ -34,6 +35,11 @@ export class BrowserRuntime {
   private locks = new Map<string, string>();
   private starting = new Map<string, Promise<void>>();
   private closing = new Map<string, Promise<string[]>>();
+  // Chromium starts are serialised: concurrent launchPersistentContext calls in one
+  // worker race on the shared profile/state area and the loser dies with
+  // "Target page, context or browser has been closed" before it ever becomes ready.
+  private launchTail: Promise<unknown> = Promise.resolve();
+  private launchQueued = 0;
   private ordinary = 0;
   private controls = 0;
   private dialogCalls = 0;
@@ -61,22 +67,48 @@ export class BrowserRuntime {
     // starts with the configured sandbox and the package's runtime libraries.
     this.ready = this.selfCheck().then(() => this.reapOrphans());
   }
+  private launch<T>(job: () => Promise<T>): Promise<T> {
+    // The caller's timeout covers only its own launch: the time spent queued behind
+    // other launches is not charged against it, so a burst of create_session calls
+    // with a short timeout cannot fail merely because they arrived together.
+    this.launchQueued++;
+    const run = this.launchTail.then(
+      async () => {
+        if (process.env.OI_BROWSER_TEST_LAUNCH_TRACE)
+          process.stderr.write('Browser worker: launch begin ' + Date.now() + '\n');
+        try {
+          return await job();
+        } finally {
+          if (process.env.OI_BROWSER_TEST_LAUNCH_TRACE)
+            process.stderr.write('Browser worker: launch end ' + Date.now() + '\n');
+        }
+      },
+      job,
+    );
+    const tracked = run.finally(() => {
+      this.launchQueued--;
+    });
+    this.launchTail = tracked.catch(() => {});
+    return tracked;
+  }
   private async selfCheck() {
     const dir = await mkdtemp(join(this.cfg.state_dir, 'selfcheck-'));
     try {
       const vp = this.cfg.viewport;
-      const ctx = await chromium.launchPersistentContext(dir, {
-        channel: 'chromium',
-        chromiumSandbox: this.cfg.chromium_sandbox,
-        headless: true,
-        acceptDownloads: false,
-        viewport: { width: vp.width, height: vp.height },
-        deviceScaleFactor: vp.device_scale_factor,
-        timeout: 10000,
-        handleSIGINT: false,
-        handleSIGTERM: false,
-        handleSIGHUP: false,
-      });
+      const ctx = await this.launch(() =>
+        chromium.launchPersistentContext(dir, {
+          channel: 'chromium',
+          chromiumSandbox: this.cfg.chromium_sandbox,
+          headless: true,
+          acceptDownloads: false,
+          viewport: { width: vp.width, height: vp.height },
+          deviceScaleFactor: vp.device_scale_factor,
+          timeout: 10000,
+          handleSIGINT: false,
+          handleSIGTERM: false,
+          handleSIGHUP: false,
+        }),
+      );
       await ctx.close();
     } catch (e) {
       const classified = classifyLaunchError(e);
@@ -145,6 +177,11 @@ export class BrowserRuntime {
       'CAPACITY_EXCEEDED',
       'Session limit reached.',
     );
+    assert(
+      this.launchQueued < this.cfg.limits.max_sessions,
+      'CAPACITY_EXCEEDED',
+      'Session limit reached.',
+    );
     const profile = this.cfg.profiles.find((p) => p.alias === a.profile);
     if (a.profile) {
       assert(
@@ -160,21 +197,50 @@ export class BrowserRuntime {
     const s = new Session(owner, a.profile ?? null, this.cfg);
     this.sessions.set(s.id, s);
     if (profile) this.locks.set(profile.path, s.id);
+    let began: () => void = () => {};
+    const begun = new Promise<void>((resolve) => (began = resolve));
+    // Set when the launch gate grants this start. The caller's budget and the retry
+    // budget are both measured from here, never from the time spent queued.
+    let started = 0;
     const launch = async () => {
       const dir = profile?.path ?? (await mkdtemp(join(this.cfg.state_dir, 'session-')));
       if (!profile) this.temporary.set(s.id, dir);
       const vp = this.cfg.viewport;
-      const ctx = await chromium.launchPersistentContext(dir, {
-        channel: 'chromium',
-        chromiumSandbox: this.cfg.chromium_sandbox,
-        headless: true,
-        acceptDownloads: false,
-        viewport: { width: vp.width, height: vp.height },
-        deviceScaleFactor: vp.device_scale_factor,
-        timeout: ms,
-        handleSIGINT: false,
-        handleSIGTERM: false,
-        handleSIGHUP: false,
+      const ctx = await this.launch(async () => {
+        // The gate grants the start here. A caller that already cancelled, or a
+        // session that is closing or already failed while queued, must not start
+        // Chromium; the slot passes to the next launch and this job releases it.
+        if (signal.aborted || s.state === 'closing' || s.state === 'failed')
+          throw new Fault('CANCELLED', 'Call cancelled.');
+        started = Date.now();
+        began();
+        const attempt = (timeout: number) =>
+          chromium.launchPersistentContext(dir, {
+            channel: 'chromium',
+            chromiumSandbox: this.cfg.chromium_sandbox,
+            headless: true,
+            acceptDownloads: false,
+            viewport: { width: vp.width, height: vp.height },
+            deviceScaleFactor: vp.device_scale_factor,
+            timeout,
+            handleSIGINT: false,
+            handleSIGTERM: false,
+            handleSIGHUP: false,
+          });
+        try {
+          return await attempt(ms);
+        } catch (e) {
+          // A start that failed for a classified reason (runtime, sandbox, executable)
+          // is deterministic; anything else may be a transient driver start failure,
+          // which is retried once with the remaining budget.
+          if (classifyLaunchError(e) || signal.aborted) throw e;
+          const remaining = ms - (Date.now() - started);
+          if (remaining < 1000) throw e;
+          process.stderr.write(
+            'Browser worker: create_session retrying after a transient launch failure\n',
+          );
+          return await attempt(remaining);
+        }
       });
       s.context = ctx;
       if (!profile) {
@@ -223,7 +289,11 @@ export class BrowserRuntime {
     this.starting.set(s.id, job);
     void job.finally(() => this.starting.delete(s.id)).catch(() => {});
     try {
-      await timeout(job, ms, signal);
+      // Waiting for the gate responds to cancellation only: time spent queued behind
+      // other launches is not charged against this caller. Once the gate grants the
+      // start, the remaining budget is measured from that moment.
+      await abortable(Promise.race([begun, job.then(() => undefined, () => undefined)]), signal);
+      await timeout(job, started ? Math.max(1, ms - (Date.now() - started)) : ms, signal);
       assert(s.state === 'ready', 'BROWSER_START_FAILED', 'Browser did not become ready.');
       const t = [...s.tabs.values()][0];
       return {
@@ -243,12 +313,14 @@ export class BrowserRuntime {
         : failure(e, 'BROWSER_START_FAILED');
       // Operators read the worker log; callers only receive the classified code.
       const firstLine = String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300);
-      process.stderr.write(
-        'Browser worker: create_session failed: ' +
-          err.code +
-          (classified ? '' : ' ' + firstLine) +
-          '\n',
-      );
+      // A caller that cancelled its own launch is not a worker failure.
+      if (err.code !== 'CANCELLED')
+        process.stderr.write(
+          'Browser worker: create_session failed: ' +
+            err.code +
+            (classified ? '' : ' ' + firstLine) +
+            '\n',
+        );
       s.fault = err.data();
       s.state = 'failed';
       void this.close(s).catch(() => {});
@@ -314,6 +386,9 @@ export class BrowserRuntime {
         action === 'create_session'
           ? Math.min(a.timeout_ms ?? 30000, 30000)
           : Math.min(a.timeout_ms ?? cfg.operation_timeout_ms, cfg.operation_timeout_ms);
+    // Session creation is a lifecycle operation bounded by max_inflight_calls and
+    // max_sessions, not a two-slot control query: three profiles must be able to
+    // start together. The launch gate serialises the actual Chromium starts.
     const control = ['list_sessions', 'list_tabs', 'close_session', 'close_tab'].includes(action);
     if (control) {
       assert(this.controls < 2, 'CAPACITY_EXCEEDED', 'Control capacity reached.');
