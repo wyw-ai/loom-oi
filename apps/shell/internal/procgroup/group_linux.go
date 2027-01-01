@@ -321,7 +321,9 @@ func reapChildren() {
 // reapAdopted waits for zombies whose parent is this supervisor, excluding the
 // direct worker whose exit status belongs to exec.Cmd.Wait. Scanning /proc
 // instead of Wait4(-1) leaves that status intact and reaches every adopted
-// zombie; signals coalesce, so each delivery rescans the whole set.
+// zombie. waitid targets the adopted PID explicitly; Wait4 may leave such
+// zombies waitable even when they are parented by a subreaper. Signals
+// coalesce, so each delivery rescans the whole set.
 func reapAdopted(direct int) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -349,7 +351,6 @@ func reapAdopted(direct int) {
 		if parent != self {
 			continue
 		}
-		var st syscall.WaitStatus
-		_, _ = syscall.Wait4(pid, &st, syscall.WNOHANG, nil)
+		_ = unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOHANG, nil)
 	}
 }
