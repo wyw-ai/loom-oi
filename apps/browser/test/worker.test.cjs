@@ -10,6 +10,12 @@ const path = require('node:path');
 const os = require('node:os');
 const { PNG } = require('pngjs');
 const { actions, check, config, Fault, startupDiagnostic } = require('../worker/contract.cjs');
+const {
+  classifyLaunchError,
+  runtimeFontConfig,
+  runtimeLibraryPaths,
+  requireIsolatedLinux,
+} = require('../worker/contract.cjs');
 const profileOwner = { access_identity: 'fixture', instance_ref: 'workbench' };
 async function fixture(t, options = {}, beforeStart = async () => {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-test-'));
@@ -48,6 +54,10 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
     windowsHide: true,
     cwd: app,
   });
+  // Consume the operator log so a chatty worker never blocks on a full pipe.
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => (stderr += chunk));
   const lines = createInterface({ input: child.stdout });
   const handlers = new Map();
   let serial = 0;
@@ -133,7 +143,7 @@ async function fixture(t, options = {}, beforeStart = async () => {}) {
       return f.result;
     });
   }
-  return { call, calls, state };
+  return { call, calls, state, stderr: () => stderr };
 }
 test(
   'record admission, bounded DOM scans, stale focus and expired input preserve page state',
@@ -431,5 +441,98 @@ test(
       { code: 'IMAGE_PREVIEW_TOO_LARGE' },
     );
     await call('close_session', { session_id: p.session_id });
+  },
+);
+test('launch failures classify into actionable codes without driver text', () => {
+  const missing = classifyLaunchError(
+    new Error(
+      'browserType.launchPersistentContext: Target page, context or browser has been closed\n' +
+        '[pid=1][err] /opt/pkg/chrome: error while loading shared libraries: libdbus-1.so.3: cannot open shared object file\n' +
+        '--user-data-dir=/private/profile',
+    ),
+  );
+  assert.equal(missing.code, 'BROWSER_RUNTIME_MISSING');
+  assert.match(missing.message, /libdbus-1\.so\.3/);
+  assert.doesNotMatch(missing.message, /\/opt\/pkg|\/private/);
+  const sandbox = classifyLaunchError(
+    new Error('Chromium sandboxing failed!\nNo usable sandbox! If you are running on Ubuntu 23.10+'),
+  );
+  assert.equal(sandbox.code, 'BROWSER_SANDBOX_UNAVAILABLE');
+  const executable = classifyLaunchError(
+    new Error("browserType.launchPersistentContext: Executable doesn't exist at /x/chrome\n"),
+  );
+  assert.equal(executable.code, 'BROWSER_EXECUTABLE_MISSING');
+  assert.doesNotMatch(executable.message, /\/x\//);
+  assert.equal(classifyLaunchError(new Error('browserType.launchPersistentContext: Timeout 1ms')), null);
+  assert.equal(classifyLaunchError('not an error'), null);
+  assert.equal(
+    startupDiagnostic(new Fault('BROWSER_RUNTIME_MISSING', 'Chromium cannot load the system library x.so')),
+    'BROWSER_RUNTIME_MISSING: Chromium cannot load the system library x.so',
+  );
+});
+test('runtime layers follow the rootfs layout for the current platform only', async (t) => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'oi-browser-libs-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  assert.deepEqual(runtimeLibraryPaths(base), []);
+  assert.equal(runtimeFontConfig(base), null);
+  const triple = (process.arch === 'arm64' ? 'aarch64' : 'x86_64') + '-linux-gnu';
+  await fs.mkdir(path.join(base, 'runtime-libs', 'lib', triple), { recursive: true });
+  await fs.mkdir(path.join(base, 'runtime-libs', 'usr', 'lib', triple), { recursive: true });
+  await fs.mkdir(path.join(base, 'runtime-libs', 'lib', 'powerpc64le-linux-gnu'), {
+    recursive: true,
+  });
+  await fs.mkdir(path.join(base, 'runtime-libs', 'etc', 'fonts'), { recursive: true });
+  await fs.writeFile(path.join(base, 'runtime-libs', 'etc', 'fonts', 'fonts.conf'), '<fontconfig/>\n');
+  const paths = runtimeLibraryPaths(base);
+  if (process.platform === 'linux') {
+    assert.equal(paths.length, 2);
+    assert.ok(paths.every((p) => p.endsWith(triple) && !p.includes('powerpc')));
+    assert.equal(runtimeFontConfig(base), path.join(base, 'runtime-libs', 'etc', 'fonts', 'fonts.conf'));
+  } else assert.deepEqual(paths, []);
+  await fs.rm(path.join(base, 'runtime-libs', 'etc'), { recursive: true, force: true });
+  assert.equal(runtimeFontConfig(base), null);
+});
+test('disabling the Chromium sandbox requires measured Linux isolation', () => {
+  const isolated = {
+    platform: 'linux',
+    uid: 1000,
+    status: 'NoNewPrivs:\t1\nCapEff:\t0000000000000000\n',
+    rootfsReadOnly: true,
+  };
+  requireIsolatedLinux(isolated);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, platform: 'win32' }),
+    /strong-isolation Linux/,
+  );
+  assert.throws(() => requireIsolatedLinux({ ...isolated, uid: 0 }), /non-root worker/);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, status: 'NoNewPrivs:\t0\nCapEff:\t0\n' }),
+    /no-new-privileges/,
+  );
+  assert.throws(() => requireIsolatedLinux({ ...isolated, rootfsReadOnly: false }), /read-only/);
+  assert.throws(
+    () => requireIsolatedLinux({ ...isolated, status: 'NoNewPrivs:\t1\nCapEff:\t1\n' }),
+    /dropped capabilities/,
+  );
+  assert.throws(() => requireIsolatedLinux({ ...isolated, status: null }), /no-new-privileges/);
+});
+async function eventually(read, pattern, ms = 5000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const text = read();
+    if (pattern.test(text)) return text;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.match(read(), pattern);
+}
+test(
+  'readiness proves a Chromium launch and reports the effective sandbox policy',
+  { timeout: 60000 },
+  async (t) => {
+    const { call, stderr } = await fixture(t);
+    await eventually(stderr, /Browser worker ready: sandbox=on runtime_libs=\d+/);
+    const made = await call('create_session', {});
+    assert.equal(made.state, 'ready');
+    await call('close_session', { session_id: made.session_id });
   },
 );

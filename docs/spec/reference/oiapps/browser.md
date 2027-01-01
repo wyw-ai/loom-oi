@@ -6,7 +6,9 @@ Browser 让 Agent 在受控端建立独立浏览器会话，用页面快照找�
 
 一个安装包提供一个 `app.code: browser`，18 项共用根 `runtime.command` 和一个常驻 Node.js / TypeScript worker。每个会话独占受管理的无头 Chromium 进程及浏览器上下文。源码规划在 `apps/browser/`，其中 `contract/` 保存契约和 Action 注册表，`src/protocol/` 负责 JSONL 收发，`src/runtime/` 管会话、事件和操作记录，`src/observations/` 管快照、元素身份与图像，`src/actions/` 实现各项操作。OIC 启动 worker、传递可信上下文与配置，OIS 按 `channel/app/action` 固定绑定提供给调用方的工具。[完整 Linux app.yaml](examples/browser/app.yaml) · [App 运行时协议](../app-runtime.md)
 
-OIC 的 `app_config.browser.state_dir` 是唯一必填项，须为服务账户有权读写的本机专用绝对目录，由提供方预先创建。默认视口为 1280 × 720 CSS 像素，设备像素比为 1，`headless=true`，`network_policy=environment` 沿用部署环境的网络边界。持久登录使用提供方配置的 `profiles[].alias/path/allowed_callers`，名单同时匹配可信的 `access_identity` 和 `instance_ref`。同一实际 profile 目录同时只允许一个会话，获准共用目录的主体共享网站登录态。省略别名即使用临时 profile。[配置结构与限额](browser.schemas.json)
+OIC 的 `app_config.browser.state_dir` 是唯一必填项，须为服务账户有权读写的本机专用绝对目录，由提供方预先创建。默认视口为 1280 × 720 CSS 像素，设备像素比为 1，`headless=true`，`network_policy=environment` 沿用部署环境的网络边界。`chromium_sandbox` 默认 `true`；只有 worker 的运行时事实满足强隔离 Linux 容器边界（非 root、只读根文件系统、丢弃全部 capabilities、`no-new-privileges`）时，站点才可显式设为 `false`，worker 在就绪前校验这些事实，此时容器成为唯一边界。持久登录使用提供方配置的 `profiles[].alias/path/allowed_callers`，名单同时匹配可信的 `access_identity` 和 `instance_ref`。同一实际 profile 目录同时只允许一个会话，获准共用目录的主体共享网站登录态。省略别名即使用临时 profile。[配置结构与限额](browser.schemas.json)
+
+worker 在报告 ready 之前先校验沙箱关闭所需的强隔离边界，再用同一配置实际启动并关闭一次 Chromium，因此实例就绪即代表浏览器可用；失败时实例不就绪，并以 `BROWSER_RUNTIME_MISSING`、`BROWSER_SANDBOX_UNAVAILABLE`、`BROWSER_SANDBOX_BOUNDARY`、`BROWSER_EXECUTABLE_MISSING` 或 `BROWSER_START_FAILED` 分类报告原因，消息只含公共库名、边界要求或策略说明，不含驱动路径。
 
 ## 18 个 Action
 
@@ -57,7 +59,7 @@ OIC 的 `app_config.browser.state_dir` 是唯一必填项，须为服务账户�
 
 Ubuntu 24.04 的部署需允许包内 Chromium 在非 root 账户下启动自身的沙箱。开启 AppArmor 用户命名空间限制时，管理员可按受保护安装目录中实际 Chromium 可执行文件的路径配置授权。[Ubuntu 24.04 用户命名空间说明](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 
-目标发行包为 Windows 11 x64 普通用户的 `browser-windows-x64.zip` 和 Ubuntu 24.04 x64 非 root 的 `browser-linux-x64.tar.gz`。包内携带 Node、编译后的 worker 与生产依赖、匹配的 Chromium、版本锁、校验和及许可证。两端入口分别为 `[./runtime/node.exe, ./worker/main.cjs]` 与 `[./runtime/node, ./worker/main.cjs]`。部署提供本地状态目录、系统库和可用的 Chromium sandbox。加载时只初始化 worker，创建会话才启动浏览器，无需临时联网下载浏览器。
+目标发行包为 Windows 11 x64 普通用户的 `browser-windows-x64.zip` 和 Ubuntu 24.04 x64 非 root 的 `browser-linux-x64.tar.gz`。包内携带 Node、编译后的 worker 与生产依赖、匹配的 Chromium、版本锁、校验和及许可证。两端入口分别为 `[./runtime/node.exe, ./worker/main.cjs]` 与 `[./runtime/node, ./worker/main.cjs]`。部署提供本地状态目录、系统库和可用的 Chromium sandbox；运行镜像缺少这些系统库时，发行流程可把与镜像同发行版的共享库闭包并入包内 `runtime-libs/`（保持 `lib/<triple>`、`usr/lib/<triple>` 布局，不含 glibc 家族，不覆盖镜像已有库），worker 把现存目录加入 Chromium 的 `LD_LIBRARY_PATH`；层内还可带 `etc/fonts/fonts.conf` 与字体，worker 据此设置 `FONTCONFIG_FILE`，否则镜像无字体时截图不渲染文字。加载时 worker 用同一配置实测一次 Chromium 启动后才报告 ready，创建会话才启动正式浏览器，无需临时联网下载浏览器。
 
 本次 Windows 和 Ubuntu 构建均使用 Node.js 24.13.0、Playwright 1.62.1、Chromium revision 1234（151.0.7922.34）、pngjs 7.0.0 和 jpeg-js 0.4.4。正式版本以制成包的版本锁、校验和与双平台回归为准。两端已使用配套 Chromium，通过 OIS 与 OIC 交付截图和弹窗回执，正常卸载和 worker 异常退出后的进程回收也已分别验证。[分平台记录与归档校验值](../../../reports/oiapp-expansion/verification.md)
 

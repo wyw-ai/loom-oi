@@ -1,5 +1,5 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { resolve, isAbsolute, relative, sep } from 'node:path';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { resolve, isAbsolute, join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import Ajv2020 from 'ajv/dist/2020';
@@ -95,6 +95,8 @@ class WindowsAclError extends Fault {
 export function startupDiagnostic(err: unknown) {
   if (err instanceof WindowsAclError)
     return 'INVALID_CONFIG: ' + (windowsAclFailures[err.category] ?? windowsAclFailures.UNKNOWN);
+  // Launch diagnostics name a public system library or a sandbox policy, never a path or page.
+  if (err instanceof Fault && err.code.startsWith('BROWSER_')) return err.code + ': ' + err.message;
   if (err instanceof Fault && ['INVALID_CONFIG', 'INVALID_ARGUMENT'].includes(err.code))
     return err.code;
   return 'protocol or initialization error';
@@ -181,9 +183,99 @@ export function config(input: Data) {
     return { ...profile, path };
   });
   windowsPrivateDirs(dirs);
-  return { state_dir, profiles, viewport, limits };
+  const chromium_sandbox = input.chromium_sandbox ?? true;
+  if (!chromium_sandbox) requireIsolatedLinux();
+  return { state_dir, profiles, viewport, limits, chromium_sandbox };
 }
 export type Config = ReturnType<typeof config>;
+export type SandboxBoundaryFacts = {
+  platform: string;
+  uid: number | null;
+  status: string | null;
+  rootfsReadOnly: boolean;
+};
+export function sandboxBoundaryFacts(): SandboxBoundaryFacts {
+  let status: string | null = null;
+  let rootfsReadOnly = false;
+  try {
+    status = readFileSync('/proc/self/status', 'utf8');
+    const root = /^(\S+)\s+\/\s+\S+\s+(\S+)/m.exec(readFileSync('/proc/self/mounts', 'utf8'));
+    rootfsReadOnly = root?.[2].split(',').includes('ro') === true;
+  } catch {
+    status = null;
+    rootfsReadOnly = false;
+  }
+  return { platform: process.platform, uid: process.getuid?.() ?? null, status, rootfsReadOnly };
+}
+export function requireIsolatedLinux(facts: SandboxBoundaryFacts = sandboxBoundaryFacts()) {
+  const status = facts.status ?? '';
+  const noNewPrivileges = /^NoNewPrivs:\s+1$/m.test(status);
+  const capabilities = /^CapEff:\s+([0-9a-fA-F]+)$/m.exec(status)?.[1];
+  const readOnlyRoot = facts.rootfsReadOnly;
+  const missing = [
+    ...(facts.platform !== 'linux' ? ['strong-isolation Linux'] : []),
+    ...(facts.uid === null || facts.uid === 0 ? ['non-root worker'] : []),
+    ...(noNewPrivileges ? [] : ['no-new-privileges']),
+    ...(!capabilities || BigInt('0x' + capabilities) !== 0n ? ['dropped capabilities'] : []),
+    ...(readOnlyRoot ? [] : ['read-only root filesystem']),
+  ];
+  if (missing.length)
+    throw new Fault(
+      'BROWSER_SANDBOX_BOUNDARY',
+      'Disabling the Chromium sandbox requires a strong-isolation Linux container: ' +
+        missing.join(', ') +
+        '.',
+    );
+}
+// A package may carry the shared libraries Chromium needs but the host image lacks.
+// Sites merge such a tree through their release tooling under runtime-libs/, keeping
+// the rootfs layout (lib/<triple>, usr/lib/<triple>). Only the current platform's
+// directories are used, and only existing ones; an absent tree changes nothing.
+export function runtimeLibraryPaths(root: string): string[] {
+  if (process.platform !== 'linux') return [];
+  const triple = (process.arch === 'arm64' ? 'aarch64' : 'x86_64') + '-linux-gnu';
+  const base = resolve(root, 'runtime-libs');
+  return ['lib', join('usr', 'lib')]
+    .map((dir) => join(base, dir, triple))
+    .filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory());
+}
+// The same layer may carry fonts and their fontconfig file for an image that
+// ships none; without it Chromium renders no text at all.
+export function runtimeFontConfig(root: string): string | null {
+  if (process.platform !== 'linux') return null;
+  const file = resolve(root, 'runtime-libs/etc/fonts/fonts.conf');
+  return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+}
+// Playwright wraps every launch failure in one generic message. Classify the
+// driver text here so the caller receives an actionable code without any
+// command line, profile path or page data from the driver log.
+export function classifyLaunchError(err: unknown): { code: string; message: string } | null {
+  if (!(err instanceof Error)) return null;
+  const text = String(err.message);
+  const library = /error while loading shared libraries: ([A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*):/.exec(
+    text,
+  );
+  if (library)
+    return {
+      code: 'BROWSER_RUNTIME_MISSING',
+      message:
+        'Chromium cannot load the system library ' +
+        library[1] +
+        '; provide it through the runtime-libs package layer or the host image.',
+    };
+  if (/No usable sandbox|Chromium sandboxing failed/.test(text))
+    return {
+      code: 'BROWSER_SANDBOX_UNAVAILABLE',
+      message:
+        "Chromium's sandbox cannot start in this environment; run the worker where user namespaces are permitted, or set chromium_sandbox to false only when the worker's container is already the security boundary.",
+    };
+  if (/Executable doesn't exist at/.test(text))
+    return {
+      code: 'BROWSER_EXECUTABLE_MISSING',
+      message: 'The bundled Chromium executable is missing from the package.',
+    };
+  return null;
+}
 export function address(url: string) {
   if (url === 'about:blank') return url;
   let parsed: URL;
