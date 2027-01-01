@@ -15,6 +15,7 @@ import {
   Data,
   Fault,
   actions,
+  abortable,
   assert,
   check,
   classifyLaunchError,
@@ -198,13 +199,21 @@ export class BrowserRuntime {
     if (profile) this.locks.set(profile.path, s.id);
     let began: () => void = () => {};
     const begun = new Promise<void>((resolve) => (began = resolve));
-    const started = Date.now();
+    // Set when the launch gate grants this start. The caller's budget and the retry
+    // budget are both measured from here, never from the time spent queued.
+    let started = 0;
     const launch = async () => {
-      began();
       const dir = profile?.path ?? (await mkdtemp(join(this.cfg.state_dir, 'session-')));
       if (!profile) this.temporary.set(s.id, dir);
       const vp = this.cfg.viewport;
       const ctx = await this.launch(async () => {
+        // The gate grants the start here. A caller that already cancelled, or a
+        // session that is closing or already failed while queued, must not start
+        // Chromium; the slot passes to the next launch and this job releases it.
+        if (signal.aborted || s.state === 'closing' || s.state === 'failed')
+          throw new Fault('CANCELLED', 'Call cancelled.');
+        started = Date.now();
+        began();
         const attempt = (timeout: number) =>
           chromium.launchPersistentContext(dir, {
             channel: 'chromium',
@@ -280,10 +289,11 @@ export class BrowserRuntime {
     this.starting.set(s.id, job);
     void job.finally(() => this.starting.delete(s.id)).catch(() => {});
     try {
-      // The budget starts when this launch actually begins, not while it is queued
-      // behind other launches; cancellation still applies while it waits.
-      await timeout(Promise.race([begun, job.then(() => undefined, () => undefined)]), ms, signal);
-      await timeout(job, ms, signal);
+      // Waiting for the gate responds to cancellation only: time spent queued behind
+      // other launches is not charged against this caller. Once the gate grants the
+      // start, the remaining budget is measured from that moment.
+      await abortable(Promise.race([begun, job.then(() => undefined, () => undefined)]), signal);
+      await timeout(job, started ? Math.max(1, ms - (Date.now() - started)) : ms, signal);
       assert(s.state === 'ready', 'BROWSER_START_FAILED', 'Browser did not become ready.');
       const t = [...s.tabs.values()][0];
       return {
@@ -303,12 +313,14 @@ export class BrowserRuntime {
         : failure(e, 'BROWSER_START_FAILED');
       // Operators read the worker log; callers only receive the classified code.
       const firstLine = String((e as Error)?.message ?? e).split('\n')[0].slice(0, 300);
-      process.stderr.write(
-        'Browser worker: create_session failed: ' +
-          err.code +
-          (classified ? '' : ' ' + firstLine) +
-          '\n',
-      );
+      // A caller that cancelled its own launch is not a worker failure.
+      if (err.code !== 'CANCELLED')
+        process.stderr.write(
+          'Browser worker: create_session failed: ' +
+            err.code +
+            (classified ? '' : ' ' + firstLine) +
+            '\n',
+        );
       s.fault = err.data();
       s.state = 'failed';
       void this.close(s).catch(() => {});
