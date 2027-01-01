@@ -135,7 +135,7 @@ func TestOfficialAppContracts(t *testing.T) {
 			checked++
 		}
 	}
-	if checked != 25 || len(exposed) != checked {
-		t.Fatalf("expected 25 bindings, got %d declared and %d exposed", checked, len(exposed))
+	if checked != 28 || len(exposed) != checked {
+		t.Fatalf("expected 28 bindings, got %d declared and %d exposed", checked, len(exposed))
 	}
 }
