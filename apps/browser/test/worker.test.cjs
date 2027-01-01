@@ -406,6 +406,8 @@ test('handoff transfers one session to a token holder and is revocable', { timeo
   const made = await call('create_session', { profile: 'reports' });
   const session = { session_id: made.session_id };
   const page = { ...session, tab_id: made.tab_id };
+  // Handoff stages are observable as incremental events from the caller's cursor.
+  const before = (await call('list_tabs', session)).events.cursor;
   const handoff = await call('create_handoff', {
     ...session,
     reason: 'Complete ordinary site verification',
@@ -413,6 +415,15 @@ test('handoff transfers one session to a token holder and is revocable', { timeo
   });
   assert.equal(handoff.state, 'pending');
   assert.match(handoff.token, /^[A-Za-z0-9_-]{43}$/);
+  const created = await call('list_tabs', { ...session, after_sequence: before });
+  assert.deepEqual(
+    created.events.items.map((e) => e.type),
+    ['handoff_created'],
+  );
+  assert.equal(created.events.items[0].resource_id, handoff.handoff_id);
+  assert.ok(created.events.cursor > before);
+  assert.equal(created.events.cursor, created.events.items.at(-1).sequence);
+  assert.ok(!JSON.stringify(created).includes(handoff.token));
   assert.equal(
     (await call('list_sessions', {})).sessions[0].handoff.handoff_id,
     handoff.handoff_id,
@@ -438,6 +449,13 @@ test('handoff transfers one session to a token holder and is revocable', { timeo
   assert.equal(claimed.state, 'active');
   assert.equal(claimed.session_id, made.session_id);
   assert.equal(claimed.tabs.length, 1);
+  const claimEvents = await call('list_tabs', { ...session, after_sequence: created.events.cursor });
+  assert.deepEqual(
+    claimEvents.events.items.map((e) => e.type),
+    ['handoff_claimed'],
+  );
+  assert.equal(claimEvents.events.items[0].resource_id, handoff.handoff_id);
+  assert.ok(claimEvents.events.cursor > created.events.cursor);
   await assert.rejects(
     call('navigate', { ...page, url }),
     { code: 'HANDOFF_ACTIVE' },
@@ -448,11 +466,21 @@ test('handoff transfers one session to a token holder and is revocable', { timeo
     (await call('list_sessions', {}, operator)).sessions[0].session_id,
     made.session_id,
   );
+  const beforeEnd = (await call('list_tabs', session)).events.cursor;
   const ended = await call('end_handoff', {
     session_id: made.session_id,
     handoff_id: handoff.handoff_id,
   });
   assert.equal(ended.status, 'ended');
+  const endEvents = await call('list_tabs', { ...session, after_sequence: beforeEnd });
+  assert.deepEqual(
+    endEvents.events.items.map((e) => e.type),
+    ['handoff_ended'],
+  );
+  assert.equal(endEvents.events.items[0].resource_id, handoff.handoff_id);
+  assert.ok(endEvents.events.cursor > beforeEnd);
+  // Events name the handoff but never carry its one-time token.
+  assert.ok(!JSON.stringify([created, claimEvents, endEvents]).includes(handoff.token));
   await assert.rejects(
     call('snapshot', page, operator),
     { code: 'RESOURCE_NOT_FOUND' },
@@ -477,6 +505,8 @@ test('an expired handoff grants no access and releases the owner', { timeout: 30
   const url = 'http://127.0.0.1:' + local.address().port;
   const { call } = await fixture(t);
   const made = await call('create_session', {});
+  const session = { session_id: made.session_id };
+  const before = (await call('list_tabs', session)).events.cursor;
   const handoff = await call('create_handoff', {
     session_id: made.session_id,
     reason: 'Short-lived verification',
@@ -491,8 +521,18 @@ test('an expired handoff grants no access and releases the owner', { timeout: 30
     call('snapshot', { session_id: made.session_id, tab_id: made.tab_id }, operator),
     { code: 'RESOURCE_NOT_FOUND' },
   );
+  // The rejected claim ran the expiry sweep, which released the owner and recorded it.
+  const expired = await call('list_tabs', { ...session, after_sequence: before });
+  assert.deepEqual(
+    expired.events.items.map((e) => e.type),
+    ['handoff_created', 'handoff_expired'],
+  );
+  assert.ok(expired.events.items.every((e) => e.resource_id === handoff.handoff_id));
+  assert.ok(expired.events.cursor > before);
+  assert.ok(!JSON.stringify(expired).includes(handoff.token));
   const listed = await call('list_sessions', {});
   assert.equal(listed.sessions[0].handoff, undefined);
+  const activeBefore = expired.events.cursor;
   const active = await call('create_handoff', {
     session_id: made.session_id,
     reason: 'Claim before expiry',
@@ -510,6 +550,13 @@ test('an expired handoff grants no access and releases the owner', { timeout: 30
   assert.equal(navigated.result.http_status, 200);
   await assert.rejects(call('snapshot', page, operator), { code: 'RESOURCE_NOT_FOUND' });
   assert.equal((await call('list_sessions', {})).sessions[0].handoff, undefined);
+  const activeEvents = await call('list_tabs', { ...session, after_sequence: activeBefore });
+  assert.deepEqual(
+    activeEvents.events.items.map((e) => e.type).filter((type) => type.startsWith('handoff_')),
+    ['handoff_created', 'handoff_claimed', 'handoff_expired'],
+  );
+  assert.ok(activeEvents.events.cursor > activeBefore);
+  assert.ok(!JSON.stringify(activeEvents).includes(active.token));
   await call('close_session', { session_id: made.session_id });
 });
 

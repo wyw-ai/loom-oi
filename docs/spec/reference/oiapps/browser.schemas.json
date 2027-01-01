@@ -625,7 +625,11 @@
             "dialog_closed",
             "dialog_expired",
             "operation_updated",
-            "resource_expired"
+            "resource_expired",
+            "handoff_created",
+            "handoff_claimed",
+            "handoff_ended",
+            "handoff_expired"
           ]
         },
         "tab_id": {
