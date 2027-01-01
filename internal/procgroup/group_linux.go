@@ -207,7 +207,13 @@ func init() {
 	}
 	direct := child.Process.Pid
 	go func() {
-		for range adopted {
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-adopted:
+			case <-ticker.C:
+			}
 			reapAdopted(direct)
 		}
 	}()
