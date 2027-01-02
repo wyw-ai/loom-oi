@@ -232,7 +232,7 @@ oic services
 oic install ./workspace-bundle/bundle.yaml --set root=F:/Loom --set name=canfuu-windows
 ```
 
-上例安装的 [Bundle](packages.md#bundle) 准备四个包并初始化工作区管理实例。由该实例管理默认工作区、启动选定的应用实例并申请发布。安装前可加 `--dry-run` 核对包、实例、目录设置和操作范围。安装后分别核对本机实例、OIS 登记和托管 Service。普通包只安装时不会自动运行。无需手工创建工作区 Service 或为每个实例选择 OIS 进程。[在 RA 新建 Session 验证工作区](../goals/packages.md#windows-workspace)
+上例安装的 [Bundle](packages.md#bundle) 准备四个包并初始化工作区管理实例。由该实例管理默认工作区、启动选定的应用实例并申请发布。安装前可加 `--dry-run` 核对包、实例、目录设置和操作范围。安装后分别核对本机实例、OIS 登记和托管 Service。普通包只安装时不会自动运行。无需手工创建工作区 Service 或为每个实例选择 OIS 进程。[在 RA 配置 Agent 并验证工作区](../goals/packages.md#windows-workspace)
 
 <a id="oic-cli"></a>
 

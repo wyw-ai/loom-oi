@@ -62,7 +62,7 @@ pub fn refusal_message(code: &Value) -> String {
         .unwrap_or("REQUEST_FAILED");
     let hint = match code {
         "TOOL_NOT_IN_DIRECTORY" => {
-            "Use an exact delegated name from tools.search. Check the session selection if absent."
+            "Use an exact delegated name from tools.search. If the tool is absent, check the Agent's tool configuration and permissions."
         }
         "TARGET_REQUIRED" | "INVALID_TARGET" => {
             "Use tools.describe(name).input_schema to choose an exact target. If arguments is required, nest the tool input under arguments."

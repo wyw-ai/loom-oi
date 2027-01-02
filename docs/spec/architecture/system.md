@@ -120,7 +120,7 @@ sequenceDiagram
 
 本机 CLI 在同一宿主模块提交操作。远程客户端无需得到主机凭据。可选 Registry 负责分发版本，OIS 负责列出可用成员。目标机取件时使用源方授予的读取路径，不能只靠另一个身份的 `file_ref`。具体见[包、安装计划与内置管理接口](../reference/packages.md)和[CLI](../reference/cli.md#target)。
 
-图中展示请求装好即用的普通单包。一次 `install_app(plan_id)` 提交计划，Host 按已批准范围安装和启动。仅请求安装时保留包记录即返回。Bundle 可按清单初始化实例。实际就绪的成员按[实例发布规则](../reference/service.md#instance-publication)自动进入授权目录。目录变化通知消费方重新核对，不能自动改写已有会话选择。
+图中展示请求装好即用的普通单包。一次 `install_app(plan_id)` 提交计划，Host 按已批准范围安装和启动。仅请求安装时保留包记录即返回。Bundle 可按清单初始化实例。实际就绪的成员按[实例发布规则](../reference/service.md#instance-publication)自动进入授权目录。目录变化通知消费方重新核对。仅同步目录不会更改 RA 的 Agent 授权或已有 Run 的工具快照。
 
 ### 工作区管理与执行
 
@@ -153,7 +153,7 @@ sequenceDiagram
     S-->>R: 通知授权目录变更
     R->>S: 按当前消费身份刷新目录
     S-->>R: 返回获授权的发布、绑定和元数据
-    R->>R: 插件识别项目，按 Agent 范围供新 Session 选择
+    R->>R: 插件识别项目，按 Agent 配置为每次 Run 加载获准成员
     R->>S: 调用已选项目的成员
     S->>C: 复核授权、来源和绑定后派发
     opt 目标扩展：项目按主体分配且动作需要目录

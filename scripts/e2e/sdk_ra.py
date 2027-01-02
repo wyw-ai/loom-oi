@@ -245,10 +245,10 @@ def verify_access(ra, call, inventory, eventually):
     session = ra.api("POST", "sessions", {"agent_id": "a"})
     second = ra.api("POST", "sessions", {"agent_id": "a"})
     other = ra.api("POST", "sessions", {"agent_id": "excluded"})
-    fixed = ra.api("POST", "sessions", {"agent_id": "a", "selection": []})
+    assert all("selection" not in s for s in (session, second, other))
     target = {"target": "a", "session_id": session["id"]}
     proposal = {**target, **choice, "reason": "take an item from the player's inventory"}
-    for invalid in ({"target": "excluded"}, {"session_id": fixed["id"]},
+    for invalid in ({"target": "excluded"}, {"session_id": "missing"},
                     {"session_id": other["id"]}, {"ref": "not-visible"},
                     {"actions": ["missing"]}, {"actions": ["take", "list"]},
                     {"ref": "admin", "actions": ["remote_agent.apply"]},

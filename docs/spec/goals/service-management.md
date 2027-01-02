@@ -52,7 +52,7 @@
 
 在已有的 Host A 示例中，`workbench` 用 `actions[].name` 将 `computer-use.screenshot` 发布为 `capture_a`，将 `filesystem.view_image` 发布为 `view_on_a`。获授权的调用方先通过 `get_service` 读回定义，再从 Host A 的 Action 目录选取 `skills.list_skills` 和 `skills.read_skill`，连同原成员和访问规则一起提交 `apply_service`。预置只读目录 Service（例如 `oi-catalog`）可以只发布 `list_services`，供客户端发现包括 `workbench` 在内的可见 Service。目录和业务消费身份分别配置。业务 Service 用 `access.credential_env` 指定消费凭据环境变量名，用 `publish.mcp: true` 开放 `/mcp/workbench`。原有联验走 MCP，OI 已有的 HTTP 执行入口为 `POST /api/v1/exec`。[现有 workbench YAML](../reference/oiapps/examples/service-files/ois.yaml) · [Service 管理与消费接口](../reference/service.md)
 
-客户端自行决定如何发现、选择和刷新工具。原有 MCP 客户端可继续使用 `capture_a`、`view_on_a` 等发布名，RA 按自己的目录与 Session 规则选用成员。目录可见性不代表已选择或有权调用。
+客户端自行决定如何发现、选择和刷新工具。原有 MCP 客户端可继续使用 `capture_a`、`view_on_a` 等发布名，RA 按 Agent 配置和当前授权为每次 Run 装配成员。目录可见性不代表已选择或有权调用。
 
 ## 验收
 
