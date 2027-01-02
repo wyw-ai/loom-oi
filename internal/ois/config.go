@@ -51,6 +51,7 @@ type RegistrySource struct {
 }
 
 type Config struct {
+	LoomLogin         *LoomLoginConfig              `yaml:"loom_login,omitempty" json:"loom_login,omitempty"`
 	InstanceGrants    []InstanceGrant               `yaml:"instance_grants,omitempty" json:"instance_grants,omitempty"`
 	RegistryArtifacts *RegistryArtifactsConfig      `yaml:"registry_artifacts,omitempty" json:"registry_artifacts,omitempty"`
 	DeviceRegistry    *RegistrySource               `yaml:"device_registry,omitempty" json:"device_registry,omitempty"`
@@ -234,6 +235,11 @@ func loadConfig(path string) (Config, error) {
 	}
 	if err := cfg.validateInstanceGrants(); err != nil {
 		return cfg, err
+	}
+	if cfg.LoomLogin != nil {
+		if err := cfg.LoomLogin.validate(cfg); err != nil {
+			return cfg, err
+		}
 	}
 	return cfg, nil
 }

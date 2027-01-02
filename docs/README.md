@@ -4,6 +4,7 @@
 
 | 开发主题 | 目标与设计 | 实现入口和验证范围 |
 | --- | --- | --- |
+| 同一部署中的个人登录 | [协作目标](goal-shaping/current/host-events/design.md#loom-login) | [Loom Login](spec/reference/loom-login.md) · [验收](spec/goals/host-events.md#loom-login) |
 | 应用协作 | [接入目标](goal-shaping/current/host-events/design.md) · [OIS、OIC 与 Core](spec/architecture/host-events.md) | [Go SDK](../sdk/oic/README.md) · [Rust SDK](../sdk/rust/README.md) · [事件与主动调用](spec/reference/app-events.md) · [联验](spec/goals/host-events.md) |
 | 设备管理与交付 | [管理目标](goal-shaping/current/service-management/design.md) · [部署与初始化](spec/architecture/system.md#deployment) | [管理 App 与 Bundle](spec/reference/packages.md) · [Windows 上的 Browser](spec/goals/packages.md#windows) · [工作区验收](spec/goals/ra-workspaces.md) |
 | 使用和管理 RA | [能力边界](goal-shaping/current/host-events/design.md#ra-management) · [调用身份](spec/reference/ois-access.md#caller) | [管理接口](spec/reference/remote-agent.md) · [Code Mode](spec/reference/code-mode.md) · [工作区接入](spec/reference/ra-workspaces.md) |

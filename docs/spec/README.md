@@ -1,5 +1,7 @@
 # loom-oi 项目规范
 
+[个人统一登录目标](goals/host-events.md#loom-login) · [Loom Login 配置、协议与多副本会话](reference/loom-login.md)
+
 [应用文档发现](reference/documentation.md) · [Goals](goals/service.md#documentation)
 
 [标准安装和复用](goals/packages.md#standard) · [OI seed 与 DevOps](reference/application-deployment.md#standard) · [Registry 自动装配与升级](reference/application-deployment.md#registry)

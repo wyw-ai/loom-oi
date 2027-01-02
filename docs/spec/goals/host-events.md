@@ -4,6 +4,17 @@
 
 [目标共识](../../goal-shaping/current/host-events/design.md) · [标准接入协议](../reference/ois-access.md) · [目标架构与交互](../architecture/host-events.md) · [清单与运行协议扩展](../reference/app-events.md) · [当前调用链](../architecture/system.md)
 
+<a id="loom-login"></a>
+
+## 用个人身份登录同一部署的多款应用
+
+[协作目标](../../goal-shaping/current/host-events/design.md#loom-login) · [Loom Login 配置与协议](../reference/loom-login.md) · [OIS 测试](../../../internal/ois/loom_login_test.go)
+
+- **OIS 验收**。未配置时无登录入口。启用后，以甲的个人令牌登录一款已登记应用，再访问另一款时复用同一会话。两次交换返回相同的发行方和主体，另一浏览器中的乙即使同名也要返回不同主体。个人令牌与登录 Cookie 均不能充当 OIS 管理凭据。
+- **拒绝错误请求**。陌生回调、伪造来源和不安全传输不能得到凭据。错误客户端、错误验证串、过期或已用的授权码均不能换取身份。注销或切换账号后，旧会话与尚未交换的码均失效。
+- **多副本验收**。在一个副本登录，在另一个副本为其他应用授权。两个副本并发兑换同一码只成功一次。共享库中未过期的会话与授权码在滚动重启后仍有效，跨副本注销、到期和轮换凭据能阻止旧凭据继续使用。不同部署或发行方不互认。共享库故障时返回不可用，不能退回本机签发。未接入 Core 的独立实例重启后重新登录。
+- **接入方联验**。应用按可信身份分别建立自己的会话、映射普通用户或管理员。Agent 保留独立身份和委托范围。Memory 的人物关系和信任不能让待询问或禁止的操作直接执行。跨应用角色、记忆和工具三态由各自接入方验收。
+
 ## 交付目标
 
 以下成员按[实例自动发布](../reference/service.md#instance-publication)核验。已完成的联验只证明对应版本，不代表去除 Service 后的行为已经通过。

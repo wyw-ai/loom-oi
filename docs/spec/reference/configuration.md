@@ -38,6 +38,7 @@ CLI 的 `--config` 和 `load` 参数相对执行 CLI 时的当前目录解析。
 |---|---|---|
 | `version` | integer；省略或 `0` 按 `1` | 当前只支持版本 `1`。 |
 | `state_dir` | string；`.ois` | CLI 控制、锁和后台日志目录。 |
+| `loom_login` | object，默认关闭 | [个人统一登录](loom-login.md)的发行方、用户和客户端。修改 YAML 或环境变量后重启 OIS。 |
 | `server` | object | 监听、公开地址、数据路径和期限，见下表。 |
 | `admin` | object；省略 | 管理接口认证。 |
 | `server_enrollment.issuer_env` | string；省略 | [无人值守服务器](ois-api.md#server-enrollment)的独立签发凭据环境变量名。仅可读取 Host 与通道状态、邀请新服务器、核验已有设备证明。省略后仅已配置身份的管理员可用。 |
@@ -57,6 +58,7 @@ OIS 对已定义结构拒绝未知 YAML 字段；`input_schema` 是可扩展的 
 
 - `core.local: true` 使用单进程 SQLite，不能同时配置 Redis、共享库或 peers。未配置 Core 的普通 HTTP/MCP 部署不能据此使用事件流。
 - 跨进程部署设置 `core.realm`、`core.endpoint` 和 `core.redis_url_env`。数据库默认使用 `server.data_file` 加 `.core.db`，共享 PostgreSQL 用 `core.database_env` 指向连接环境变量。多实例用同一部署命名空间和持久库，各自持有本机控制目录。见[传输和存储初始化](../../../internal/ois/native.go)。
+- [Loom Login](loom-login.md) 自动复用同一数据库。多副本须共用发行方、用户、客户端、凭据和登记的回调，浏览器与应用后端均可连接任意副本。
 - `core.peers.<peer>` 可设置 `channel`、`key_env`、`consumer_token_env`、`redis_url_env` 和 `forward_caller`。允许[调用者透传](ois-access.md#caller)的 peer 须使用独立密钥，不能同时向消费端分发这份材料。
 
 ### server 与 admin

@@ -36,6 +36,7 @@ docker compose logs --tail=30 devops
 
 | 需要做什么 | 从哪里开始 |
 | --- | --- |
+| 给同一部署的多款应用提供个人登录 | 在 OIS 启用 [Loom Login](docs/spec/reference/loom-login.md)。每款应用各自管理用户权限。 |
 | 查看已授权目录，调用或订阅 | [HTTP API、MCP 与 SSE](docs/spec/reference/ois-api.md)。HTTP 和 MCP 调用 Action，SSE 下行交付获准事件。 |
 | 让设备或已有服务提供能力 | [独立 OIC](docs/spec/reference/cli.md) 与 [Go SDK](sdk/oic/README.md) 使用 WS/WSS。[Rust SDK](sdk/rust/README.md) 可复用宿主的 Core，通过 Redis Streams 接入 OIS。 |
 | 从设备上的事件调用已有 Action | [应用清单与订阅](docs/spec/reference/app-events.md) · [微信和 Today Use 联验](docs/spec/goals/host-events.md#wechat-today-use)。 |

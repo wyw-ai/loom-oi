@@ -31,6 +31,7 @@ type Server struct {
 	revision          int64
 	remote            map[string]*connection
 	native            *nativeRuntime
+	login             *loomLogin
 	cfg               Config
 	mu                sync.RWMutex
 	state             persisted
@@ -74,6 +75,12 @@ func New(configPath string) (*Server, error) {
 	if err := s.startNative(); err != nil {
 		return nil, err
 	}
+	if cfg.LoomLogin != nil {
+		if err := s.registerLogin(); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	s.mux.HandleFunc("/healthz", s.health)
 	s.mux.HandleFunc("/api/v1/oic/connect", s.connect)
 	if cfg.RegistryArtifacts != nil {
@@ -102,6 +109,10 @@ func (s *Server) Handler() http.Handler {
 			writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "origin is not permitted"))
 			return
 		}
+		if login := s.cfg.LoomLogin; login != nil && login.reserved(token(r)) {
+			writeError(w, http.StatusForbidden, "", protocol.Err("FORBIDDEN", "login credentials cannot authorize OIS API requests"))
+			return
+		}
 		if s.native != nil {
 			s.mu.Lock()
 			err := s.refreshSharedLocked(r.Context())
@@ -117,7 +128,7 @@ func (s *Server) Handler() http.Handler {
 		wrongInstance := expected != "" && expected != s.state.InstanceID
 		_, pattern := s.mux.Handler(r)
 		dav := pattern == "/api/v1/dav/{instance_ref}/{mapping}/{path...}"
-		if !closed && (dav || pattern == registryDownloadPattern || pattern == deviceActionRoute || r.Method == http.MethodPost && (r.URL.Path == "/api/v1/exec" || r.URL.Path == "/mcp" || r.URL.Path == "/api/v1/consumer/docs")) {
+		if !closed && (strings.HasPrefix(pattern, "/loom-login/") || dav || pattern == registryDownloadPattern || pattern == deviceActionRoute || r.Method == http.MethodPost && (r.URL.Path == "/api/v1/exec" || r.URL.Path == "/mcp" || r.URL.Path == "/api/v1/consumer/docs")) {
 			s.httpCalls++
 			defer func() { s.mu.Lock(); s.httpCalls--; s.mu.Unlock() }()
 		}
@@ -204,6 +215,8 @@ func (s *Server) Close() error {
 	s.connections.Wait()
 	if s.native != nil {
 		s.native.stop()
+	} else if s.login != nil {
+		return s.login.db.Close()
 	}
 	return nil
 }

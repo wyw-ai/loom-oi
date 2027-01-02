@@ -17,6 +17,7 @@ OIS 管理通道和 Service，将一次成员调用交付到其固定的 `channe
 | 入口 | 用途 | 访问控制来源 |
 | --- | --- | --- |
 | `GET /healthz` | OIS 存活检查 | 不要求 Token |
+| `/loom-login/`、`authorize`、`exchange`、`logout` | [可选的个人统一登录](loom-login.md) | 独立的个人令牌、登录会话与保密客户端凭据 |
 | `GET /.well-known/loom-oi` | 返回 `product: loom-oi`、`protocol: loom-oi-connect.v1` 和持久化的 `instance_id` | 公开 |
 | `GET /api/v1/consumer/instances` | 返回该身份可见的实例、Action 签名与固定来源 | 实例访问凭据或配对授权 |
 | `POST /api/v1/consumer/grants/{grant}/extend` | [追加单个普通实例](#extend-grant) | 消费配对审批管理员 |

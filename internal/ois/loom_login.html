@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Subject}}我的账号{{else}}登录{{end}} · Loom</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top,#e4ecfb,transparent 65%),#f6f8fc;color:#182539;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(100%,420px);min-width:0}
+section{padding:clamp(24px,7vw,40px);border:1px solid #dee5ef;border-radius:22px;background:white;box-shadow:0 20px 60px -32px #24498342}
+header,footer,button{display:flex;align-items:center;gap:9px}
+header{font-size:22px;letter-spacing:-.7px;font-weight:700}
+h1{font-size:26px;letter-spacing:-.5px;line-height:1.4;margin:28px 0 6px}
+p{margin:0;color:#52637a}
+b,bdi,code{overflow-wrap:anywhere}
+b{color:#273851}
+form{margin:26px 0 0}
+label{display:block;font-size:14px;font-weight:600}
+input,button{min-height:46px;width:100%;border-radius:10px;font:inherit}
+input{margin-top:8px;border:1px solid #c5cedd;color:inherit;padding:10px 13px}
+button{margin-top:18px;justify-content:center;border:0;cursor:pointer;background:#2e53c6;color:#fff;font-weight:600}
+button:hover{background:#2541a4}
+button:focus-visible,input:focus{outline:3px solid #9ebafa;outline-offset:2px}
+small{display:block;margin-top:17px;color:#637288;font-size:13px}
+[role=alert]{margin-top:9px;color:#ac281c;font-size:14px}
+footer{margin-top:17px;justify-content:center;color:#65778e;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<section>
+<header>
+<svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+<rect width="34" height="34" rx="10" fill="#2e53c6"/>
+<path d="M8 20 20 8M14 26l12-12" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+<path d="m9 11 14 14" stroke="#9ae2ef" stroke-width="4" stroke-linecap="round"/>
+</svg>
+Loom
+</header>
+{{if .Subject}}
+<h1>已登录</h1>
+<p><bdi><b>{{.Name}}</b></bdi> · <code>{{.Subject}}</code></p>
+<form action="/loom-login/logout" method="post">
+<button>退出 Loom 登录</button>
+<small>已登录的应用仍保留各自的会话。切换账号前，请同时在应用中退出。</small>
+</form>
+{{else}}
+<h1>登录 Loom</h1>
+<p>{{if .Client}}登录后将继续前往 <b>{{.Client}}</b>。{{else}}在此浏览器上使用已接入的 Loom 应用。{{end}}</p>
+<form method="post">
+<label for="token">个人访问令牌</label>
+<input id="token" type="password" name="token" autocomplete="current-password" placeholder="输入或粘贴令牌" required maxlength="256" {{if .Failed}}aria-invalid="true" aria-describedby="error"{{end}}>
+{{if .Failed}}<p role="alert" id="error">令牌无效，请核对后重试。</p>{{end}}
+<button>{{if .Client}}登录并继续{{else}}登录{{end}}
+<svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h12m-6-6 6 6-6 6"/></svg>
+</button>
+</form>
+<small>请使用管理员单独发给你的个人令牌。此浏览器将保持登录 8 小时。</small>
+{{end}}
+</section>
+<footer><bdi>{{.Issuer}}</bdi></footer>
+</main>
+</body>
+</html>

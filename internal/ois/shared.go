@@ -105,6 +105,11 @@ func (s *Server) openShared(ctx context.Context) error {
 			return err
 		}
 	}
+	if s.cfg.LoomLogin != nil {
+		if err := createLoginTables(ctx, tx); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(s.state)
 	if err != nil {
 		return err
